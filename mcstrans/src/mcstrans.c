@@ -1728,6 +1728,15 @@ static char *compute_trans_from_raw(const char *level, domain_t *domain)
 							continue;
 						}
 
+						/* skip words that contradict the level */
+						if (!ebitmap_contains(
+							    &l->cat,
+							    &w->normal) ||
+						    ebitmap_match_any(
+							    &l->cat,
+							    &w->inverse))
+							continue;
+
 						/* if only unhandled bits are different */
 						if (ebitmap_or(&temp,
 							       &w->normal,
@@ -1763,9 +1772,11 @@ static char *compute_trans_from_raw(const char *level, domain_t *domain)
 				ebitmap_destroy(&nothandled);
 
 				if (currentWord) {
-					if (ebitmap_xor(&bit_diff,
-							&currentWord->cat,
-							&bc->level->cat) < 0)
+					/* a word handles only the bits it sets or clears */
+					if (ebitmap_or(&bit_diff,
+						       &currentWord->normal,
+						       &currentWord->inverse) <
+					    0)
 						goto err;
 
 					if (ebitmap_cpy(&temp, &unhandled) < 0)
