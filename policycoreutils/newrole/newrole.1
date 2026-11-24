@@ -77,7 +77,25 @@ The
 or 
 .B --version
 shows the current version of newrole
+.SH CAVEATS
+If the caller has a controlling terminal, the new shell or command
+shares it.
+On systems that permit the
+.B TIOCSTI
+ioctl, a program in the new context can leave input on that terminal
+for the caller's shell to read in its original context after
+.B newrole
+exits.
 .PP
+When running untrusted programs in the new context, use a dedicated
+terminal that no shell in the original context will read afterward,
+or configure SELinux policy to deny
+.B TIOCSTI
+to the new domain.
+Since Linux 6.2, setting
+.I dev.tty.legacy_tiocsti
+to 0 blocks this ioctl for processes without
+.BR CAP_SYS_ADMIN .
 .SH EXAMPLE
 .br
 Changing role:
