@@ -82,5 +82,5 @@ define_relabel_files_begin ="""\
 """
 
 define_relabel_files_end ="""\
-restorecon -R FILENAME; \\
+restorecon -R -- FILENAME; \\
 """

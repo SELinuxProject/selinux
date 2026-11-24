@@ -23,6 +23,7 @@ import os
 import sys
 import stat
 import re
+import shlex
 from subprocess import Popen, PIPE
 import sepolicy
 from sepolicy import get_all_types, get_all_attributes, get_all_roles
@@ -1145,6 +1146,11 @@ allow %s_t %s_t:%s_socket name_%s;
 
         return newsh
 
+    def relabel_paths(self):
+        for path in (self.program, self.initscript, *self.files, *self.dirs):
+            if path:
+                yield path
+
     def generate_sh(self):
         temp = re.sub("TEMPLATETYPE", self.file_name, script.compile)
         temp = re.sub("DOMAINTYPE", self.name, temp)
@@ -1154,16 +1160,8 @@ allow %s_t %s_t:%s_socket name_%s;
             newsh = re.sub("TEMPLATEFILE", self.file_name, temp)
             newsh += re.sub("DOMAINTYPE", self.name, script.manpage)
 
-        if self.program:
-            newsh += re.sub("FILENAME", self.program, script.restorecon)
-        if self.initscript != "":
-            newsh += re.sub("FILENAME", self.initscript, script.restorecon)
-
-        for i in self.files.keys():
-            newsh += re.sub("FILENAME", i, script.restorecon)
-
-        for i in self.dirs.keys():
-            newsh += re.sub("FILENAME", i, script.restorecon)
+        for path in self.relabel_paths():
+            newsh += script.restorecon.replace("FILENAME", shlex.quote(path))
 
         for i in self.in_tcp[PORTS] + self.out_tcp[PORTS]:
             if self.find_port(i, "tcp") is None:
@@ -1191,17 +1189,6 @@ allow %s_t %s_t:%s_socket name_%s;
             selinux_policyver = selinux_policynvr[1]
 
         newspec += spec.header_comment_section
-        if self.type in APPLICATIONS:
-            newspec += spec.define_relabel_files_begin
-            if self.program:
-                newspec += re.sub("FILENAME", self.program, spec.define_relabel_files_end)
-            if self.initscript != "":
-                newspec += re.sub("FILENAME", self.initscript, spec.define_relabel_files_end)
-            for i in self.files.keys():
-                newspec += re.sub("FILENAME", i, spec.define_relabel_files_end)
-            for i in self.dirs.keys():
-                newspec += re.sub("FILENAME", i, spec.define_relabel_files_end)
-
         newspec += re.sub("VERSION", selinux_policyver, spec.base_section)
         newspec = re.sub("MODULENAME", self.file_name, newspec)
         newspec = re.sub("DOMAINNAME", self.name, newspec)
@@ -1220,6 +1207,15 @@ allow %s_t %s_t:%s_socket name_%s;
         # Remove user context file from non users spec file
         if self.type not in (TUSER, XUSER, AUSER, LUSER, RUSER):
             newspec = re.sub(".*%s_u.*" % self.name, "", newspec)
+        if self.type in APPLICATIONS:
+            relabel = spec.define_relabel_files_begin
+            for path in self.relabel_paths():
+                # RPM expands macros and joins physical lines before the shell
+                # sees quotes. Keep unrepresentable paths out of the spec.
+                if any(c in path for c in "%\r\n\\"):
+                    raise ValueError(_("Cannot represent path in RPM spec: %r") % path)
+                relabel += spec.define_relabel_files_end.replace("FILENAME", shlex.quote(path))
+            newspec = relabel + newspec
         return newspec
 
     def write_spec(self, out_dir):

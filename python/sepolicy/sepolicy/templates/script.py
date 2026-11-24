@@ -80,8 +80,8 @@ sepolicy manpage -p . -d DOMAINTYPE_t
 """
 
 restorecon="""\
-# Fixing the file context on FILENAME
-/sbin/restorecon -F -R -v FILENAME
+# Restore the file context.
+/sbin/restorecon -F -R -v -- FILENAME
 """
 
 tcp_ports="""\
