@@ -265,7 +265,7 @@ class AVCMessage(AuditMessage):
                 raise ValueError("Invalid Target Context %s\n" % tcontext)
             if self.type == audit2why.BADSCON:
                 raise ValueError("Invalid Source Context %s\n" % scontext)
-            if self.type == audit2why.BADSCON:
+            if self.type == audit2why.BADTCLASS:
                 raise ValueError("Invalid Type Class %s\n" % self.tclass)
             if self.type == audit2why.BADPERM:
                 raise ValueError("Invalid permission %s\n" % " ".join(self.accesses))
