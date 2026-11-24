@@ -138,6 +138,14 @@ import selinux.audit2why as audit2why
 
 avcdict = {}
 
+# The identifier token in checkpolicy/policy_scan.l.
+_policy_identifier = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*")
+
+def _check_policy_identifiers(names):
+    for name in names:
+        if not _policy_identifier.fullmatch(name):
+            raise ValueError("Invalid policy identifier: %r" % name)
+
 class AVCMessage(AuditMessage):
     """AVC message representing an access denial or granted message.
 
@@ -260,6 +268,9 @@ class AVCMessage(AuditMessage):
         else:
             self.type, self.data = audit2why.analyze(scontext, tcontext, self.tclass, self.accesses)
             if self.type == audit2why.NOPOLICY:
+                # Without a policy, analyze() has not checked these operands.
+                _check_policy_identifiers([self.scontext.type, self.tcontext.type,
+                                           self.tclass] + self.accesses)
                 self.type = audit2why.TERULE
             if self.type == audit2why.BADTCON:
                 raise ValueError("Invalid Target Context %s\n" % tcontext)
@@ -329,6 +340,10 @@ class ComputeSidMessage(AuditMessage):
             self.tclass = recs[9].split("=")[1]
         except:
             raise ValueError("Split string does not represent a valid compute sid message")
+        # The role/type combination is expected to be invalid, but its
+        # individual names must be identifiers before emitting a role rule.
+        _check_policy_identifiers((self.invalid_context.role, self.invalid_context.type))
+
     def output(self):
         return "role %s types %s;\n" % (self.role, self.type)
         
