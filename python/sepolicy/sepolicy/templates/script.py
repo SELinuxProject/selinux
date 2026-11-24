@@ -38,12 +38,12 @@ if [ $# -eq 1 ]; then
 		rules=`ausearch --start $time -m avc --raw -se TEMPLATETYPE`
 		if [ x"$rules" != "x" ] ; then
 			echo "Found avc's to update policy with"
-			echo -e "$rules" | audit2allow -R
+			printf '%s\\n' "$rules" | audit2allow -R
 			echo "Do you want these changes added to policy [y/n]?"
 			read ANS
 			if [ "$ANS" = "y" -o "$ANS" = "Y" ] ; then
 				echo "Updating policy"
-				echo -e "$rules" | audit2allow -R >> TEMPLATEFILE.te
+				printf '%s\\n' "$rules" | audit2allow -R >> TEMPLATEFILE.te
 				# Fall though and rebuild policy
 			else
 				exit 0
