@@ -55,14 +55,9 @@
 static unsigned int maxbit = 0;
 
 /* Define data structures */
-typedef struct context_map {
-	char *raw;
-	char *trans;
-} context_map_t;
-
 typedef struct context_map_node {
 	char *key;
-	context_map_t *map;
+	char *value;
 	struct context_map_node *next;
 } context_map_node_t;
 
@@ -154,23 +149,38 @@ static unsigned int hash(const char *str)
 	return hash;
 }
 
-static int add_to_hashtable(context_map_node_t **table, char *key,
-			    context_map_t *map)
+static context_map_node_t *new_cache_node(const char *key, const char *value)
 {
-	unsigned int bucket = hash(key) % N_BUCKETS;
-	context_map_node_t **n;
-	for (n = &table[bucket]; *n; n = &(*n)->next)
-		;
-	*n = malloc(sizeof(context_map_node_t));
-	if (!*n)
-		goto err;
-	(*n)->key = key;
-	(*n)->map = map;
-	(*n)->next = NULL;
-	return 0;
-err:
-	syslog(LOG_ERR, "add_to_hashtable: allocation error");
-	return -1;
+	context_map_node_t *node = calloc(1, sizeof(*node));
+	if (!node)
+		return NULL;
+	node->key = strdup(key);
+	node->value = strdup(value);
+	if (!node->key || !node->value) {
+		free(node->key);
+		free(node->value);
+		free(node);
+		return NULL;
+	}
+	return node;
+}
+
+static void free_cache_node(context_map_node_t *node)
+{
+	if (node) {
+		free(node->key);
+		free(node->value);
+		free(node);
+	}
+}
+
+static void append_cache_node(context_map_node_t **table,
+			      context_map_node_t *node)
+{
+	context_map_node_t **p = &table[hash(node->key) % N_BUCKETS];
+	while (*p)
+		p = &(*p)->next;
+	*p = node;
 }
 
 static int parse_category(ebitmap_t *e, const char *raw, bool allowinverse,
@@ -379,7 +389,7 @@ static void destroy_domain(domain_t *domain)
 		context_map_node_t *ptr;
 		for (ptr = domain->trans_to_raw[i]; ptr;) {
 			context_map_node_t *t = ptr->next;
-			free(ptr);
+			free_cache_node(ptr);
 			ptr = t;
 			tr++;
 		}
@@ -389,10 +399,7 @@ static void destroy_domain(domain_t *domain)
 		context_map_node_t *ptr;
 		for (ptr = domain->raw_to_trans[i]; ptr;) {
 			context_map_node_t *t = ptr->next;
-			free(ptr->map->raw);
-			free(ptr->map->trans);
-			free(ptr->map);
-			free(ptr);
+			free_cache_node(ptr);
 			ptr = t;
 			rt++;
 		}
@@ -656,54 +663,43 @@ static int add_base_classification(domain_t *domain, char *raw, char *trans)
 	return -1;
 }
 
-static int add_cache(domain_t *domain, char *raw, char *trans)
+enum cache_direction { RAW_TO_TRANS, TRANS_TO_RAW, BOTH_DIRECTIONS };
+
+static int add_cache(domain_t *domain, const char *raw, const char *trans,
+		     enum cache_direction direction)
 {
-	context_map_t *map;
+	context_map_node_t *forward = NULL, *reverse = NULL;
 
 	if (domain->cache_entries >= CACHE_MAX_ENTRIES)
 		return 0;
 
-	map = calloc(1, sizeof(context_map_t));
-	if (!map)
+	/* Publish configured pairs only after both directions are allocated. */
+	if (direction != TRANS_TO_RAW &&
+	    !(forward = new_cache_node(raw, trans)))
 		goto err;
-
-	map->raw = strdup(raw);
-	if (!map->raw) {
-		free(map);
+	if (direction != RAW_TO_TRANS &&
+	    !(reverse = new_cache_node(trans, raw)))
 		goto err;
-	}
-	map->trans = strdup(trans);
-	if (!map->trans) {
-		free(map->raw);
-		free(map);
-		goto err;
-	}
-
-	log_debug(" add_cache (%s,%s)\n", raw, trans);
-	if (add_to_hashtable(domain->raw_to_trans, map->raw, map) < 0) {
-		free(map->trans);
-		free(map->raw);
-		free(map);
-		goto err;
-	}
-
-	if (add_to_hashtable(domain->trans_to_raw, map->trans, map) < 0)
-		goto err;
-
+	if (forward)
+		append_cache_node(domain->raw_to_trans, forward);
+	if (reverse)
+		append_cache_node(domain->trans_to_raw, reverse);
 	domain->cache_entries++;
 	return 0;
 err:
+	free_cache_node(forward);
+	free_cache_node(reverse);
 	log_error("%s: allocation error", "add_cache");
 	return -1;
 }
 
-static context_map_t *find_in_table(context_map_node_t **table, const char *key)
+static const char *find_in_table(context_map_node_t **table, const char *key)
 {
 	unsigned int bucket = hash(key) % N_BUCKETS;
 	context_map_node_t **n;
 	for (n = &table[bucket]; *n; n = &(*n)->next)
 		if (!strcmp((*n)->key, key))
-			return (*n)->map;
+			return (*n)->value;
 	return NULL;
 }
 
@@ -903,7 +899,7 @@ static int process_trans(char *buffer)
 				return -1;
 			}
 		}
-		if (add_cache(parser_domain, raw, tok) < 0)
+		if (add_cache(parser_domain, raw, tok, BOTH_DIRECTIONS) < 0)
 			return -1;
 	}
 	return 0;
@@ -1008,14 +1004,12 @@ exit:
 	return NULL;
 }
 
-static char *find_in_hashtable(const char *range, domain_t *domain,
-			       context_map_node_t **table)
+static char *find_in_hashtable(const char *range, context_map_node_t **table)
 {
 	char *trans = NULL;
-	context_map_t *map = find_in_table(table, range);
-	if (map) {
-		trans = strdup((table == domain->raw_to_trans) ? map->trans :
-								 map->raw);
+	const char *value = find_in_table(table, range);
+	if (value) {
+		trans = strdup(value);
 		if (!trans) {
 			log_error("find_in_hashtable: allocation error %s",
 				  strerror(errno));
@@ -1880,10 +1874,7 @@ err:
 
 /*
  * Cache a translation computed for a raw level taken from a client request.
- * add_cache() also makes raw the answer for trans in trans_to_raw, and
- * parse_raw() accepts many spellings of one level (leading zeros, signs,
- * numbers that wrap, unsorted or overlapping categories), so only the
- * canonical spelling, the one compute_raw_from_trans() returns, is cached.
+ * Keep noncanonical variants from consuming additional cache entries.
  */
 static int add_cache_from_raw(domain_t *domain, char *raw, char *trans)
 {
@@ -1892,7 +1883,7 @@ static int add_cache_from_raw(domain_t *domain, char *raw, char *trans)
 	char *canonical = l ? mls_level_to_string(l) : NULL;
 
 	if (canonical && !strcmp(canonical, raw))
-		rc = add_cache(domain, raw, trans);
+		rc = add_cache(domain, raw, trans, RAW_TO_TRANS);
 	free(canonical);
 	if (l) {
 		mls_level_destroy(l);
@@ -1918,7 +1909,7 @@ int trans_context(const char *incon, char **rcon)
 
 	domain_t *domain = domains;
 	for (; domain; domain = domain->next) {
-		trans = find_in_hashtable(range, domain, domain->raw_to_trans);
+		trans = find_in_hashtable(range, domain->raw_to_trans);
 		if (trans)
 			break;
 
@@ -1944,8 +1935,8 @@ int trans_context(const char *incon, char **rcon)
 		}
 
 		if (lrange && urange) {
-			ltrans = find_in_hashtable(lrange, domain,
-						   domain->raw_to_trans);
+			ltrans =
+				find_in_hashtable(lrange, domain->raw_to_trans);
 			if (!ltrans) {
 				ltrans = compute_trans_from_raw(lrange, domain);
 				if (ltrans) {
@@ -1966,8 +1957,8 @@ int trans_context(const char *incon, char **rcon)
 				}
 			}
 
-			utrans = find_in_hashtable(urange, domain,
-						   domain->raw_to_trans);
+			utrans =
+				find_in_hashtable(urange, domain->raw_to_trans);
 			if (!utrans) {
 				utrans = compute_trans_from_raw(urange, domain);
 				if (utrans) {
@@ -2067,7 +2058,7 @@ int untrans_context(const char *incon, char **rcon)
 
 	domain_t *domain = domains;
 	for (; domain; domain = domain->next) {
-		raw = find_in_hashtable(range, domain, domain->trans_to_raw);
+		raw = find_in_hashtable(range, domain->trans_to_raw);
 		if (raw)
 			break;
 
@@ -2082,24 +2073,8 @@ int untrans_context(const char *incon, char **rcon)
 		} else {
 			raw = compute_raw_from_trans(range, domain);
 			if (raw) {
-				char *canonical = find_in_hashtable(
-					raw, domain, domain->raw_to_trans);
-				if (!canonical) {
-					canonical = compute_trans_from_raw(
-						raw, domain);
-					if (canonical &&
-					    strcmp(canonical, range))
-						if (add_cache(domain, raw,
-							      canonical) < 0) {
-							free(canonical);
-							free(range);
-							free(raw);
-							return -1;
-						}
-				}
-				if (canonical)
-					free(canonical);
-				if (add_cache(domain, raw, range) < 0) {
+				if (add_cache(domain, raw, range,
+					      TRANS_TO_RAW) < 0) {
 					free(range);
 					free(raw);
 					return -1;
@@ -2113,34 +2088,12 @@ int untrans_context(const char *incon, char **rcon)
 		}
 
 		if (lrange && urange) {
-			lraw = find_in_hashtable(lrange, domain,
-						 domain->trans_to_raw);
+			lraw = find_in_hashtable(lrange, domain->trans_to_raw);
 			if (!lraw) {
 				lraw = compute_raw_from_trans(lrange, domain);
 				if (lraw) {
-					char *canonical = find_in_hashtable(
-						lraw, domain,
-						domain->raw_to_trans);
-					if (!canonical) {
-						canonical =
-							compute_trans_from_raw(
-								lraw, domain);
-						if (canonical)
-							if (add_cache(
-								    domain,
-								    lraw,
-								    canonical) <
-							    0) {
-								free(canonical);
-								free(lraw);
-								free(range);
-								return -1;
-							}
-					}
-					if (canonical)
-						free(canonical);
-					if (add_cache(domain, lraw, lrange) <
-					    0) {
+					if (add_cache(domain, lraw, lrange,
+						      TRANS_TO_RAW) < 0) {
 						free(lraw);
 						free(range);
 						return -1;
@@ -2156,35 +2109,12 @@ int untrans_context(const char *incon, char **rcon)
 				}
 			}
 
-			uraw = find_in_hashtable(urange, domain,
-						 domain->trans_to_raw);
+			uraw = find_in_hashtable(urange, domain->trans_to_raw);
 			if (!uraw) {
 				uraw = compute_raw_from_trans(urange, domain);
 				if (uraw) {
-					char *canonical = find_in_hashtable(
-						uraw, domain,
-						domain->raw_to_trans);
-					if (!canonical) {
-						canonical =
-							compute_trans_from_raw(
-								uraw, domain);
-						if (canonical)
-							if (add_cache(
-								    domain,
-								    uraw,
-								    canonical) <
-							    0) {
-								free(canonical);
-								free(uraw);
-								free(lraw);
-								free(range);
-								return -1;
-							}
-					}
-					if (canonical)
-						free(canonical);
-					if (add_cache(domain, uraw, urange) <
-					    0) {
+					if (add_cache(domain, uraw, urange,
+						      TRANS_TO_RAW) < 0) {
 						free(uraw);
 						free(lraw);
 						free(range);
