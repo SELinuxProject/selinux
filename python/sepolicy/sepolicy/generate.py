@@ -23,6 +23,7 @@ import os
 import sys
 import stat
 import re
+from subprocess import Popen, PIPE
 import sepolicy
 from sepolicy import get_all_types, get_all_attributes, get_all_roles
 import time
@@ -1416,12 +1417,21 @@ Warning %s does not exist
 
 """ % self.program)
             return
-        fd = os.popen("nm -D %s | grep U" % self.program)
-        for s in fd.read().split():
-            for b in self.symbols:
-                if s.startswith(b):
-                    exec("self.%s" % self.symbols[b])
-        fd.close()
+        # The program path can be user-supplied, so do not pass it to a shell.
+        try:
+            p = Popen(["nm", "-D", "--", self.program], stdout=PIPE,
+                      universal_newlines=True)
+            out = p.communicate()[0]
+        except OSError as e:
+            sys.stderr.write("nm: %s\n" % e)
+            return
+        for line in out.splitlines():
+            if "U" not in line:
+                continue
+            for s in line.split():
+                for b in self.symbols:
+                    if s.startswith(b):
+                        exec("self.%s" % self.symbols[b])
 
     def generate(self, out_dir=os.getcwd()):
         out = _("Created the following files:\n")
