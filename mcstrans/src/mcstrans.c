@@ -1878,6 +1878,29 @@ err:
 	return NULL;
 }
 
+/*
+ * Cache a translation computed for a raw level taken from a client request.
+ * add_cache() also makes raw the answer for trans in trans_to_raw, and
+ * parse_raw() accepts many spellings of one level (leading zeros, signs,
+ * numbers that wrap, unsorted or overlapping categories), so only the
+ * canonical spelling, the one compute_raw_from_trans() returns, is cached.
+ */
+static int add_cache_from_raw(domain_t *domain, char *raw, char *trans)
+{
+	int rc = 0;
+	mls_level_t *l = parse_raw(raw, false);
+	char *canonical = l ? mls_level_to_string(l) : NULL;
+
+	if (canonical && !strcmp(canonical, raw))
+		rc = add_cache(domain, raw, trans);
+	free(canonical);
+	if (l) {
+		mls_level_destroy(l);
+		free(l);
+	}
+	return rc;
+}
+
 int trans_context(const char *incon, char **rcon)
 {
 	char *trans = NULL;
@@ -1910,7 +1933,8 @@ int trans_context(const char *incon, char **rcon)
 		} else {
 			trans = compute_trans_from_raw(range, domain);
 			if (trans) {
-				if (add_cache(domain, range, trans) < 0) {
+				if (add_cache_from_raw(domain, range, trans) <
+				    0) {
 					free(trans);
 					free(range);
 					return -1;
@@ -1925,8 +1949,8 @@ int trans_context(const char *incon, char **rcon)
 			if (!ltrans) {
 				ltrans = compute_trans_from_raw(lrange, domain);
 				if (ltrans) {
-					if (add_cache(domain, lrange, ltrans) <
-					    0) {
+					if (add_cache_from_raw(domain, lrange,
+							       ltrans) < 0) {
 						free(ltrans);
 						free(range);
 						return -1;
@@ -1947,8 +1971,8 @@ int trans_context(const char *incon, char **rcon)
 			if (!utrans) {
 				utrans = compute_trans_from_raw(urange, domain);
 				if (utrans) {
-					if (add_cache(domain, urange, utrans) <
-					    0) {
+					if (add_cache_from_raw(domain, urange,
+							       utrans) < 0) {
 						free(utrans);
 						free(ltrans);
 						free(range);
