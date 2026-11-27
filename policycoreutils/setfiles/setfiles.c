@@ -505,9 +505,20 @@ int main(int argc, char **argv)
 				r_opts.restorecon_flags |=
 					SELINUX_RESTORECON_MASS_RELABEL;
 			}
-			errors |= process_glob(buf, &r_opts, nthreads,
-					       &skipped_errors,
-					       &relabeled_files) < 0;
+			/*
+			 * Names separated by null characters, such as the
+			 * output of find -print0, are literal pathnames and
+			 * may be chosen by whoever owns the files: never
+			 * expand them as glob(3) patterns.
+			 */
+			if (null_terminated)
+				errors |= process_path(buf, &r_opts, nthreads,
+						       &skipped_errors,
+						       &relabeled_files) < 0;
+			else
+				errors |= process_glob(buf, &r_opts, nthreads,
+						       &skipped_errors,
+						       &relabeled_files) < 0;
 		}
 		if (strcmp(input_filename, "-") != 0)
 			fclose(f);

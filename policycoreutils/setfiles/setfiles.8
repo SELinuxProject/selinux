@@ -186,6 +186,10 @@ quote marks or backslashes.  The
 option of GNU
 .B find
 produces input suitable for this mode.
+Input items are also taken literally in this mode: unlike items separated
+by newlines, they are not expanded as
+.BR glob (3)
+patterns (wildcards, braces and tilde).
 .TP
 .BI \-T \ nthreads
 use up to

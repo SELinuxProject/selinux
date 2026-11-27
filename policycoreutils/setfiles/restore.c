@@ -73,6 +73,25 @@ void restore_finish(void)
 	}
 }
 
+/* Relabel the single pathname path, taken literally (no expansion). */
+int process_path(const char *path, struct restore_opts *opts, size_t nthreads,
+		 long unsigned *skipped_errors, long unsigned *relabeled_files)
+{
+	int rc;
+
+	rc = selinux_restorecon_parallel(path, opts->restorecon_flags,
+					 nthreads);
+	if (rc < 0)
+		return rc;
+
+	if (opts->restorecon_flags & SELINUX_RESTORECON_COUNT_ERRORS)
+		*skipped_errors += selinux_restorecon_get_skipped_errors();
+	if (opts->restorecon_flags & SELINUX_RESTORECON_COUNT_RELABELED)
+		*relabeled_files += selinux_restorecon_get_relabeled_files();
+
+	return 0;
+}
+
 int process_glob(char *name, struct restore_opts *opts, size_t nthreads,
 		 long unsigned *skipped_errors, long unsigned *relabeled_files)
 {
@@ -95,20 +114,10 @@ int process_glob(char *name, struct restore_opts *opts, size_t nthreads,
 		if (len > 3 &&
 		    strcmp(&globbuf.gl_pathv[i][len - 3], "/..") == 0)
 			continue;
-		rc = selinux_restorecon_parallel(
-			globbuf.gl_pathv[i], opts->restorecon_flags, nthreads);
+		rc = process_path(globbuf.gl_pathv[i], opts, nthreads,
+				  skipped_errors, relabeled_files);
 		if (rc < 0)
 			errors = rc;
-		else {
-			if (opts->restorecon_flags &
-			    SELINUX_RESTORECON_COUNT_ERRORS)
-				*skipped_errors +=
-					selinux_restorecon_get_skipped_errors();
-			if (opts->restorecon_flags &
-			    SELINUX_RESTORECON_COUNT_RELABELED)
-				*relabeled_files +=
-					selinux_restorecon_get_relabeled_files();
-		}
 	}
 
 	globfree(&globbuf);

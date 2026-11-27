@@ -53,6 +53,8 @@ struct restore_opts {
 void restore_init(struct restore_opts *opts);
 void restore_finish(void);
 void add_exclude(const char *directory);
+int process_path(const char *path, struct restore_opts *opts, size_t nthreads,
+		 long unsigned *skipped_errors, long unsigned *relabeled_files);
 int process_glob(char *name, struct restore_opts *opts, size_t nthreads,
 		 long unsigned *skipped_errors, long unsigned *relabeled_files);
 extern char **exclude_list;
