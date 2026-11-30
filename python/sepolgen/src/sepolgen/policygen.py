@@ -255,7 +255,11 @@ class PolicyGenerator:
         # a will contain a list of access that should be
         # used as raw allow rules and the interfaces will
         # be added to the module.
-        if self.ifgen:
+        #
+        # The interface database only contains the access that
+        # interfaces allow (see InterfaceVector.from_interface), so
+        # an interface call can never stand in for a dontaudit rule.
+        if self.ifgen and not self.dontaudit:
             raw_allow, ifcalls = self.ifgen.gen(av_set, self.explain)
             self.module.children.extend(ifcalls)
         else:
