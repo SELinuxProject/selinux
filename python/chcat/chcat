@@ -76,7 +76,9 @@ def chcat_user_add(newcat, users):
             user = seusers[u]
         else:
             add_ind = 1
-            user = seusers["__default__"]
+            # No mapping of its own: start from the mapping in effect,
+            # which may be that of a %group rather than __default__.
+            user = selinux.getseuserbyname(u)[1:]
         serange = user[1].split("-")
         cats = []
         top = ["s0"]
@@ -155,7 +157,9 @@ def chcat_user_remove(newcat, users):
             user = seusers[u]
         else:
             add_ind = 1
-            user = seusers["__default__"]
+            # No mapping of its own: start from the mapping in effect,
+            # which may be that of a %group rather than __default__.
+            user = selinux.getseuserbyname(u)[1:]
         serange = user[1].split("-")
         cats = []
         top = ["s0"]
@@ -244,7 +248,9 @@ def chcat_user_replace(newcat, users):
             user = seusers[u]
         else:
             add_ind = 1
-            user = seusers["__default__"]
+            # No mapping of its own: start from the mapping in effect,
+            # which may be that of a %group rather than __default__.
+            user = selinux.getseuserbyname(u)[1:]
         serange = user[1].split("-")
         new_serange = "%s-%s:%s" % (serange[0], newcat[0], ",".join(newcat[1:]))
         if new_serange[-1:] == ":":
