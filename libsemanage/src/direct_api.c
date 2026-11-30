@@ -95,6 +95,49 @@ static int semanage_direct_get_module_info(semanage_handle_t *sh,
 					   const semanage_module_key_t *modkey,
 					   semanage_module_info_t **modinfo);
 
+/* A vendor HLL cache has a regular writable CIL but no writable HLL
+ * or language file. Missing metadata alone does not identify a cache. */
+static int orphan_cil_cache(semanage_handle_t *sh,
+			    const semanage_module_info_t *modinfo)
+{
+	struct stat st;
+	char path[PATH_MAX];
+
+	if (semanage_module_get_path(sh, modinfo, SEMANAGE_MODULE_PATH_LANG_EXT,
+				     path, sizeof(path)) < 0)
+		return -1;
+	if (lstat(path, &st) == 0)
+		return 0;
+	if (errno != ENOENT)
+		return -1;
+
+	if (semanage_module_get_path(sh, modinfo, SEMANAGE_MODULE_PATH_HLL,
+				     path, sizeof(path)) < 0)
+		return -1;
+	if (lstat(path, &st) == 0) {
+		ERR(sh,
+		    "Missing language for writable module %s at priority %u.",
+		    modinfo->name, modinfo->priority);
+		return -1;
+	}
+	if (errno != ENOENT)
+		return -1;
+	if (semanage_module_find_path(sh, modinfo,
+				      SEMANAGE_MODULE_PATH_LANG_EXT, path,
+				      sizeof(path)) < 0)
+		return -1;
+	if (lstat(path, &st) == 0)
+		return 0;
+	if (errno != ENOENT)
+		return -1;
+	if (semanage_module_get_path(sh, modinfo, SEMANAGE_MODULE_PATH_CIL,
+				     path, sizeof(path)) < 0)
+		return -1;
+	if (lstat(path, &st) < 0)
+		return errno == ENOENT ? 0 : -1;
+	return S_ISREG(st.st_mode);
+}
+
 static int semanage_direct_list_all(semanage_handle_t *sh,
 				    semanage_module_info_t **modinfo,
 				    int *num_modules);
@@ -938,8 +981,8 @@ static int semanage_direct_write_langext(semanage_handle_t *sh,
 					 const semanage_module_info_t *modinfo)
 {
 	int ret = -1;
-	char fn[PATH_MAX];
 	FILE *fp = NULL;
+	char fn[PATH_MAX];
 
 	ret = semanage_module_get_path(
 		sh, modinfo, SEMANAGE_MODULE_PATH_LANG_EXT, fn, sizeof(fn));
@@ -2825,7 +2868,6 @@ static int semanage_direct_list_all(semanage_handle_t *sh,
 
 	int i = 0;
 	unsigned int r;
-	char fn[PATH_MAX];
 
 	struct raw_module *raw = NULL;
 	int raw_len = 0;
@@ -2902,17 +2944,15 @@ static int semanage_direct_list_all(semanage_handle_t *sh,
 			goto cleanup;
 		}
 
-		/*
-		 * A writable directory without lang_ext only caches the CIL
-		 * compiled from a read-only HLL module. Once no read-only
-		 * root provides that module any more, it is not a module.
-		 */
-		if (semanage_ro_root_count() > 0 &&
-		    semanage_module_find_path(sh, &modinfo,
-					      SEMANAGE_MODULE_PATH_LANG_EXT, fn,
-					      sizeof(fn)) == 0 &&
-		    access(fn, F_OK) != 0 && errno == ENOENT)
-			continue;
+		if (semanage_ro_root_count() > 0) {
+			ret = orphan_cil_cache(sh, &modinfo);
+			if (ret < 0) {
+				status = -1;
+				goto cleanup;
+			}
+			if (ret)
+				continue;
+		}
 
 		ret = semanage_direct_get_module_info(
 			sh, (const semanage_module_key_t *)(&modinfo),
