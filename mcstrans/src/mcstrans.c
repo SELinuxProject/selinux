@@ -1363,6 +1363,14 @@ static char *compute_raw_from_trans(const char *level, domain_t *domain)
 		goto err;
 	}
 
+	/*
+	 * word_regexp matches every word as \bWORD\b.  Split the text it matched
+	 * the same way: a word ends at the end of the match or at a \b, which is
+	 * between a word character (\w) and any other one, so that "ATLAS B" is
+	 * not taken from "ATLAS BRAVO".
+	 */
+#define IS_WORD(c) (isalnum((unsigned char)(c)) || (c) == '_')
+
 	int complete = 0;
 	int change = 1;
 	while (change && !complete) {
@@ -1479,7 +1487,11 @@ static char *compute_raw_from_trans(const char *level, domain_t *domain)
 								    !strncasecmp(
 									    w->text,
 									    p,
-									    strlen(w->text))) {
+									    strlen(w->text)) &&
+								    (plen == wlen ||
+								     IS_WORD(p[wlen -
+									       1]) !=
+									     IS_WORD(p[wlen]))) {
 									if (ebitmap_andnot(
 										    &set,
 										    &w->cat,
@@ -1538,7 +1550,7 @@ static char *compute_raw_from_trans(const char *level, domain_t *domain)
 							if (i == g->sword_len) {
 								syslog(LOG_ERR,
 								       "conversion error");
-								break;
+								goto err;
 							}
 							p = triml(
 								p,
@@ -1573,6 +1585,7 @@ no_word_match:
 			}
 		}
 	}
+#undef IS_WORD
 	free(work);
 	if (violates_constraints(mraw)) {
 		complete = 0;
