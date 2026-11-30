@@ -47,7 +47,7 @@ int selinux_check_access(const char *scon, const char *tcon, const char *class,
 
 	(void)selinux_status_updated();
 
-	sclass = string_to_security_class(class);
+	selinux_string_to_class_perm(class, perm, &sclass, &av);
 	if (sclass == 0) {
 		rc = errno;
 		avc_log(SELINUX_ERROR, "Unknown class %s", class);
@@ -57,7 +57,6 @@ int selinux_check_access(const char *scon, const char *tcon, const char *class,
 		return -1;
 	}
 
-	av = string_to_av_perm(sclass, perm);
 	if (av == 0) {
 		rc = errno;
 		avc_log(SELINUX_ERROR, "Unknown permission %s for class %s",

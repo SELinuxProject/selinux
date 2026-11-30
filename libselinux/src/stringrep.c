@@ -297,6 +297,62 @@ access_vector_t string_to_av_perm(security_class_t tclass, const char *s)
 	return 0;
 }
 
+/*
+ * Translate a class name and one of its permission names using a
+ * single class cache entry. Separate string_to_security_class() and
+ * string_to_av_perm() calls drop discover_class_lock in between; if
+ * another thread flushes the cache for a policy reload at that point,
+ * string_to_av_perm() cannot rediscover the class from its value and
+ * reports a permission that the policy defines as unknown.
+ *
+ * *tclass is 0 if the class is unknown and *av is 0 if the class or
+ * the permission is unknown, with errno set.
+ */
+void selinux_string_to_class_perm(const char *class, const char *perm,
+				  security_class_t *tclass, access_vector_t *av)
+{
+	struct discover_class_node *node;
+	security_class_t kclass;
+	access_vector_t kperm = 0;
+	size_t i;
+
+	*av = 0;
+
+	for (;;) {
+		/* Discovers the class if it is not in the cache */
+		*tclass = string_to_security_class(class);
+		if (*tclass == 0)
+			return;
+
+		__pthread_mutex_lock(&discover_class_lock);
+		node = get_class_cache_entry_name(class);
+		if (node != NULL)
+			break;
+		/* Flushed since it was discovered; discover it again */
+		__pthread_mutex_unlock(&discover_class_lock);
+	}
+
+	kclass = node->value;
+	for (i = 0; i < MAXVECTORS && node->perms[i] != NULL; i++)
+		if (strcmp(node->perms[i], perm) == 0) {
+			kperm = UINT32_C(1) << i;
+			break;
+		}
+	__pthread_mutex_unlock(&discover_class_lock);
+
+	/* The class may have been rediscovered with another value */
+	*tclass = map_class(kclass);
+	if (*tclass == 0)
+		return;
+
+	if (kperm == 0) {
+		errno = EINVAL;
+		return;
+	}
+
+	*av = map_perm(*tclass, kperm);
+}
+
 const char *security_class_to_string(security_class_t tclass)
 {
 	struct discover_class_node *node;

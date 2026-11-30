@@ -9,6 +9,11 @@
 extern int require_seusers;
 extern size_t selinux_page_size;
 
+/* Look up a class and one of its permissions in a single class cache entry. */
+extern void selinux_string_to_class_perm(const char *class, const char *perm,
+					 security_class_t *tclass,
+					 access_vector_t *av);
+
 /* Make pthread_once optional */
 #pragma weak pthread_once
 #pragma weak pthread_key_create
