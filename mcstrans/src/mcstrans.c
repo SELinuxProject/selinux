@@ -2126,7 +2126,14 @@ int untrans_context(const char *incon, char **rcon)
 			if (!uraw) {
 				uraw = compute_raw_from_trans(urange, domain);
 				if (uraw) {
-					if (add_cache(domain, uraw, urange,
+					/*
+					 * The upper half may contain '-'.
+					 * Text that is split when looked up
+					 * as a whole range must not be
+					 * cached as a single level.
+					 */
+					if (!strchr(urange, '-') &&
+					    add_cache(domain, uraw, urange,
 						      TRANS_TO_RAW) < 0) {
 						free(uraw);
 						free(lraw);
