@@ -337,23 +337,30 @@ int getseuser(const char *username, const char *service, char **r_seuser,
 		goto err;
 
 	seuser++;
+	len = strlen(seuser);
+	if (len && seuser[len - 1] == '\n')
+		seuser[len - 1] = 0;
+
+	/* The range is optional: service:seuser[:range]. */
 	level = strchr(seuser, ':');
-	if (!level)
+	if (level) {
+		*level = 0;
+		level++;
+	}
+	if (!*seuser)
 		goto err;
-	*level = 0;
-	level++;
 	*r_seuser = strdup(seuser);
 	if (!*r_seuser)
 		goto err;
 
-	len = strlen(level);
-	if (len && level[len - 1] == '\n')
-		level[len - 1] = 0;
-
-	*r_level = strdup(level);
-	if (!*r_level) {
-		free(*r_seuser);
-		goto err;
+	if (level) {
+		*r_level = strdup(level);
+		if (!*r_level) {
+			free(*r_seuser);
+			goto err;
+		}
+	} else {
+		*r_level = NULL;
 	}
 	ret = 0;
 
