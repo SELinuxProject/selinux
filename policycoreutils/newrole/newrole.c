@@ -980,8 +980,13 @@ static int parse_command_line_arguments(int argc, char **argv, char *ttyn,
 	if (role_s && !type_s) {
 		/* get_default_type() returns malloc'd memory */
 		if (get_default_type(role_s, &type_ptr)) {
-			fprintf(stderr, _("Couldn't get default type.\n"));
+			/*
+			 * Audit before reporting: stderr belongs to the
+			 * caller, who can make the write block or raise
+			 * SIGPIPE.
+			 */
 			send_audit_message(0, old_context, new_con, ttyn);
+			fprintf(stderr, _("Couldn't get default type.\n"));
 			return -1;
 		}
 		type_s = type_ptr;
@@ -1032,8 +1037,9 @@ static int parse_command_line_arguments(int argc, char **argv, char *ttyn,
 	}
 
 	if (security_check_context(new_con) < 0) {
-		fprintf(stderr, _("%s is not a valid context\n"), new_con);
+		/* As above, audit before writing to the caller's stderr. */
 		send_audit_message(0, old_context, new_con, ttyn);
+		fprintf(stderr, _("%s is not a valid context\n"), new_con);
 		goto err_free;
 	}
 
@@ -1268,9 +1274,13 @@ int main(int argc, char *argv[])
 	if (!authenticate_via_shadow_passwd(pw.pw_name))
 #endif
 	{
+		/*
+		 * Audit before reporting: stderr belongs to the caller, who
+		 * can make the write block or raise SIGPIPE.
+		 */
+		send_audit_message(0, old_context, new_context, ttyn);
 		fprintf(stderr, _("newrole: incorrect password for %s\n"),
 			pw.pw_name);
-		send_audit_message(0, old_context, new_context, ttyn);
 		goto err_close_pam;
 	}
 
