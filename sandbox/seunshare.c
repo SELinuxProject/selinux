@@ -12,11 +12,15 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/syscall.h>
+#include <sys/xattr.h>
 #include <syslog.h>
 #include <sys/mount.h>
 #ifdef __NR_openat2
 #include <linux/openat2.h>
 #endif
+#include <linux/posix_acl.h>
+#include <linux/posix_acl_xattr.h>
+#include <endian.h>
 #include <pwd.h>
 #include <sched.h>
 #include <string.h>
@@ -736,6 +740,22 @@ static char *create_tmpdir(const char *src, struct stat *src_st,
 	struct stat tmp_st;
 	char *con = NULL;
 	bool created = false;
+	/* u::rwx,u:<caller>:rwx,g::---,m::rwx,o::--- */
+	const __le16 rwx = htole16(ACL_READ | ACL_WRITE | ACL_EXECUTE);
+	const __le32 no_id = htole32(ACL_UNDEFINED_ID);
+	const struct {
+		struct posix_acl_xattr_header hdr;
+		struct posix_acl_xattr_entry ent[5];
+	} acl = {
+		.hdr = { htole32(POSIX_ACL_XATTR_VERSION) },
+		.ent = {
+			{ htole16(ACL_USER_OBJ), rwx, no_id },
+			{ htole16(ACL_USER), rwx, htole32(pwd->pw_uid) },
+			{ htole16(ACL_GROUP_OBJ), htole16(0), no_id },
+			{ htole16(ACL_MASK), rwx, no_id },
+			{ htole16(ACL_OTHER), htole16(0), no_id },
+		},
+	};
 
 	/* get selinux context of source directory */
 	if (execcon) {
@@ -784,7 +804,23 @@ static char *create_tmpdir(const char *src, struct stat *src_st,
 	if (check_owner_gid(getgid(), tmpdir, out_st) < 0)
 		goto err;
 
-	/* change permissions of the temporary directory */
+	/*
+	 * Give the calling user access through an ACL entry for its UID
+	 * rather than through the group, which may have other members who
+	 * must not be able to read or populate the sandbox /tmp. Fail if
+	 * /tmp does not support ACLs instead of falling back to the group.
+	 */
+	if (fsetxattr(fd_t, "system.posix_acl_access", &acl, sizeof(acl), 0) ==
+	    -1) {
+		fprintf(stderr, _("Unable to set ACL on %s: %s\n"), tmpdir,
+			strerror(errno));
+		goto err;
+	}
+
+	/*
+	 * change permissions of the temporary directory; now that it has
+	 * an ACL, the group bits are the ACL mask, not the group's access
+	 */
 	if (fchmod(fd_t, 01770) == -1) {
 		fprintf(stderr, _("Unable to change mode on %s: %s\n"), tmpdir,
 			strerror(errno));
