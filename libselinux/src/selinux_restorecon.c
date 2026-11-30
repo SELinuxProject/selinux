@@ -2002,7 +2002,7 @@ void selinux_restorecon_set_exclude_list(const char **exclude_list)
 				SELINUX_ERROR,
 				"lstat error on exclude path \"%s\", %m - ignoring.\n",
 				exclude_list[i]);
-			break;
+			continue;
 		}
 		if (add_exclude(exclude_list[i], CALLER_EXCLUDED) &&
 		    errno == ENOMEM)
