@@ -10,6 +10,8 @@
 #include "context_internal.h"
 
 static char **customizable_list = NULL;
+/* errno to report while customizable_list is NULL */
+static int customizable_errno;
 static pthread_once_t customizable_once = PTHREAD_ONCE_INIT;
 
 static void customizable_init(void)
@@ -20,11 +22,14 @@ static void customizable_init(void)
 	char **list = NULL;
 
 	fp = selinux_policy_fopen(selinux_customizable_types_path(), "re");
-	if (!fp)
+	if (!fp) {
+		customizable_errno = errno;
 		return;
+	}
 
 	buf = malloc(selinux_page_size);
 	if (!buf) {
+		customizable_errno = ENOMEM;
 		fclose(fp);
 		return;
 	}
@@ -33,6 +38,7 @@ static void customizable_init(void)
 	}
 
 	if (fseek(fp, 0L, SEEK_SET) == -1) {
+		customizable_errno = errno;
 		free(buf);
 		fclose(fp);
 		return;
@@ -61,8 +67,11 @@ static void customizable_init(void)
 	}
 	fclose(fp);
 	free(buf);
-	if (!list)
+	if (!list) {
+		/* An empty file defines no types, like a missing one. */
+		customizable_errno = ctr ? ENOMEM : ENOENT;
 		return;
+	}
 	customizable_list = list;
 }
 
@@ -73,8 +82,10 @@ int is_context_customizable(const char *scontext)
 	context_t c;
 
 	__selinux_once(customizable_once, customizable_init);
-	if (!customizable_list)
+	if (!customizable_list) {
+		errno = customizable_errno;
 		return -1;
+	}
 
 	c = context_new(scontext);
 	if (!c)
@@ -83,6 +94,7 @@ int is_context_customizable(const char *scontext)
 	type = context_type_get(c);
 	if (!type) {
 		context_free(c);
+		errno = EINVAL;
 		return -1;
 	}
 
