@@ -2825,6 +2825,7 @@ static int semanage_direct_list_all(semanage_handle_t *sh,
 
 	int i = 0;
 	unsigned int r;
+	char fn[PATH_MAX];
 
 	struct raw_module *raw = NULL;
 	int raw_len = 0;
@@ -2900,6 +2901,18 @@ static int semanage_direct_list_all(semanage_handle_t *sh,
 			status = -1;
 			goto cleanup;
 		}
+
+		/*
+		 * A writable directory without lang_ext only caches the CIL
+		 * compiled from a read-only HLL module. Once no read-only
+		 * root provides that module any more, it is not a module.
+		 */
+		if (semanage_ro_root_count() > 0 &&
+		    semanage_module_find_path(sh, &modinfo,
+					      SEMANAGE_MODULE_PATH_LANG_EXT, fn,
+					      sizeof(fn)) == 0 &&
+		    access(fn, F_OK) != 0 && errno == ENOENT)
+			continue;
 
 		ret = semanage_direct_get_module_info(
 			sh, (const semanage_module_key_t *)(&modinfo),
@@ -3126,19 +3139,32 @@ static int semanage_direct_remove_key(semanage_handle_t *sh,
 	 * remove in the writable one; disabling is the closest equivalent.
 	 * Removing a writable-store copy that shadows a read-only one is
 	 * still allowed and simply un-shadows the vendor module.
+	 * Only lang_ext marks such a copy: a writable directory without it
+	 * merely caches the CIL compiled from a read-only HLL module.
 	 */
-	if (semanage_ro_root_count() > 0 && access(path, F_OK) != 0) {
+	if (semanage_ro_root_count() > 0) {
+		char lang_ext[PATH_MAX];
 		char ro_path[PATH_MAX];
 
-		if (semanage_module_find_path(
+		ret = semanage_module_get_path(
+			sh, (const semanage_module_info_t *)modkey,
+			SEMANAGE_MODULE_PATH_LANG_EXT, lang_ext,
+			sizeof(lang_ext));
+		if (ret != 0) {
+			status = -2;
+			goto cleanup;
+		}
+
+		if (access(lang_ext, F_OK) != 0 &&
+		    semanage_module_find_path(
 			    sh, (const semanage_module_info_t *)modkey,
-			    SEMANAGE_MODULE_PATH_NAME, ro_path,
+			    SEMANAGE_MODULE_PATH_LANG_EXT, ro_path,
 			    sizeof(ro_path)) == 0 &&
 		    access(ro_path, F_OK) == 0) {
 			errno = 0;
 			ERR(sh,
 			    "Module %s at priority %d is provided by the read-only store at %s and cannot be removed; use -d to disable it.",
-			    modkey->name, modkey->priority, ro_path);
+			    modkey->name, modkey->priority, dirname(ro_path));
 			status = -2;
 			goto cleanup;
 		}

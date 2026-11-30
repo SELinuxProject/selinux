@@ -563,12 +563,27 @@ int semanage_module_find_path(semanage_handle_t *sh,
 			      enum semanage_module_path_type type, char *path,
 			      size_t len)
 {
-	unsigned int i, n = semanage_ro_root_count();
+	unsigned int i = 0, n = semanage_ro_root_count();
 	const char *root;
 	char hll_path[PATH_MAX];
 	int ret;
 
-	for (i = 0;; i++) {
+	/*
+	 * A CIL module of the writable root has lang_ext beside it. Without
+	 * that, the root holds at most the cache compiled from a read-only
+	 * HLL module, which is stale once that module has become a CIL one.
+	 */
+	if (n > 0 && type == SEMANAGE_MODULE_PATH_CIL &&
+	    !strcasecmp(modinfo->lang_ext, "cil")) {
+		ret = semanage_module_get_path(
+			sh, modinfo, SEMANAGE_MODULE_PATH_LANG_EXT, path, len);
+		if (ret != 0)
+			return ret;
+		if (access(path, F_OK) != 0)
+			i = 1;
+	}
+
+	for (;; i++) {
 		root = (i == 0) ?
 			       semanage_module_write_root(sh) :
 			       semanage_ro_active_path(i - 1, SEMANAGE_MODULES);
