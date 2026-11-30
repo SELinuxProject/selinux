@@ -109,15 +109,23 @@ static gboolean io_channel_callback(GIOChannel *source, GIOCondition condition,
 				    gpointer data __attribute__((__unused__)))
 {
 	char buffer[BUF_LEN + 1];
-	gsize bytes_read;
-	unsigned int i = 0;
+	ssize_t bytes_read;
+	ssize_t i = 0;
 
 	if (condition & G_IO_IN) {
-		/* Data is available. */
-		g_io_channel_read_chars(source, buffer, sizeof(buffer),
-					&bytes_read, NULL);
+		/*
+		 * Data is available. Read it from the inotify descriptor
+		 * itself, as watch() does: read(2) only returns whole events,
+		 * whereas the buffered channel hands out exactly the number
+		 * of bytes asked for and so cuts an event in two as soon as
+		 * more than that is pending.
+		 */
+		bytes_read = read(g_io_channel_unix_get_fd(source), buffer,
+				  sizeof(buffer));
+		if (bytes_read < 0 && (errno == EAGAIN || errno == EINTR))
+			return TRUE;
 
-		if (!bytes_read) {
+		if (bytes_read <= 0) {
 			/* Session/Terminal Ended */
 			exit(0);
 		}
