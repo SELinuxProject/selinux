@@ -136,6 +136,11 @@ static int set_signal_handles(void)
 		return -1;
 	}
 
+	if (signal(SIGCHLD, SIG_DFL) == SIG_ERR) {
+		perror(_("Unable to set SIGCHLD handler"));
+		return -1;
+	}
+
 	return 0;
 }
 
@@ -150,6 +155,28 @@ static int set_signal_handles(void)
 		else                                       \
 			retval = -1;                       \
 	} while (0)
+
+static int wait_for_sandbox(void)
+{
+	pid_t pid = child;
+	siginfo_t info;
+	int rc, status;
+
+	/* Keep the process group reserved while forwarding signals. */
+	do {
+		rc = waitid(P_PID, pid, &info, WEXITED | WNOWAIT);
+	} while (rc < 0 && errno == EINTR);
+	child = 0;
+	if (rc < 0)
+		return -1;
+	do {
+		rc = waitpid(pid, &status, 0);
+	} while (rc < 0 && errno == EINTR);
+	if (rc < 0)
+		return -1;
+	status_to_retval(status, status);
+	return status;
+}
 
 /**
  * Spawn external command with dropped privileges. If @cwd_fd is not -1,
@@ -1038,8 +1065,6 @@ int main(int argc, char **argv)
 		 * init (the sandboxed command) exits, the kernel SIGKILLs
 		 * every remaining descendant regardless of process group,
 		 * and does so before the parent's waitpid() can return.
-		 * This closes the setsid()/setpgid() escape the post-wait
-		 * SIGKILL sweep cannot cover.
 		 *
 		 * unshare(CLONE_NEWPID) affects subsequent children only,
 		 * so fork once more; this intermediate process is what the
@@ -1343,31 +1368,7 @@ childerr:
 	if (drop_caps() == -1)
 		goto err;
 
-	/* parent waits for child exit to do the cleanup */
-	waitpid(child, &status, 0);
-	status_to_retval(status, status);
-
-	/*
-	 * Make sure the child process group is gone before cleanup runs.
-	 * SIGKILL each iteration so a descendant that fork()s between our
-	 * signal and its own exit is caught on the next pass. Zombies keep
-	 * the pgid alive until init reaps them, so give this a bounded
-	 * budget; with the fd-based shred in sandbox(1), timing out here
-	 * only leaves a straggler alongside a race-free cleanup.
-	 *
-	 * With the PID namespace above, waitpid() returning implies the
-	 * namespace has been torn down and no sandbox descendant is
-	 * running, so this sweep breaks on the first iteration; kept as
-	 * a cheap safety belt.
-	 */
-	for (int i = 0; i < 400; i++) {
-		struct timespec ts = { .tv_sec = 0,
-				       .tv_nsec = 5 * 1000 * 1000 };
-
-		if (kill(-child, SIGKILL) < 0 && errno == ESRCH)
-			break;
-		nanosleep(&ts, NULL);
-	}
+	status = wait_for_sandbox();
 
 	if (execcon && kill_all)
 		fprintf(stderr,
