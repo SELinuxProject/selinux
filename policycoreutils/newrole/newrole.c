@@ -748,7 +748,8 @@ static inline int send_audit_message(int success __attribute__((unused)),
 /**
  * This function attempts to relabel the tty. If this function fails, then
  * the fd is closed, the contexts are free'd and -1 is returned. On success,
- * a valid fd is returned and tty_context and new_tty_context are set.
+ * a valid fd is returned and tty_context and new_tty_context are set to raw
+ * contexts, so that restoring the label does not depend on mcstransd.
  *
  * This function will not fail if it can not relabel the tty when selinux is
  * in permissive mode.
@@ -760,6 +761,7 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 	int fd, rc;
 	char *tty_con = NULL;
 	char *new_tty_con = NULL;
+	char *raw_context = NULL;
 
 	if (!ttyn)
 		return 0;
@@ -785,7 +787,7 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 		return rc;
 	}
 
-	if (fgetfilecon(fd, &tty_con) < 0) {
+	if (fgetfilecon_raw(fd, &tty_con) < 0) {
 		fprintf(stderr,
 			_("%s!  Could not get current context "
 			  "for %s, not relabeling tty.\n"),
@@ -795,9 +797,10 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 	}
 
 	if (tty_con &&
-	    (security_compute_relabel(new_context, tty_con,
-				      string_to_security_class("chr_file"),
-				      &new_tty_con) < 0)) {
+	    (selinux_trans_to_raw_context(new_context, &raw_context) < 0 ||
+	     security_compute_relabel_raw(raw_context, tty_con,
+					  string_to_security_class("chr_file"),
+					  &new_tty_con) < 0)) {
 		fprintf(stderr,
 			_("%s!  Could not get new context for %s, "
 			  "not relabeling tty.\n"),
@@ -807,7 +810,7 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 	}
 
 	if (new_tty_con)
-		if (fsetfilecon(fd, new_tty_con) < 0) {
+		if (fsetfilecon_raw(fd, new_tty_con) < 0) {
 			fprintf(stderr,
 				_("%s!  Could not set new context for %s\n"),
 				enforcing ? "Error" : "Warning", ttyn);
@@ -817,11 +820,13 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 				goto close_fd;
 		}
 
+	freecon(raw_context);
 	*tty_context = tty_con;
 	*new_tty_context = new_tty_con;
 	return fd;
 
 close_fd:
+	freecon(raw_context);
 	freecon(tty_con);
 	close(fd);
 	return -1;
@@ -831,8 +836,8 @@ close_fd:
  * This function attempts to revert the relabeling done to the tty.
  * fd   - referencing the opened ttyn
  * ttyn - name of tty to restore
- * tty_context     - original context of the tty
- * new_tty_context - context tty was relabeled to
+ * tty_context     - original raw context of the tty
+ * new_tty_context - raw context tty was relabeled to
  *
  * Returns zero on success, non-zero otherwise
  */
@@ -852,7 +857,7 @@ static int restore_tty_label(int fd, const char *ttyn, const char *tty_context,
 		goto skip_relabel;
 
 	/* Verify that the tty still has the context set by newrole. */
-	if ((rc = fgetfilecon(fd, &chk_tty_context)) < 0) {
+	if ((rc = fgetfilecon_raw(fd, &chk_tty_context)) < 0) {
 		fprintf(stderr, "Could not fgetfilecon %s.\n", ttyn);
 		goto skip_relabel;
 	}
@@ -862,7 +867,7 @@ static int restore_tty_label(int fd, const char *ttyn, const char *tty_context,
 		goto skip_relabel;
 	}
 
-	if ((rc = fsetfilecon(fd, tty_context)) < 0)
+	if ((rc = fsetfilecon_raw(fd, tty_context)) < 0)
 		fprintf(stderr,
 			_("Warning! Could not restore context for %s\n"), ttyn);
 skip_relabel:
