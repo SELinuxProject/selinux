@@ -83,7 +83,7 @@ unsigned int mls_compute_string_len(mls_level_t *l)
 {
 	unsigned int len = 0;
 	char temp[16];
-	unsigned int i, level = 0;
+	unsigned int i, last = 0, level = 0;
 	ebitmap_node_t *cnode;
 
 	if (!l)
@@ -91,35 +91,37 @@ unsigned int mls_compute_string_len(mls_level_t *l)
 
 	len += snprintf(temp, sizeof(temp), "s%d", l->sens);
 
-	ebitmap_for_each_bit(&l->cat, cnode, i) {
-		if (ebitmap_node_get_bit(cnode, i)) {
-			if (level) {
-				level++;
-				continue;
-			}
-
-			len++; /* : or ,` */
-
-			len += snprintf(temp, sizeof(temp), "c%d", i);
+	/*
+	 * Only the nodes present in the ebitmap are visited, so a level
+	 * ends when the next set bit does not directly follow the last one.
+	 */
+	ebitmap_for_each_positive_bit(&l->cat, cnode, i) {
+		if (level && i == last + 1) {
 			level++;
-		} else {
-			if (level > 1)
-				len += snprintf(temp, sizeof(temp), ".c%d",
-						i - 1);
-			level = 0;
+			last = i;
+			continue;
 		}
+
+		if (level > 1)
+			len += snprintf(temp, sizeof(temp), ".c%d", last);
+
+		len++; /* : or ,` */
+
+		len += snprintf(temp, sizeof(temp), "c%d", i);
+		level = 1;
+		last = i;
 	}
 
 	/* Handle case where last category is the end of level */
 	if (level > 1)
-		len += snprintf(temp, sizeof(temp), ".c%d", i - 1);
+		len += snprintf(temp, sizeof(temp), ".c%d", last);
 	return len;
 }
 
 char *mls_level_to_string(mls_level_t *l)
 {
 	unsigned int wrote_sep, len = mls_compute_string_len(l);
-	unsigned int i, level = 0;
+	unsigned int i, last = 0, level = 0;
 	ebitmap_node_t *cnode;
 	wrote_sep = 0;
 
@@ -134,31 +136,31 @@ char *mls_level_to_string(mls_level_t *l)
 	p += sprintf(p, "s%d", l->sens);
 
 	/* categories */
-	ebitmap_for_each_bit(&l->cat, cnode, i) {
-		if (ebitmap_node_get_bit(cnode, i)) {
-			if (level) {
-				level++;
-				continue;
-			}
-
-			if (!wrote_sep) {
-				*p++ = ':';
-				wrote_sep = 1;
-			} else
-				*p++ = ',';
-			p += sprintf(p, "c%d", i);
+	ebitmap_for_each_positive_bit(&l->cat, cnode, i) {
+		if (level && i == last + 1) {
 			level++;
-		} else {
-			if (level > 1) {
-				if (level > 2)
-					*p++ = '.';
-				else
-					*p++ = ',';
-
-				p += sprintf(p, "c%d", i - 1);
-			}
-			level = 0;
+			last = i;
+			continue;
 		}
+
+		/* The previous level ended before this category */
+		if (level > 1) {
+			if (level > 2)
+				*p++ = '.';
+			else
+				*p++ = ',';
+
+			p += sprintf(p, "c%d", last);
+		}
+
+		if (!wrote_sep) {
+			*p++ = ':';
+			wrote_sep = 1;
+		} else
+			*p++ = ',';
+		p += sprintf(p, "c%d", i);
+		level = 1;
+		last = i;
 	}
 	/* Handle case where last category is the end of level */
 	if (level > 1) {
@@ -167,7 +169,7 @@ char *mls_level_to_string(mls_level_t *l)
 		else
 			*p++ = ',';
 
-		p += sprintf(p, "c%d", i - 1);
+		p += sprintf(p, "c%d", last);
 	}
 
 	*(result + len) = '\0';
