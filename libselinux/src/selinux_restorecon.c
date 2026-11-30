@@ -902,11 +902,12 @@ err:
  * Returns true if the digest of all partial matched contexts is the same as
  * the one saved by setxattr. Otherwise returns false and sets @have_digest
  * to indicate if @digest_out was set to the digest to apply after
- * relabeling this directory.
+ * relabeling this directory, and @stale_digest to indicate if the directory
+ * carries a saved digest that does not match.
  */
 static bool check_context_match_for_dir(const char *pathname,
 					uint8_t digest_out[SHA1_HASH_SIZE],
-					bool *have_digest)
+					bool *have_digest, bool *stale_digest)
 {
 	bool status;
 	size_t digest_len = 0;
@@ -914,6 +915,7 @@ static bool check_context_match_for_dir(const char *pathname,
 	uint8_t *calculated_digest = NULL;
 
 	*have_digest = false;
+	*stale_digest = false;
 
 	/* status = true if digests match, false otherwise. */
 	status = selabel_get_digests_all_partial_matches(fc_sehandle, pathname,
@@ -922,6 +924,8 @@ static bool check_context_match_for_dir(const char *pathname,
 							 &digest_len);
 	if (status)
 		goto free;
+
+	*stale_digest = read_digest != NULL;
 
 	/* Save digest of all matched contexts for the current directory. */
 	if (calculated_digest) {
@@ -1476,11 +1480,12 @@ static void *selinux_restorecon_thread(void *arg)
 			}
 
 			uint8_t digest[SHA1_HASH_SIZE];
-			bool have_digest = false;
+			bool have_digest = false, stale_digest = false;
 
 			if (descend && state->setrestorecondigest &&
 			    check_context_match_for_dir(ent_path, digest,
-							&have_digest) &&
+							&have_digest,
+							&stale_digest) &&
 			    !state->ignore_digest) {
 				selinux_log(
 					SELINUX_INFO,
@@ -1490,6 +1495,24 @@ static void *selinux_restorecon_thread(void *arg)
 				close(rd_fd);
 				prune_pathbuf(state);
 				continue;
+			}
+
+			/*
+			 * A saved digest that does not match stops describing
+			 * the labels below as soon as one of them is changed,
+			 * and the new digest is only written if the whole walk
+			 * completes without error. Remove it before relabeling
+			 * so that a failed or interrupted walk cannot leave it
+			 * behind to match an earlier specification again.
+			 */
+			if (stale_digest && !state->flags.nochange &&
+			    fremovexattr(rd_fd,
+					 RESTORECON_PARTIAL_MATCH_DIGEST) < 0 &&
+			    errno != ENODATA) {
+				selinux_log(
+					SELINUX_ERROR,
+					"Could not remove digest on %s: %m\n",
+					ent_path);
 			}
 
 			if (descend) {
