@@ -157,10 +157,11 @@ class AuditToPolicy:
             # This is the default if no input is specified
             f = sys.stdin
 
-        # Get the input
+        # Get the input. Audit records end with a line feed only: a carriage
+        # return can be part of a field value and must not start a new record.
         if filename is not None:
             try:
-                f = open(filename)
+                f = open(filename, newline='\n')
             except IOError as e:
                 sys.stderr.write('could not open file %s - "%s"\n' % (filename, str(e)))
                 sys.exit(1)
