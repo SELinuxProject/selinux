@@ -685,30 +685,12 @@ static void avc_dump_av(security_class_t tclass, access_vector_t av)
 	log_append(avc_audit_buf, " }");
 }
 
-/**
- * avc_dump_query - Display a SID pair and a class in human-readable form.
- * @ssid: source security identifier
- * @tsid: target security identifier
- * @tclass: target security class
- */
-static void avc_dump_query(security_id_t ssid, security_id_t tsid,
-			   security_class_t tclass)
-{
-	avc_get_lock(avc_lock);
-
-	log_append(avc_audit_buf, "scontext=%s tcontext=%s", ssid->ctx,
-		   tsid->ctx);
-
-	avc_release_lock(avc_lock);
-	log_append(avc_audit_buf, " tclass=%s",
-		   security_class_to_string(tclass));
-}
-
 void avc_audit(security_id_t ssid, security_id_t tsid, security_class_t tclass,
 	       access_vector_t requested, struct av_decision *avd, int result,
 	       void *a)
 {
 	access_vector_t denied, audited;
+	const char *permissive = "";
 
 	denied = requested & ~avd->allowed;
 	if (denied)
@@ -734,13 +716,17 @@ void avc_audit(security_id_t ssid, security_id_t tsid, security_class_t tclass,
 	avc_suppl_audit(a, tclass, avc_audit_buf + strlen(avc_audit_buf),
 			AVC_AUDIT_BUFSIZE - strlen(avc_audit_buf));
 
-	log_append(avc_audit_buf, " ");
-	avc_dump_query(ssid, tsid, tclass);
-
 	if (denied)
-		log_append(avc_audit_buf, " permissive=%u", result ? 0 : 1);
+		permissive = result ? " permissive=0" : " permissive=1";
 
-	avc_log(SELINUX_AVC, "%s", avc_audit_buf);
+	/*
+	 * The callback may have used all of the space left in the buffer,
+	 * so do not append the query and the result there, where they
+	 * would be truncated.
+	 */
+	avc_log(SELINUX_AVC, "%s scontext=%s tcontext=%s tclass=%s%s",
+		avc_audit_buf, ssid->ctx, tsid->ctx,
+		security_class_to_string(tclass), permissive);
 
 	avc_release_lock(avc_log_lock);
 }
