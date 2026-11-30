@@ -2614,7 +2614,13 @@ class SELinuxGui():
         renderer = self.boolean_column_1.get_cell_renderers()
 
     def browse_for_files(self, *args):
+        # The chooser is shared with import_config_show() and
+        # export_config_show(): undo what they set, or on_browse_select()
+        # would import from or export to the path chosen for labeling.
+        self.file_dialog.set_action(Gtk.FileChooserAction.SAVE)
+        self.file_dialog.set_title("")
         self.file_dialog.show()
+        self.import_export = None
 
     def close_config_window(self, *args):
         self.file_dialog.hide()
