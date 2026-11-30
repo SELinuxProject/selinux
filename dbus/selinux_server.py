@@ -74,6 +74,13 @@ class selinux_server(dbus.service.Object):
     def restorecon(self, path, sender):
         if not self.is_authorized(sender, "org.selinux.restorecon"):
             raise dbus.exceptions.DBusException("Not authorized")
+        # libselinux opens the file contexts once per process, but this
+        # service outlives policy updates: reopen them for every request so
+        # that the label applied is the one the installed policy specifies.
+        handle = selinux.selinux_restorecon_default_handle()
+        if handle is None:
+            raise OSError("Failed to open the SELinux file contexts")
+        selinux.selinux_restorecon_set_sehandle(handle)
         selinux.restorecon(str(path), recursive=1)
 
     #
