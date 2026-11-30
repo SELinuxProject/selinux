@@ -1113,9 +1113,15 @@ int main(int argc, char **argv)
 			goto childerr;
 		}
 
-		/* Remount / as SLAVE so that nothing mounted in the namespace 
-		   shows up in the parent */
-		if (mount("none", "/", NULL, MS_SLAVE | MS_REC, NULL) < 0) {
+		/*
+		 * Remount / as SLAVE so that nothing mounted in the namespace
+		 * shows up in the parent. Going through SHARED first leaves
+		 * the propagation from the parent as it is, but turns the
+		 * unbindable mounts of this namespace into private ones: the
+		 * recursive binds below would silently leave them out.
+		 */
+		if (mount("none", "/", NULL, MS_SHARED | MS_REC, NULL) < 0 ||
+		    mount("none", "/", NULL, MS_SLAVE | MS_REC, NULL) < 0) {
 			goto childerr;
 		}
 
@@ -1222,14 +1228,19 @@ int main(int argc, char **argv)
 				goto childerr;
 		}
 
-		/* mount homedir, runuserdir and tmpdir, in this order */
+		/*
+		 * mount homedir, runuserdir and tmpdir, in this order.
+		 * The caller-supplied directories are bound recursively:
+		 * a plain bind would leave out the mounts below them and
+		 * expose what those mounts hide or make read-only.
+		 */
 		if (runuserdir_s &&
 		    seunshare_mount(runuserdir_s, fd_runuserdir_s, RUNTIME_DIR,
 				    fd_runtime_dir, MS_REC, 0) != 0)
 			goto childerr;
 		if (homedir_s &&
 		    seunshare_mount(homedir_s, fd_homedir_s, resolved_path,
-				    fd_curhomedir, 0, 0) != 0)
+				    fd_curhomedir, MS_REC, 0) != 0)
 			goto childerr;
 		if (tmpdir_s) {
 			fd_tmp = open("/tmp", O_RDONLY | O_DIRECTORY |
