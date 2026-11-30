@@ -136,7 +136,7 @@ def chcat_add(orig, newcat, objects, login_ind):
         else:
             cat_string = cat
 
-        cmd = ["chcon", "-l", "%s:%s" % (sensitivity, cat_string), f]
+        cmd = ["chcon", "-l", "%s:%s" % (sensitivity, cat_string), "--", f]
         try:
             subprocess.check_call(cmd, stderr=subprocess.STDOUT, shell=False)
         except subprocess.CalledProcessError:
@@ -225,7 +225,7 @@ def chcat_remove(orig, newcat, objects, login_ind):
         else:
             new_serange = '%s:%s' % (sensitivity, cat)
 
-        cmd = ["chcon", "-l", new_serange, f]
+        cmd = ["chcon", "-l", new_serange, "--", f]
         try:
             subprocess.check_call(cmd, stderr=subprocess.STDOUT, shell=False)
         except subprocess.CalledProcessError:
@@ -273,7 +273,7 @@ def chcat_replace(newcat, objects, login_ind):
         for cat in newcat[2:]:
             new_serange = '%s,%s' % (new_serange, cat)
 
-    cmd = ["chcon", "-l", new_serange] + objects
+    cmd = ["chcon", "-l", new_serange, "--"] + objects
     try:
         subprocess.check_call(cmd, stderr=subprocess.STDOUT, shell=False)
     except subprocess.CalledProcessError:
