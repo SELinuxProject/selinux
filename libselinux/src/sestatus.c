@@ -82,7 +82,8 @@ static inline uint32_t read_sequence(struct selinux_status_t *status)
 /*
  * selinux_status_updated
  *
- * It returns whether something has been happened since the last call.
+ * It returns whether something has been happened since the last call,
+ * or since selinux_status_open() if this is the first call.
  * Because `selinux_status->sequence' shall be always incremented on
  * both of setenforce/policyreload events, so differences from the last
  * value informs us something has been happened.
@@ -123,16 +124,6 @@ int selinux_status_updated(void)
 	} else {
 		curr_seqno = read_sequence(selinux_status);
 	}
-
-	/*
-	 * `curr_seqno' is always even-number, so it does not match with
-	 * `last_seqno' being initialized to odd-number in the first call.
-	 * We never return 'something was updated' in the first call,
-	 * because this function focuses on status-updating since the last
-	 * invocation.
-	 */
-	if (last_seqno & 0x0001)
-		last_seqno = curr_seqno;
 
 	if (last_seqno == curr_seqno) {
 		__pthread_mutex_unlock(&status_lock);
@@ -338,7 +329,6 @@ int selinux_status_open(int fallback)
 	if (selinux_status == MAP_FAILED) {
 		goto error;
 	}
-	last_seqno = (uint32_t)(-1);
 
 	/* sequence must not be changed during references */
 	do {
@@ -347,6 +337,13 @@ int selinux_status_open(int fallback)
 		last_policyload = selinux_status->policyload;
 
 	} while (seqno != read_sequence(selinux_status));
+
+	/*
+	 * Updates are reported relative to the state seen here, so that
+	 * an event between this call and the first selinux_status_updated()
+	 * is processed rather than taken as the starting point.
+	 */
+	last_seqno = seqno;
 
 	/* No need to use avc threads if the kernel status page is available */
 	avc_using_threads = 0;
@@ -371,7 +368,7 @@ error:
 
 		/* mark as fallback mode */
 		selinux_status = MAP_FAILED;
-		last_seqno = (uint32_t)(-1);
+		last_seqno = 0; /* fallback_sequence starts at 0 below */
 
 		if (avc_using_threads) {
 			fallback_netlink_thread =

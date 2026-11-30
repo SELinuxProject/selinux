@@ -65,6 +65,8 @@ events will result in a cache flush.
 
 This function returns 0 if there have been no updates since the last call,
 1 if there have been updates since the last call, or \-1 on error.
+The first call reports updates since
+.BR selinux_status_open ().
 .sp
 .BR selinux_status_getenforce ()
 returns 0 if SELinux is running in permissive mode, 1 if enforcing mode,

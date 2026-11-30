@@ -150,7 +150,7 @@ static int avc_init_internal(const char *prefix,
 			     const struct avc_lock_callback *lock_cb)
 {
 	struct avc_node *new;
-	int i, rc = 0;
+	int i, rc = 0, enforcing;
 
 	if (avc_running)
 		return 0;
@@ -207,17 +207,11 @@ static int avc_init_internal(const char *prefix,
 		avc_node_freelist = new;
 	}
 
-	if (!avc_setenforce) {
-		rc = security_getenforce();
-		if (rc < 0) {
-			avc_log(SELINUX_ERROR,
-				"%s:  could not determine enforcing mode: %m\n",
-				avc_prefix);
-			goto err_audit_buf;
-		}
-		avc_enforcing = rc;
-	}
-
+	/*
+	 * Open the status page before reading the enforcing mode, so that
+	 * a setenforce after the mode was read is always reported by
+	 * selinux_status_updated().
+	 */
 	rc = selinux_status_open(0);
 	if (rc < 0) {
 		avc_log(SELINUX_ERROR,
@@ -225,9 +219,23 @@ static int avc_init_internal(const char *prefix,
 			avc_prefix, errno);
 		goto err_audit_buf;
 	}
+
+	if (!avc_setenforce) {
+		enforcing = security_getenforce();
+		if (enforcing < 0) {
+			avc_log(SELINUX_ERROR,
+				"%s:  could not determine enforcing mode: %m\n",
+				avc_prefix);
+			rc = -1;
+			goto err_status;
+		}
+		avc_enforcing = enforcing;
+	}
 	avc_running = 1;
 	return rc;
 
+err_status:
+	selinux_status_close();
 err_audit_buf:
 	while (avc_node_freelist) {
 		new = avc_node_freelist;
