@@ -1087,20 +1087,23 @@ allow %s_t %s_t:%s_socket name_%s;
         return newte
 
     def generate_fc(self):
+        def render(template, path):
+            pattern = re.escape(path)
+            return re.sub(r"TEMPLATETYPE|FILENAME|EXECUTABLE",
+                          lambda m: self.name if m[0] == "TEMPLATETYPE" else pattern,
+                          template)
+
         newfc = ""
         fclist = []
         for i in self.files.keys():
             if os.path.exists(i) and stat.S_ISSOCK(os.stat(i)[stat.ST_MODE]):
-                t1 = re.sub("TEMPLATETYPE", self.name, self.files[i][2].fc_sock_file)
+                template = self.files[i][2].fc_sock_file
             else:
-                t1 = re.sub("TEMPLATETYPE", self.name, self.files[i][2].fc_file)
-            t2 = t1.replace("FILENAME", re.escape(i))
-            fclist.append(re.sub("FILETYPE", self.files[i][0], t2))
+                template = self.files[i][2].fc_file
+            fclist.append(render(template, i))
 
         for i in self.dirs.keys():
-            t1 = re.sub("TEMPLATETYPE", self.name, self.dirs[i][2].fc_dir)
-            t2 = t1.replace("FILENAME", re.escape(i))
-            fclist.append(re.sub("FILETYPE", self.dirs[i][0], t2))
+            fclist.append(render(self.dirs[i][2].fc_dir, i))
 
         if self.type in USERS + [SANDBOX]:
             if len(fclist) == 0:
@@ -1110,12 +1113,10 @@ allow %s_t %s_t:%s_socket name_%s;
             raise ValueError(_("You must enter the executable path for your confined process"))
 
         if self.program:
-            t1 = executable.fc_program.replace("EXECUTABLE", re.escape(self.program))
-            fclist.append(re.sub("TEMPLATETYPE", self.name, t1))
+            fclist.append(render(executable.fc_program, self.program))
 
         if self.initscript != "":
-            t1 = executable.fc_initscript.replace("EXECUTABLE", re.escape(self.initscript))
-            fclist.append(re.sub("TEMPLATETYPE", self.name, t1))
+            fclist.append(render(executable.fc_initscript, self.initscript))
 
         fclist.sort()
         newfc = "\n".join(fclist)
