@@ -205,39 +205,6 @@ void watch_list_add(int fd, const char *path)
 	ptr = firstDir;
 	int len;
 
-	memset(&globbuf, 0, sizeof(globbuf));
-	globbuf.gl_opendir = nofollow_opendir;
-	globbuf.gl_readdir = nofollow_readdir;
-	globbuf.gl_closedir = nofollow_closedir;
-	globbuf.gl_lstat = nofollow_lstat;
-	globbuf.gl_stat = nofollow_lstat; /* never follow symlinks */
-	if (glob(path, GLOB_TILDE | GLOB_PERIOD | GLOB_ALTDIRFUNC, NULL,
-		 &globbuf) == 0) {
-		for (i = 0; i < globbuf.gl_pathc; i++) {
-			const char *p = globbuf.gl_pathv[i];
-
-			len = strlen(p) - 2;
-			if (len > 0 && strcmp(&p[len--], "/.") == 0)
-				continue;
-			if (len > 0 && strcmp(&p[len], "/..") == 0)
-				continue;
-			if (selinux_restorecon(p, r_opts.restorecon_flags) <
-			    0) {
-				if (errno != ENOENT) {
-					if (!run_as_user)
-						syslog(LOG_ERR,
-						       "Unable to relabel (%s) %s\n",
-						       p, strerror(errno));
-					else
-						fprintf(stderr,
-							"Unable to relabel (%s) %s\n",
-							p, strerror(errno));
-				}
-			}
-		}
-		globfree(&globbuf);
-	}
-
 	while (ptr != NULL) {
 		if (strcmp(dir, ptr->dir) == 0) {
 			strings_list_add(&ptr->files, file);
@@ -290,6 +257,43 @@ void watch_list_add(int fd, const char *path)
 		printf("%d: Dir=%s, File=%s\n", ptr->wd, ptr->dir, file);
 
 end:
+	/*
+	 * Relabel what is there now. The directory is watched by this point,
+	 * so nothing created during the scan is missed.
+	 */
+	memset(&globbuf, 0, sizeof(globbuf));
+	globbuf.gl_opendir = nofollow_opendir;
+	globbuf.gl_readdir = nofollow_readdir;
+	globbuf.gl_closedir = nofollow_closedir;
+	globbuf.gl_lstat = nofollow_lstat;
+	globbuf.gl_stat = nofollow_lstat; /* never follow symlinks */
+	if (glob(path, GLOB_TILDE | GLOB_PERIOD | GLOB_ALTDIRFUNC, NULL,
+		 &globbuf) == 0) {
+		for (i = 0; i < globbuf.gl_pathc; i++) {
+			const char *p = globbuf.gl_pathv[i];
+
+			len = strlen(p) - 2;
+			if (len > 0 && strcmp(&p[len--], "/.") == 0)
+				continue;
+			if (len > 0 && strcmp(&p[len], "/..") == 0)
+				continue;
+			if (selinux_restorecon(p, r_opts.restorecon_flags) <
+			    0) {
+				if (errno != ENOENT) {
+					if (!run_as_user)
+						syslog(LOG_ERR,
+						       "Unable to relabel (%s) %s\n",
+						       p, strerror(errno));
+					else
+						fprintf(stderr,
+							"Unable to relabel (%s) %s\n",
+							p, strerror(errno));
+				}
+			}
+		}
+		globfree(&globbuf);
+	}
+
 	free(xb);
 	free(xd);
 	return;
@@ -392,6 +396,19 @@ int watch(int fd, const char *watch_file)
 		if (debug_mode)
 			printf("wd=%d mask=%u cookie=%u len=%u\n", event->wd,
 			       event->mask, event->cookie, event->len);
+		if (event->mask & IN_Q_OVERFLOW) {
+			/*
+			 * The kernel dropped events, and any of them may have
+			 * been for a watched file, the watch list or utmp.
+			 * Forget the logged in users so that utmp is read
+			 * again and reread the watch list, which relabels
+			 * every file on it. The rest of the buffer was queued
+			 * before that scan.
+			 */
+			utmpwatcher_free();
+			read_config(fd, watch_file);
+			break;
+		}
 		if (event->mask & ~IN_IGNORED) {
 			if (event->wd == master_wd)
 				read_config(fd, watch_file);

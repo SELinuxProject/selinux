@@ -112,6 +112,7 @@ void utmpwatcher_free(void)
 {
 	if (utmp_ptr)
 		strings_list_free(utmp_ptr);
+	utmp_ptr = NULL;
 }
 
 #ifdef TEST
