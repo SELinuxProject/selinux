@@ -14,7 +14,6 @@ typedef struct dbase_policydb dbase_t;
 #include <stdio.h>
 #include <stdio_ext.h>
 #include <errno.h>
-#include <unistd.h>
 
 #include <sepol/policydb.h>
 
@@ -90,6 +89,7 @@ static int dbase_policydb_cache(semanage_handle_t *handle,
 	sepol_policydb_t *policydb = NULL;
 	sepol_policy_file_t *pf = NULL;
 	const char *fname = NULL;
+	unsigned int i, nroots;
 
 	/* Check if cache is needed */
 	if (dbase->attached)
@@ -98,16 +98,6 @@ static int dbase_policydb_cache(semanage_handle_t *handle,
 	if (!dbase_policydb_needs_resync(handle, dbase))
 		return STATUS_SUCCESS;
 
-	fname = dbase->path[handle->is_in_transaction];
-
-	/* Until the first local commit neither the writable store nor a
-	 * sandbox copied from it has a kernel policy; the policy in force
-	 * is then the one of a ro-store-root. */
-	if (semanage_ro_root_count() > 0 && access(fname, F_OK) != 0 &&
-	    errno == ENOENT)
-		fname = semanage_path_read(SEMANAGE_ACTIVE,
-					   SEMANAGE_STORE_KERNEL);
-
 	if (sepol_policydb_create(&policydb) < 0) {
 		ERR(handle, "could not create policydb object");
 		goto err;
@@ -115,7 +105,17 @@ static int dbase_policydb_cache(semanage_handle_t *handle,
 
 	/* Try opening file
 	 * ENOENT is not fatal - we just create an empty policydb */
+	nroots = semanage_ro_root_count();
+	fname = dbase->path[handle->is_in_transaction];
 	fp = fopen(fname, "rbe");
+	if (!fp && errno == ENOENT && nroots && handle->is_in_transaction) {
+		fname = dbase->path[0];
+		fp = fopen(fname, "rbe");
+	}
+	for (i = 0; !fp && errno == ENOENT && i < nroots; i++) {
+		fname = semanage_ro_active_path(i, SEMANAGE_STORE_KERNEL);
+		fp = fopen(fname, "rbe");
+	}
 	if (fp == NULL && errno != ENOENT) {
 		ERR(handle, "could not open %s for reading", fname);
 		goto err;
