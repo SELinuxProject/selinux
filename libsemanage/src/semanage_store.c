@@ -77,8 +77,10 @@ enum semanage_file_defs {
 static char *semanage_paths[SEMANAGE_NUM_STORES][SEMANAGE_STORE_NUM_PATHS];
 static char *semanage_files[SEMANAGE_NUM_FILES] = { NULL };
 
-static char **semanage_ro_active_paths;
+static char *(*semanage_ro_active_paths)[SEMANAGE_STORE_NUM_PATHS];
+static unsigned int *semanage_ro_order;
 static unsigned int semanage_n_ro_roots;
+static bool recheck_ro_roots;
 static int semanage_paths_initialized = 0;
 
 /* These are paths relative to the bottom of the module store */
@@ -215,16 +217,19 @@ static int semanage_init_ro_store_paths(semanage_handle_t *sh)
 	if (n == 0)
 		return 0;
 
-	semanage_ro_active_paths = calloc((size_t)n * SEMANAGE_STORE_NUM_PATHS,
-					  sizeof(*semanage_ro_active_paths));
+	semanage_ro_active_paths = calloc(n, sizeof(*semanage_ro_active_paths));
 	if (!semanage_ro_active_paths)
 		return -1;
+	semanage_ro_order = calloc(n, sizeof(*semanage_ro_order));
+	if (!semanage_ro_order)
+		goto err;
+	recheck_ro_roots = stat(semanage_files[SEMANAGE_ROOT], &store_sb) < 0;
 
 	for (i = 0; i < n; i++) {
 		if (asprintf(&store, "%s%s/%s", semanage_root(),
 			     sh->conf->ro_store_root_paths[i],
 			     sh->conf->store_path) < 0)
-			return -1;
+			goto err;
 
 		/*
 		 * The writable store is not a fallback for itself, e.g. when
@@ -235,8 +240,7 @@ static int semanage_init_ro_store_paths(semanage_handle_t *sh)
 		 * directory (trailing slash, symlink), by identity.
 		 */
 		if (strcmp(store, semanage_files[SEMANAGE_ROOT]) == 0 ||
-		    (stat(store, &sb) == 0 &&
-		     stat(semanage_files[SEMANAGE_ROOT], &store_sb) == 0 &&
+		    (!recheck_ro_roots && stat(store, &sb) == 0 &&
 		     sb.st_dev == store_sb.st_dev &&
 		     sb.st_ino == store_sb.st_ino)) {
 			free(store);
@@ -244,20 +248,31 @@ static int semanage_init_ro_store_paths(semanage_handle_t *sh)
 		}
 
 		for (j = 0; j < SEMANAGE_STORE_NUM_PATHS; j++) {
-			if (asprintf(&semanage_ro_active_paths
-					     [k * SEMANAGE_STORE_NUM_PATHS + j],
-				     "%s%s%s", store,
+			char *path;
+			if (asprintf(&path, "%s%s%s", store,
 				     semanage_store_paths[SEMANAGE_ACTIVE],
 				     semanage_sandbox_paths[j]) < 0) {
 				free(store);
-				return -1;
+				goto err;
 			}
+			semanage_ro_active_paths[k][j] = path;
 		}
 		free(store);
+		semanage_ro_order[k] = k;
 		k++;
 	}
 	semanage_n_ro_roots = k;
 	return 0;
+
+err:
+	for (i = 0; i < n; i++)
+		for (j = 0; j < SEMANAGE_STORE_NUM_PATHS; j++)
+			free(semanage_ro_active_paths[i][j]);
+	free(semanage_ro_active_paths);
+	semanage_ro_active_paths = NULL;
+	free(semanage_ro_order);
+	semanage_ro_order = NULL;
+	return -1;
 }
 
 static int semanage_init_final(semanage_handle_t *sh, const char *prefix)
@@ -524,7 +539,7 @@ const char *semanage_ro_active_path(unsigned int idx,
 {
 	if (idx >= semanage_n_ro_roots)
 		return NULL;
-	return semanage_ro_active_paths[idx * SEMANAGE_STORE_NUM_PATHS + file];
+	return semanage_ro_active_paths[semanage_ro_order[idx]][file];
 }
 
 /*
@@ -688,6 +703,25 @@ static int mkdir_recursive(const char *path, mode_t mode)
 
 /**************** functions that create module store ***************/
 
+/* Connected databases can retain path pointers. Filter the search order,
+ * not the backing strings, once the writable tree has an identity. */
+static void filter_ro_active_paths(const struct stat *active)
+{
+	unsigned int i, k = 0;
+	struct stat sb;
+
+	for (i = 0; i < semanage_n_ro_roots; i++) {
+		const char *path =
+			semanage_ro_active_path(i, SEMANAGE_TOPLEVEL);
+		if (stat(path, &sb) == 0 && sb.st_dev == active->st_dev &&
+		    sb.st_ino == active->st_ino)
+			continue;
+		semanage_ro_order[k++] = semanage_ro_order[i];
+	}
+	semanage_n_ro_roots = k;
+	recheck_ro_roots = false;
+}
+
 /* Check that the semanage store exists.  If 'create' is non-zero then
  * create the directories.  Returns 0 if module store exists (either
  * already or just created), -1 if does not exist or could not be
@@ -759,6 +793,14 @@ int semanage_create_store(semanage_handle_t *sh, int create)
 			    path);
 			return -1;
 		}
+	}
+	if (recheck_ro_roots) {
+		if (stat(path, &sb) < 0) {
+			ERR(sh, "Could not stat active module store at %s.",
+			    path);
+			return -1;
+		}
+		filter_ro_active_paths(&sb);
 	}
 	path = semanage_path(SEMANAGE_ACTIVE, SEMANAGE_MODULES);
 	if (stat(path, &sb) == -1) {
