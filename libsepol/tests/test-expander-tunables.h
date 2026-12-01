@@ -18,5 +18,6 @@
 #define __TEST_EXPANDER_TUNABLES_H__
 
 void test_expander_tunables_base_intact(void);
+void test_expander_tunable_assertions(void);
 
 #endif

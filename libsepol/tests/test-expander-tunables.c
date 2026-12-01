@@ -165,3 +165,97 @@ void test_expander_tunables_base_intact(void)
 	policydb_destroy(&expanded);
 	policydb_destroy(&preserved);
 }
+
+/* The module format admits assertions in branches that the source grammar
+ * restricts to access and type rules. Read the serialized form before link. */
+static void check_tunable_assertion(int xperm, int true_branch, int value)
+{
+	policydb_t src, base, out;
+	cond_node_t *cond;
+	avrule_t *r;
+	cond_bool_datum_t *tun;
+	void *image;
+	size_t len;
+	const int selected = true_branch == value;
+	const uint32_t allow = xperm ? AVRULE_XPERMS_ALLOWED : AVRULE_ALLOWED;
+	const uint32_t assertion = xperm ? AVRULE_XPERMS_NEVERALLOW :
+					   AVRULE_NEVERALLOW;
+
+	CU_ASSERT_EQUAL_FATAL(test_load_policy(&src, POLICY_BASE, mls,
+					       "test-expander",
+					       "tunable-assert.conf"),
+			      0);
+	tun = hashtab_search(src.p_bools.table, "test_tunable");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(tun);
+	tun->state = value;
+	cond = src.global->branch_list->cond_list;
+	CU_ASSERT_PTR_NOT_NULL_FATAL(cond);
+	r = true_branch ? cond->avtrue_list : cond->avfalse_list;
+	while (r && r->specified != allow)
+		r = r->next;
+	CU_ASSERT_PTR_NOT_NULL_FATAL(r);
+	r->specified = assertion;
+	CU_ASSERT_EQUAL_FATAL(policydb_to_image(NULL, &src, &image, &len), 0);
+	policydb_destroy(&src);
+	CU_ASSERT_EQUAL_FATAL(policydb_init(&base), 0);
+	CU_ASSERT_EQUAL_FATAL(policydb_from_image(NULL, image, len, &base), 0);
+	free(image);
+	CU_ASSERT_EQUAL_FATAL(link_modules(NULL, &base, NULL, 0, 0), 0);
+	CU_ASSERT_EQUAL_FATAL(policydb_init(&out), 0);
+	CU_ASSERT_EQUAL(expand_module(NULL, &base, &out, 0, 1) < 0, selected);
+	policydb_destroy(&out);
+
+	/* Reuse the same base; construct the identity type map for the
+	 * rule-only API from names rather than assuming numbering survives. */
+	CU_ASSERT_EQUAL_FATAL(policydb_init(&out), 0);
+	CU_ASSERT_EQUAL_FATAL(expand_module(NULL, &base, &out, 0, 0), 0);
+	r = out.global->branch_list->avrules;
+	CU_ASSERT_EQUAL(!!r, selected);
+	if (r)
+		CU_ASSERT_EQUAL(r->specified, assertion);
+	uint32_t *map = calloc(base.p_types.nprim, sizeof(*map));
+	CU_ASSERT_PTR_NOT_NULL_FATAL(map);
+	for (uint32_t i = 0; i < base.p_types.nprim; i++) {
+		type_datum_t *type = hashtab_search(out.p_types.table,
+						    base.p_type_val_to_name[i]);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(type);
+		map[i] = type->s.value;
+	}
+	avtab_destroy(&out.te_avtab);
+	avtab_destroy(&out.te_cond_avtab);
+	CU_ASSERT_EQUAL_FATAL(expand_module_avrules(NULL, &base, &out, map,
+						    NULL, NULL, NULL, 0, 1),
+			      0);
+	CU_ASSERT_EQUAL(!!out.unsupported_format, selected);
+	avtab_key_t key = {
+		.source_type = ((type_datum_t *)hashtab_search(
+					out.p_types.table, "subject_t"))
+				       ->s.value,
+		.target_type = ((type_datum_t *)hashtab_search(
+					out.p_types.table, "object_t"))
+				       ->s.value,
+		.target_class = ((class_datum_t *)hashtab_search(
+					 out.p_classes.table, "file"))
+					->s.value,
+		.specified = xperm ? AVTAB_XPERMS_NEVERALLOW : AVTAB_NEVERALLOW,
+	};
+	avtab_datum_t *datum = avtab_search(&out.te_avtab, &key);
+	CU_ASSERT_EQUAL(!!datum, selected);
+	if (datum && xperm) {
+		CU_ASSERT_PTR_NOT_NULL_FATAL(datum->xperms);
+		CU_ASSERT_EQUAL(datum->xperms->driver, 0x12);
+		CU_ASSERT_EQUAL(datum->xperms->perms[0], 2);
+	}
+	free(map);
+	policydb_destroy(&out);
+	policydb_destroy(&base);
+}
+
+void test_expander_tunable_assertions(void)
+{
+	for (int xperm = 0; xperm <= 1; xperm++)
+		for (int true_branch = 0; true_branch <= 1; true_branch++)
+			for (int value = 0; value <= 1; value++)
+				check_tunable_assertion(xperm, true_branch,
+							value);
+}

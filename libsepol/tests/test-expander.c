@@ -367,5 +367,10 @@ int expander_add_tests(CU_pSuite suite)
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
+	if (!CU_add_test(suite, "expander_tunable_assertions",
+			 test_expander_tunable_assertions)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
 	return 0;
 }
