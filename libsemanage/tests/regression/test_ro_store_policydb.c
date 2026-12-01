@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <semanage/semanage.h>
 
 static char root[] = "/tmp/semanage-ro-store-XXXXXX";
@@ -81,9 +82,49 @@ static void check(int in_transaction, int expect_bool, int expect_port)
 	semanage_handle_destroy(sh);
 }
 
+static void check_error_retry(int in_transaction, int denied)
+{
+	char policy[256];
+	semanage_handle_t *sh = semanage_handle_create();
+	semanage_bool_key_t *key;
+	int exists = -1;
+
+	snprintf(policy, sizeof(policy), "%s/high/store/active/policy.kern",
+		 root);
+	if (denied) {
+		install_policy("test_bool.policy",
+			       "/high/store/active/policy.kern");
+		assert(chmod(policy, 0) == 0);
+	} else {
+		assert(symlink("policy.kern", policy) == 0);
+	}
+
+	assert(sh);
+	semanage_select_store(sh, "store", SEMANAGE_CON_DIRECT);
+	assert(semanage_connect(sh) >= 0);
+	if (in_transaction)
+		assert(semanage_begin_transaction(sh) >= 0);
+	assert(semanage_bool_key_create(sh, "first_bool", &key) >= 0);
+	assert(semanage_bool_exists(sh, key, &exists) < 0);
+
+	if (denied) {
+		assert(chmod(policy, 0600) == 0);
+	} else {
+		assert(unlink(policy) == 0);
+		install_policy("test_bool.policy",
+			       "/high/store/active/policy.kern");
+	}
+	assert(semanage_bool_exists(sh, key, &exists) >= 0);
+	assert(exists == 1);
+	semanage_bool_key_free(key);
+	assert(semanage_disconnect(sh) >= 0);
+	semanage_handle_destroy(sh);
+	assert(unlink(policy) == 0);
+}
+
 int main(void)
 {
-	const char conf[] = "store-root = /rw\nro-store-root = /ro\n";
+	const char conf[] = "store-root = /rw\nro-store-root = /high:/ro\n";
 
 	assert(mkdtemp(root));
 	make_dir("/etc");
@@ -97,10 +138,21 @@ int main(void)
 	make_dir("/ro");
 	make_dir("/ro/store");
 	make_dir("/ro/store/active");
+	make_dir("/high");
+	make_dir("/high/store");
+	make_dir("/high/store/active");
 	install_policy("test_bool.policy", "/ro/store/active/policy.kern");
 	check(0, 1, 0);
 	check(1, 1, 0);
 	check(0, 1, 0);
+
+	install_policy("test_port.policy", "/ro/store/active/policy.kern");
+	for (int transaction = 0; transaction <= 1; transaction++) {
+		check_error_retry(transaction, 0);
+		if (geteuid() != 0)
+			check_error_retry(transaction, 1);
+	}
+	install_policy("test_bool.policy", "/ro/store/active/policy.kern");
 
 	/* A policy in the writable store shadows the read-only one. */
 	make_dir("/rw");
@@ -111,6 +163,6 @@ int main(void)
 	check(1, 0, 1);
 
 	assert(nftw(root, remove_entry, 16, FTW_DEPTH | FTW_PHYS) == 0);
-	printf("Read-only store policy records: 5 cases passed.\n");
+	puts("Read-only store policy records and error recovery passed.");
 	return 0;
 }
