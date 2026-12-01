@@ -2326,19 +2326,39 @@ static int cond_node_map_bools(expand_state_t *state, cond_node_t *cn)
 static int cond_node_copy(expand_state_t *state, cond_node_t *cn)
 {
 	cond_node_t *new_cond, *tmp;
+	avrule_t *rules;
+	int cur_state;
 
 	if (cn == NULL) {
 		return 0;
 	}
+
+	/* If current cond_node_t is of tunable, add the rules of its
+	 * effective branch to te_avtab permanently and skip it, the
+	 * unused branch is discarded. The rules stay on the cond_node_t
+	 * since the base may still be written or expanded again. Unlike
+	 * booleans, tunables are handled in the order they are given. */
+	if (cn->flags & COND_NODE_FLAGS_TUNABLE) {
+		cur_state = cond_evaluate_expr(state->base, cn->expr);
+		if (cur_state == -1) {
+			printf("Expression result was "
+			       "undefined, skipping all"
+			       "rules\n");
+			return cond_node_copy(state, cn->next);
+		}
+
+		rules = (cur_state == 1) ? cn->avtrue_list : cn->avfalse_list;
+		if (cond_avrule_list_copy(state->out, rules,
+					  &state->out->te_avtab, NULL, NULL,
+					  state->typemap, 0, state))
+			return -1;
+
+		return cond_node_copy(state, cn->next);
+	}
+
 	if (cond_node_copy(state, cn->next)) {
 		return -1;
 	}
-
-	/* If current cond_node_t is of tunable, its effective branch
-	 * has been appended to its home decl->avrules list during link
-	 * and now we should just skip it. */
-	if (cn->flags & COND_NODE_FLAGS_TUNABLE)
-		return 0;
 
 	if (cond_normalize_expr(state->base, cn)) {
 		ERR(state->handle, "Error while normalizing conditional");
@@ -3176,20 +3196,18 @@ static void discard_tunables(sepol_handle_t *sh, policydb_t *pol)
 	avrule_decl_t *decl;
 	cond_node_t *cur_node;
 	cond_expr_t *cur_expr;
-	int cur_state, preserve_tunables = 0;
-	avrule_t *tail, *to_be_appended;
+	int preserve_tunables = 0;
 
 	if (sh && sh->preserve_tunables)
 		preserve_tunables = 1;
 
 	/* Iterate through all cond_node of all enabled decls, if a cond_node
-	 * is about tunable, calculate its state value and concatenate one of
-	 * its avrule list to the current decl->avrules list. On the other
-	 * hand, the disabled unused branch of a tunable would be discarded.
+	 * is about tunable, flag it so that cond_node_copy() would add its
+	 * effective branch to te_avtab and discard the unused branch.
 	 *
-	 * Note, such tunable cond_node would be skipped over in expansion,
-	 * so we won't have to worry about removing it from decl->cond_list
-	 * here :-)
+	 * Note, the avrule lists of a tunable cond_node must be left alone:
+	 * the policy is the caller's, who may go on to write it or to
+	 * expand it again, e.g. with tunables preserved.
 	 *
 	 * If tunables are requested to be preserved then they would be
 	 * "transformed" as booleans by having their TUNABLE flag cleared.
@@ -3198,10 +3216,6 @@ static void discard_tunables(sepol_handle_t *sh, policydb_t *pol)
 		decl = block->enabled;
 		if (decl == NULL || decl->enabled == 0)
 			continue;
-
-		tail = decl->avrules;
-		while (tail && tail->next)
-			tail = tail->next;
 
 		for (cur_node = decl->cond_list; cur_node != NULL;
 		     cur_node = cur_node->next) {
@@ -3228,35 +3242,6 @@ static void discard_tunables(sepol_handle_t *sh, policydb_t *pol)
 				cur_node->flags &= ~COND_NODE_FLAGS_TUNABLE;
 			} else {
 				cur_node->flags |= COND_NODE_FLAGS_TUNABLE;
-				cur_state =
-					cond_evaluate_expr(pol, cur_node->expr);
-				if (cur_state == -1) {
-					printf("Expression result was "
-					       "undefined, skipping all"
-					       "rules\n");
-					continue;
-				}
-
-				to_be_appended = (cur_state == 1) ?
-							 cur_node->avtrue_list :
-							 cur_node->avfalse_list;
-
-				if (tail)
-					tail->next = to_be_appended;
-				else
-					tail = decl->avrules = to_be_appended;
-
-				/* Now that the effective branch has been
-				 * appended, neutralize its original pointer */
-				if (cur_state == 1)
-					cur_node->avtrue_list = NULL;
-				else
-					cur_node->avfalse_list = NULL;
-
-				/* Update the tail of decl->avrules for
-				 * further concatenation */
-				while (tail && tail->next)
-					tail = tail->next;
 			}
 		}
 	}
@@ -3276,10 +3261,10 @@ int expand_module(sepol_handle_t *handle, policydb_t *base, policydb_t *out,
 	avrule_block_t *curblock;
 	int repeats = 0;
 
-	/* Append tunable's avtrue_list or avfalse_list to the avrules list
-	 * of its home decl depending on its state value, so that the effect
-	 * rules of a tunable would be added to te_avtab permanently. Whereas
-	 * the disabled unused branch would be discarded.
+	/* Flag the cond_node of tunables, so that the rules of avtrue_list
+	 * or avfalse_list of a tunable, depending on its state value, would
+	 * be added to te_avtab permanently. Whereas the disabled unused
+	 * branch would be discarded.
 	 *
 	 * Originally this function is called at the very end of link phase,
 	 * however, we need to keep the linked policy intact for analysis
