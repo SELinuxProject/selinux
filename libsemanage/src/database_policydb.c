@@ -14,6 +14,7 @@ typedef struct dbase_policydb dbase_t;
 #include <stdio.h>
 #include <stdio_ext.h>
 #include <errno.h>
+#include <unistd.h>
 
 #include <sepol/policydb.h>
 
@@ -98,6 +99,14 @@ static int dbase_policydb_cache(semanage_handle_t *handle,
 		return STATUS_SUCCESS;
 
 	fname = dbase->path[handle->is_in_transaction];
+
+	/* Until the first local commit neither the writable store nor a
+	 * sandbox copied from it has a kernel policy; the policy in force
+	 * is then the one of a ro-store-root. */
+	if (semanage_ro_root_count() > 0 && access(fname, F_OK) != 0 &&
+	    errno == ENOENT)
+		fname = semanage_path_read(SEMANAGE_ACTIVE,
+					   SEMANAGE_STORE_KERNEL);
 
 	if (sepol_policydb_create(&policydb) < 0) {
 		ERR(handle, "could not create policydb object");
