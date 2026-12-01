@@ -208,7 +208,9 @@ static int semanage_init_store_paths(const char *root)
 
 static int semanage_init_ro_store_paths(semanage_handle_t *sh)
 {
-	unsigned int i, j, n = sh->conf->n_ro_store_roots;
+	unsigned int i, j, k = 0, n = sh->conf->n_ro_store_roots;
+	struct stat sb, store_sb;
+	char *store;
 
 	if (n == 0)
 		return 0;
@@ -218,18 +220,43 @@ static int semanage_init_ro_store_paths(semanage_handle_t *sh)
 	if (!semanage_ro_active_paths)
 		return -1;
 
-	for (i = 0; i < n; i++)
+	for (i = 0; i < n; i++) {
+		if (asprintf(&store, "%s%s/%s", semanage_root(),
+			     sh->conf->ro_store_root_paths[i],
+			     sh->conf->store_path) < 0)
+			return -1;
+
+		/*
+		 * The writable store is not a fallback for itself, e.g. when
+		 * the store that ro-store-root names is the one being
+		 * maintained (semodule -S): its ACTIVE tree would show
+		 * through what a transaction removed from the sandbox.
+		 * Compare by name and, for another spelling of the same
+		 * directory (trailing slash, symlink), by identity.
+		 */
+		if (strcmp(store, semanage_files[SEMANAGE_ROOT]) == 0 ||
+		    (stat(store, &sb) == 0 &&
+		     stat(semanage_files[SEMANAGE_ROOT], &store_sb) == 0 &&
+		     sb.st_dev == store_sb.st_dev &&
+		     sb.st_ino == store_sb.st_ino)) {
+			free(store);
+			continue;
+		}
+
 		for (j = 0; j < SEMANAGE_STORE_NUM_PATHS; j++) {
 			if (asprintf(&semanage_ro_active_paths
-					     [i * SEMANAGE_STORE_NUM_PATHS + j],
-				     "%s%s/%s%s%s", semanage_root(),
-				     sh->conf->ro_store_root_paths[i],
-				     sh->conf->store_path,
+					     [k * SEMANAGE_STORE_NUM_PATHS + j],
+				     "%s%s%s", store,
 				     semanage_store_paths[SEMANAGE_ACTIVE],
-				     semanage_sandbox_paths[j]) < 0)
+				     semanage_sandbox_paths[j]) < 0) {
+				free(store);
 				return -1;
+			}
 		}
-	semanage_n_ro_roots = n;
+		free(store);
+		k++;
+	}
+	semanage_n_ro_roots = k;
 	return 0;
 }
 

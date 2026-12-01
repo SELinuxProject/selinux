@@ -61,6 +61,11 @@ on a module that exists only in a read-only root is refused (use
 to disable it), as is
 .B semodule \-e
 on a module that a read-only root marks disabled.
+A listed root that is
+.B store-root
+itself, as when the store below it is being maintained with
+.BR "semodule \-S" ,
+is ignored.
 Unset by default, in which case only
 .B store-root
 is searched and behavior is unchanged.
