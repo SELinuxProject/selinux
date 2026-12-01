@@ -65,6 +65,20 @@ Specify how the kernel should handle unknown classes or permissions (deny, allow
 .B \-c policyvers
 Specify the policy version, defaults to the latest.
 
+.SH "UPGRADING BINARY MODULES"
+Older versions of
+.B checkmodule
+could record incorrect declarations or requirements for type aliases in
+optional blocks.  To correct an affected binary module, recompile its
+original policy source with a corrected
+.BR checkmodule ,
+repackage it if distributed as a .pp file, and reinstall it.
+Relinking an existing .mod file or running
+.B semodule \-B
+on the installed package does not repair the stored declarations or
+requirements.  Modules installed directly from CIL source do not need
+this recompilation.
+
 .SH EXAMPLE
 .nf
 # Build a MLS/MCS-enabled non-base policy module.
