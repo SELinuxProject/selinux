@@ -2320,6 +2320,8 @@ static int cond_node_map_bools(expand_state_t *state, cond_node_t *cn)
 	return 0;
 }
 
+static int expand_unconditional_rules(expand_state_t *state, avrule_t *rules);
+
 /* copy the nodes in *reverse* order -- the result is that the last
  * given conditional appears first in the policy, so as to match the
  * behavior of the upstream compiler */
@@ -2348,9 +2350,7 @@ static int cond_node_copy(expand_state_t *state, cond_node_t *cn)
 		}
 
 		rules = (cur_state == 1) ? cn->avtrue_list : cn->avfalse_list;
-		if (cond_avrule_list_copy(state->out, rules,
-					  &state->out->te_avtab, NULL, NULL,
-					  state->typemap, 0, state))
+		if (expand_unconditional_rules(state, rules))
 			return -1;
 
 		return cond_node_copy(state, cn->next);
@@ -3067,6 +3067,31 @@ err:
 	return -1;
 }
 
+static int expand_unconditional_rules(expand_state_t *state, avrule_t *rules)
+{
+	for (; rules; rules = rules->next) {
+		if (rules->specified &
+		    (AVRULE_NEVERALLOW | AVRULE_XPERMS_NEVERALLOW)) {
+			if (!state->expand_neverallow) {
+				if (copy_neverallow(state->out, state->typemap,
+						    rules)) {
+					ERR(state->handle,
+					    "Error while copying neverallow.");
+					return -1;
+				}
+				continue;
+			}
+			state->out->unsupported_format = 1;
+		}
+		if (convert_and_expand_rule(
+			    state->handle, state->out, state->typemap, rules,
+			    &state->out->te_avtab, NULL, NULL, 0,
+			    state->expand_neverallow) != EXPAND_RULE_SUCCESS)
+			return -1;
+	}
+	return 0;
+}
+
 /* 
  * Expands the avrule blocks for a policy. RBAC rules are copied. Neverallow
  * rules are copied or expanded as per the settings in the state object; all
@@ -3091,7 +3116,6 @@ static int copy_and_expand_avrule_block(expand_state_t *state)
 
 	while (curblock) {
 		avrule_decl_t *decl = curblock->enabled;
-		avrule_t *cur_avrule;
 
 		if (decl == NULL) {
 			/* nothing was enabled within this block */
@@ -3112,33 +3136,8 @@ static int copy_and_expand_avrule_block(expand_state_t *state)
 			goto cleanup;
 
 		/* copy rules */
-		cur_avrule = decl->avrules;
-		while (cur_avrule != NULL) {
-			if (!(state->expand_neverallow) &&
-			    cur_avrule->specified &
-				    (AVRULE_NEVERALLOW |
-				     AVRULE_XPERMS_NEVERALLOW)) {
-				/* copy this over directly so that assertions are checked later */
-				if (copy_neverallow(state->out, state->typemap,
-						    cur_avrule))
-					ERR(state->handle,
-					    "Error while copying neverallow.");
-			} else {
-				if (cur_avrule->specified &
-				    (AVRULE_NEVERALLOW |
-				     AVRULE_XPERMS_NEVERALLOW))
-					state->out->unsupported_format = 1;
-				if (convert_and_expand_rule(
-					    state->handle, state->out,
-					    state->typemap, cur_avrule,
-					    &state->out->te_avtab, NULL, NULL,
-					    0, state->expand_neverallow) !=
-				    EXPAND_RULE_SUCCESS) {
-					goto cleanup;
-				}
-			}
-			cur_avrule = cur_avrule->next;
-		}
+		if (expand_unconditional_rules(state, decl->avrules))
+			goto cleanup;
 
 		/* copy conditional rules */
 		if (cond_node_copy(state, decl->cond_list))
