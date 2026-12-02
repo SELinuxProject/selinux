@@ -96,18 +96,30 @@ def copyfile(file, srcdir, dest):
         # out of it.  Reach the copy through directory file descriptors,
         # never following a symlink below dest, and create it anew rather
         # than write to what already has its name.
-        def copy(src, name, dirfd):
-            if os.path.isdir(src):
+        # Read the source through descriptors as well: acquire the
+        # selected name once, then reach everything below it relative
+        # to that descriptor, never following a symbolic link.
+        def copy(sfd, src, name, dirfd):
+            st = os.fstat(sfd)
+            if stat.S_ISDIR(st.st_mode):
                 os.mkdir(name, 0o700, dir_fd=dirfd)
                 fd = os.open(name, nofollow, dir_fd=dirfd)
                 try:
-                    for entry in os.listdir(src):
-                        copy(src + "/" + entry, entry, fd)
-                    shutil.copystat(src, "/proc/self/fd/%d" % fd)
+                    for entry in os.listdir(sfd):
+                        entryfd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW
+                                          | os.O_NONBLOCK, dir_fd=sfd)
+                        try:
+                            copy(entryfd, src + "/" + entry, entry, fd)
+                        finally:
+                            os.close(entryfd)
+                    shutil.copystat("/proc/self/fd/%d" %sfd,
+                                    "/proc/self/fd/%d" % fd)
                 finally:
                     os.close(fd)
+            elif not stat.S_ISREG(st.st_mode):
+                raise shutil.SpecialFileError(
+                        "`%s` is not a regular file" % src)
             else:
-                st = os.stat(src)
                 try:
                     if os.path.samestat(st, os.stat(name, dir_fd=dirfd,
                                                     follow_symlinks=False)):
@@ -119,7 +131,8 @@ def copyfile(file, srcdir, dest):
                 fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
                              0o600, dir_fd=dirfd)
                 try:
-                    shutil.copy2(src, "/proc/self/fd/%d" % fd)
+                    shutil.copy2("/proc/self/fd/%d" % sfd,
+                                 "/proc/self/fd/%d" % fd)
                 finally:
                     os.close(fd)
 
@@ -134,7 +147,11 @@ def copyfile(file, srcdir, dest):
                 os.close(dirfd)
                 dirfd = fd
             dest = "/".join([dest] + subdirs + [bname])
-            copy(file, bname, dirfd)
+            sfd = os.open(file, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                copy(sfd, file, bname, dirfd)
+            finally:
+                os.close(sfd)
             mtime = os.stat(bname, dir_fd=dirfd, follow_symlinks=False).st_mtime
         finally:
             os.close(dirfd)
