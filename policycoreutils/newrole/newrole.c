@@ -1123,6 +1123,8 @@ int main(int argc, char *argv[])
 
 	int fd;
 	pid_t childPid = 0;
+	const char *shell = NULL; /* shell to execute in the new context */
+	bool login_shell = true;
 	char *shell_argv0 = NULL;
 	int enforcing;
 
@@ -1210,6 +1212,7 @@ int main(int argc, char *argv[])
 	memset(&pw, 0, sizeof(pw));
 	if (extract_pw_data(&pw))
 		goto err_free;
+	shell = pw.pw_shell;
 
 #ifdef USE_PAM
 	if (read_pam_config()) {
@@ -1219,7 +1222,21 @@ int main(int argc, char *argv[])
 	}
 
 	if (app_service_names != NULL && optind < argc) {
-		if (strcmp(argv[optind], "-c") == 0 && optind < (argc - 1)) {
+		/* Characters without special meaning to the shell. */
+		static const char plain_chars[] =
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+			"0123456789 _./=:,@%+-";
+
+		/*
+		 * The service of a command may skip re-authentication, so
+		 * only use it if nothing but that command can run: it is the
+		 * sole shell argument after -c, is free of shell syntax, and
+		 * is run without the caller's environment by a non-login
+		 * /bin/sh, which reads none of the caller's startup files.
+		 */
+		if (strcmp(argv[optind], "-c") == 0 && optind == (argc - 2) &&
+		    !preserve_environment &&
+		    !argv[optind + 1][strspn(argv[optind + 1], plain_chars)]) {
 			/*
 			 * Check for a separate pam service name for the 
 			 * command when invoked by newrole.
@@ -1230,8 +1247,11 @@ int main(int argc, char *argv[])
 				char *app_service_name = (char *)hashtab_search(
 					app_service_names, cmd);
 				free(cmd);
-				if (app_service_name != NULL)
+				if (app_service_name != NULL) {
 					service_name = app_service_name;
+					shell = "/bin/sh";
+					login_shell = false;
+				}
 			}
 		}
 	}
@@ -1358,7 +1378,7 @@ int main(int argc, char *argv[])
 		optind = 1;
 
 	/* This is ugly, but use newrole's argv for the exec'd shells argv */
-	if (asprintf(&shell_argv0, "-%s", pw.pw_shell) < 0) {
+	if (asprintf(&shell_argv0, "%s%s", login_shell ? "-" : "", shell) < 0) {
 		fprintf(stderr, _("Error allocating shell's argv0.\n"));
 		shell_argv0 = NULL;
 		goto err_close_pam;
@@ -1406,7 +1426,7 @@ int main(int argc, char *argv[])
 				  "aborting\n"));
 		goto err_close_pam_session;
 	}
-	execv(pw.pw_shell, argv + optind - 1);
+	execv(shell, argv + optind - 1);
 
 	/*
 	 * Error path cleanup

@@ -60,6 +60,13 @@ then the pam service name listed in that
 file for the command will be used rather than the normal newrole pam
 configuration.  This allows for per-command pam configuration when
 invoked via newrole, e.g. to skip the interactive re-authentication phase.
+The per-command pam service is only used if \-c and the command are the only
+.IR ARGS ,
+.B \-p
+is not specified, and the command consists solely of letters, digits, spaces
+and the characters _./=:,@%+\-.  The command is then run by a non-login
+.I /bin/sh
+rather than by a login shell of the user.
 .PP
 The new shell will be the shell specified in the user's entry in the 
 .I /etc/passwd
