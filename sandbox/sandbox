@@ -231,13 +231,16 @@ def savefile(new, orig, X_ind):
         # new is a descriptor of the regular file that open_nofollow() found
         with open(open_nofollow(orig, os.O_WRONLY | os.O_CREAT), "wb") as dst, \
                 open(new, "rb", closefd=False) as src:
-            if not stat.S_ISREG(os.fstat(dst.fileno()).st_mode):
-                raise OSError(_("not a regular file"))
+            dst_st = os.fstat(dst.fileno())
             st = os.fstat(new)
+            if not stat.S_ISREG(dst_st.st_mode):
+                raise OSError(_("not a regular file"))
+            if os.path.samestat(st, dst_st):
+                raise OSError(_("the copy and the original are the same file"))
             dst.truncate(0)
             shutil.copyfileobj(src, dst)
             dst.flush()
-            os.fchmod(dst.fileno(), stat.S_IMODE(st.st_mode))
+            os.fchmod(dst.fileno(), st.st_mode & 0o777)
             os.utime(dst.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
 
 
@@ -624,8 +627,13 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                 (dest, mtime) = SAVE_FILES[i]
                 try:
                     fd = open_nofollow(dest, os.O_RDONLY)
-                except OSError as e:
+                except FileNotFoundError as e:
+                    # the program removed its copy: nothing to save
                     sys.stderr.write(_("Could not save changes to '%s': %s\n") % (i, e))
+                    continue;
+                except OSError as e:
+                    sys.stderr.write(_("Could not save changes to '%s': %s; the edited copy is kept at '%s'\n") % (i, e, dest))
+                    save_failed = True
                     continue;
                 try:
                     try:
