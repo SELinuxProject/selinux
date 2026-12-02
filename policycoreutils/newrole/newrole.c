@@ -752,7 +752,7 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 		return 0;
 
 	/* Re-open TTY descriptor */
-	fd = open(ttyn, O_RDWR | O_NONBLOCK);
+	fd = open("/proc/self/fd/0", O_RDWR | O_NONBLOCK);
 	if (fd < 0) {
 		fprintf(stderr, _("Error!  Could not open %s.\n"), ttyn);
 		return fd;
@@ -1103,9 +1103,9 @@ int main(int argc, char *argv[])
 	pid_t childPid = 0;
 	char *shell_argv0 = NULL;
 	int enforcing;
-	int rc;
 
 #ifdef USE_PAM
+	int rc;
 	int pam_status; /* pam return code */
 	pam_handle_t *pam_handle; /* opaque handle used by all PAM functions */
 
@@ -1319,32 +1319,13 @@ int main(int argc, char *argv[])
 	}
 
 	/* CHILD */
-	/* Close the tty and reopen descriptors 0 through 2 */
+	/* Make the tty re-opened by relabel_tty() descriptors 0 through 2 */
 	if (ttyn) {
-		if (close(fd) || close(0) || close(1) || close(2)) {
-			fprintf(stderr, _("Could not close descriptors.\n"));
+		if (dup2(fd, STDIN_FILENO) < 0 || dup2(fd, STDOUT_FILENO) < 0 ||
+		    dup2(fd, STDERR_FILENO) < 0 || close(fd)) {
+			fprintf(stderr, _("Could not replace descriptors.\n"));
 			goto err_close_pam;
 		}
-		fd = open(ttyn, O_RDWR | O_NONBLOCK);
-		if (fd != 0)
-			goto err_close_pam;
-		rc = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) & ~O_NONBLOCK);
-		if (rc)
-			goto err_close_pam;
-
-		fd = open(ttyn, O_RDWR | O_NONBLOCK);
-		if (fd != 1)
-			goto err_close_pam;
-		rc = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) & ~O_NONBLOCK);
-		if (rc)
-			goto err_close_pam;
-
-		fd = open(ttyn, O_RDWR | O_NONBLOCK);
-		if (fd != 2)
-			goto err_close_pam;
-		rc = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) & ~O_NONBLOCK);
-		if (rc)
-			goto err_close_pam;
 	}
 	/*
 	 * Step 5:  Execute a new shell with the new context in `new_context'. 
