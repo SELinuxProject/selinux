@@ -869,7 +869,7 @@ def handleImport(args):
 def importHelper(commands):
     for l in commands:
         try:
-            commandParser = createCommandParser()
+            commandParser = createCommandParser(importing=True)
             args = commandParser.parse_args(mkargv(l))
             args.func(args)
         except ValueError as e:
@@ -890,7 +890,7 @@ def setupImportParser(subparsers):
     importParser.set_defaults(func=handleImport)
 
 
-def createCommandParser():
+def createCommandParser(importing=False):
     commandParser = seParser(prog='semanage',
                              formatter_class=argparse.ArgumentDefaultsHelpFormatter,
                              description=_(
@@ -900,8 +900,12 @@ def createCommandParser():
     #To add a new subcommand define the parser for it in a function above and call it here.
     subparsers = commandParser.add_subparsers(dest='subcommand')
     subparsers.required = True
-    setupImportParser(subparsers)
-    setupExportParser(subparsers)
+    # The lines of an import are customization records only: a nested import
+    # cannot start a second transaction, and a nested export would redirect
+    # stdout to the file named by -f and exit before the import is committed.
+    if not importing:
+        setupImportParser(subparsers)
+        setupExportParser(subparsers)
     setupLoginParser(subparsers)
     setupUserParser(subparsers)
     setupPortParser(subparsers)
