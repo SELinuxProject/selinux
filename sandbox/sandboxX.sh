@@ -22,16 +22,24 @@ cat > ~/.config/openbox/rc.xml << EOF
 EOF
 
 if [ "$WAYLAND_NATIVE" == "no" ]; then
+    XAUTH=`mktemp ~/.Xauthority.XXXXXX` || exit 1
+    trap 'rm -f "$XAUTH"' EXIT
+    { printf '\377\377\0\0\0\0\0\022MIT-MAGIC-COOKIE-1\0\020' &&
+      head -c 16 /dev/urandom; } > "$XAUTH" || exit 1
     if [ -z "$WAYLAND_DISPLAY" ]; then
-        DISPLAY_COMMAND='/usr/bin/Xephyr -resizeable -title "$TITLE" -terminate -screen $SCREENSIZE -dpi $DPI -nolisten tcp -displayfd 5 5>&1 2>/dev/null'
+        DISPLAY_COMMAND='/usr/bin/Xephyr -resizeable -title "$TITLE" -terminate -screen $SCREENSIZE -dpi $DPI -nolisten tcp -auth "$XAUTH" -displayfd 5 5>&1 2>/dev/null'
     else
-        DISPLAY_COMMAND='/usr/bin/Xwayland -terminate -dpi $DPI -retro -geometry $SCREENSIZE -decorate -displayfd 5 5>&1 2>/dev/null'
+        DISPLAY_COMMAND='/usr/bin/Xwayland -terminate -dpi $DPI -retro -geometry $SCREENSIZE -decorate -auth "$XAUTH" -displayfd 5 5>&1 2>/dev/null'
     fi
     eval $DISPLAY_COMMAND | while read D; do
         export DISPLAY=:$D
+        # Only for the clients of the new server: the server is itself a
+        # client of the user's display and must not present this cookie there.
+        export XAUTHORITY=$XAUTH
         cat > ~/seremote << __EOF
 #!/bin/bash -x
 export DISPLAY=$DISPLAY
+export XAUTHORITY="$XAUTHORITY"
 export WAYLAND_DISPLAY=$WAYLAND_DISPLAY
 "\$@"
 __EOF
