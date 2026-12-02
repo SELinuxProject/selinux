@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sepolicy"
-version = "3.11"
+version = "3.12"
 description = "Python tools for SELinux policy analysis (sepolicy, sepolgen)"
 license = "GPL-2.0-or-later"
 authors = [

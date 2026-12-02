@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "selinux"
-version = "3.11"
+version = "3.12"
 description = "Python bindings for libselinux (SELinux userspace library)"
 readme = "../README.md"
 license = "libselinux-1.0"
