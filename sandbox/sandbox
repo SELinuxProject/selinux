@@ -142,6 +142,14 @@ def copyfile(file, srcdir, dest):
         SAVE_FILES[file] = (dest, mtime)
 
 
+def create_file(path):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    return open(path, "x")
+
+
 def savefile(new, orig, X_ind):
     copy = False
     if X_ind:
@@ -301,7 +309,7 @@ class Sandbox:
 
     def __setup_sandboxrc(self, wm="/usr/bin/openbox"):
         execfile = self.__homedir + "/.sandboxrc"
-        fd = open(execfile, "w+")
+        fd = create_file(execfile)
         if self.__options.session:
             fd.write("""#!/bin/sh
 #TITLE: /etc/gdm/Xsession
@@ -321,8 +329,8 @@ else
     dbus-launch --exit-with-session %s
 fi
 """ % (title, command, command))
+        os.fchmod(fd.fileno(), 0o700)
         fd.close()
-        os.chmod(execfile, 0o700)
 
     def usage(self, message=""):
         error_exit("%s\n%s" % (self.__parser.usage, message))
@@ -522,7 +530,7 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                         cmds += ["-W", os.environ["WAYLAND_DISPLAY"]]
 
                     xmodmapfile = self.__homedir + "/.xmodmap"
-                    xd = open(xmodmapfile, "w")
+                    xd = create_file(xmodmapfile)
                     try:
                         subprocess.Popen(["/usr/bin/xmodmap", "-pke"], stdout=xd).wait()
                     except:
