@@ -499,16 +499,6 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
         selinux.chcon(self.__runuserdir, self.__filecon, recursive=True)
         selinux.setfscreatecon(None)
 
-    def __is_wayland_app(self):
-        binary = shutil.which(self.__paths[0])
-        if binary is None:
-            return True
-        output = subprocess.run(['ldd', binary], capture_output=True)
-        for line in str(output.stdout, "utf-8").split('\n'):
-            if line.find("libwayland") != -1:
-                return True
-        return False
-
     def __execute(self):
         try:
             cmds = [SEUNSHARE, "-Z", self.__execcon]
@@ -539,7 +529,7 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
 
                     self.__setup_sandboxrc(self.__options.wm)
 
-                    if self.__options.Y_ind or self.__is_wayland_app():
+                    if self.__options.Y_ind:
                         WN = "yes"
                     else:
                         WN = "no"
