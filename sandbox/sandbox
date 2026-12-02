@@ -248,6 +248,8 @@ def reserve(level):
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.bind("\0%s" % level)
     fcntl.fcntl(sock.fileno(), fcntl.F_SETFD, fcntl.FD_CLOEXEC)
+    # The level stays reserved only for as long as the socket is open
+    return sock
 
 
 def get_range():
@@ -267,7 +269,6 @@ def get_range():
 def gen_mcs():
     low, high = get_range()
 
-    level = None
     ctr = 0
     total = high - low
     total = (total * (total - 1)) / 2
@@ -283,12 +284,10 @@ def gen_mcs():
             i2 = tmp
         level = "s0:c%d,c%d" % (i1, i2)
         try:
-            reserve(level)
+            sock = reserve(level)
         except socket.error:
             continue
-        break
-    if level:
-        return level
+        return level, sock
     raise ValueError(_("Failed to find any unused category sets.  Consider a larger MCS range for this user."))
 
 
@@ -314,6 +313,7 @@ class Sandbox:
         self.__paths = []
         self.__mount = False
         self.__level = None
+        self.__reservation = None
         self.__homedir = None
         self.__tmpdir = None
         self.__runuserdir = None
@@ -542,7 +542,9 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
         if self.__options.level:
             level = self.__options.level
         else:
-            level = gen_mcs()
+            # Keep the socket open until sandbox exits, so that no
+            # other sandbox is given the same level in the meantime
+            level, self.__reservation = gen_mcs()
 
         con = selinux.getcon()[1].split(":")
         self.__execcon = "%s:%s:%s:%s" % (con[0], con[1], self.setype, level)
