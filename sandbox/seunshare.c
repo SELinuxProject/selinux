@@ -151,9 +151,10 @@ static int set_signal_handles(void)
 	} while (0)
 
 /**
- * Spawn external command with dropped privileges.
+ * Spawn external command with dropped privileges. If @cwd_fd is not -1,
+ * the command is run with that directory as its working directory.
  */
-static int spawn_command(char **cmd, uid_t uid)
+static int spawn_command(char **cmd, uid_t uid, int cwd_fd)
 {
 	int childpid;
 	int status = -1;
@@ -170,6 +171,11 @@ static int spawn_command(char **cmd, uid_t uid)
 	if (childpid == 0) {
 		if (drop_privs(uid) != 0)
 			exit(-1);
+
+		if (cwd_fd >= 0 && fchdir(cwd_fd) < 0) {
+			perror(_("Unable to change working directory"));
+			exit(-1);
+		}
 
 		status = execv(cmd[0], cmd);
 		exit(status);
@@ -590,9 +596,11 @@ static int setfsuid_checked(uid_t old, uid_t new)
  * Clean up runtime temporary directory.  Returns 0 if no problem was detected,
  * >0 if some error was detected, but errors here are treated as non-fatal and
  * left to tmpwatch to finish incomplete cleanup.
+ * If @copy_content is set, the content is first copied back to the
+ * user-specified directory, which must be passed pinned as @src_fd.
  */
-static int cleanup_tmpdir(const char *tmpdir, const char *src,
-			  struct passwd *pwd, int copy_content)
+static int cleanup_tmpdir(const char *tmpdir, int src_fd, struct passwd *pwd,
+			  int copy_content)
 {
 	char **args;
 	int rc = 0;
@@ -615,14 +623,10 @@ static int cleanup_tmpdir(const char *tmpdir, const char *src,
 			free_args(args);
 			return 1;
 		}
-		if (asprintf(&args[6], "%s/", src) == -1) {
-			fprintf(stderr, _("Out of memory\n"));
-			free_args(args);
-			return 1;
-		}
+		strdup_or_err(args, 6, ".");
 		args[7] = NULL;
 
-		if (spawn_command(args, pwd->pw_uid) != 0) {
+		if (spawn_command(args, pwd->pw_uid, src_fd) != 0) {
 			fprintf(stderr,
 				_("Failed to copy files from the runtime temporary directory\n"));
 			rc++;
@@ -760,10 +764,10 @@ static char *create_tmpdir(const char *src, struct stat *src_st,
 	if (setfsuid_checked(pwd->pw_uid, 0) < 0)
 		goto err;
 
-	if (spawn_command(cmd, pwd->pw_uid) != 0) {
+	if (spawn_command(cmd, pwd->pw_uid, -1) != 0) {
 		fprintf(stderr,
 			_("Failed to populate runtime temporary directory\n"));
-		cleanup_tmpdir(tmpdir, src, pwd, 0);
+		cleanup_tmpdir(tmpdir, -1, pwd, 0);
 		created = false;
 		goto err;
 	}
@@ -815,6 +819,7 @@ int main(int argc, char **argv)
 	struct stat st_runuserdir_s;
 
 	int fd;
+	int fd_tmpdir_s = -1;
 
 	const struct option long_options[] = {
 		{ "homedir", 1, NULL, 'h' },	  { "tmpdir", 1, NULL, 't' },
@@ -952,12 +957,11 @@ int main(int argc, char **argv)
 		close(fd);
 	}
 	if (tmpdir_s) {
-		fd = pin_dir(tmpdir_s, &st_tmpdir_s);
-		if (fd < 0)
+		fd_tmpdir_s = pin_dir(tmpdir_s, &st_tmpdir_s);
+		if (fd_tmpdir_s < 0)
 			return -1;
 		if (check_owner_uid(uid, tmpdir_s, &st_tmpdir_s))
 			return -1;
-		close(fd);
 	}
 	if (runuserdir_s) {
 		fd = pin_dir(runuserdir_s, &st_runuserdir_s);
@@ -1344,9 +1348,11 @@ childerr:
 			execcon);
 
 	if (tmpdir_r)
-		cleanup_tmpdir(tmpdir_r, tmpdir_s, pwd, 1);
+		cleanup_tmpdir(tmpdir_r, fd_tmpdir_s, pwd, 1);
 
 err:
+	if (fd_tmpdir_s >= 0)
+		close(fd_tmpdir_s);
 	free(tmpdir_r);
 	return status;
 }
