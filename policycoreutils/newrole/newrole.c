@@ -757,6 +757,12 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 		fprintf(stderr, _("Error!  Could not open %s.\n"), ttyn);
 		return fd;
 	}
+
+	if (!isatty(STDIN_FILENO)) {
+		fprintf(stderr, _("Error!  %s has been hung up.\n"), ttyn);
+		close(fd);
+		return -1;
+	}
 	/* this craziness is to make sure we can't block on open and deadlock */
 	rc = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) & ~O_NONBLOCK);
 	if (rc) {
@@ -827,6 +833,9 @@ static int restore_tty_label(int fd, const char *ttyn, const char *tty_context,
 		goto skip_relabel;
 
 	if (!new_tty_context)
+		goto skip_relabel;
+
+	if (!isatty(fd))
 		goto skip_relabel;
 
 	/* Verify that the tty still has the context set by newrole. */
