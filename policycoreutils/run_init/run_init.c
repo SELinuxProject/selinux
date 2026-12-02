@@ -195,6 +195,19 @@ static int authenticate_via_shadow_passwd(const struct passwd *p_passwd_line)
 	setspent(); /* Begin access to the shadow passwd file. */
 	p_shadow_line = getspnam(p_passwd_line->pw_name);
 	endspent(); /* End access to the shadow passwd file. */
+
+	/*
+	 * Reading the shadow passwd file is the only reason for a non-PAM
+	 * run_init to be setuid (or setgid).  Give that identity up for good
+	 * as soon as the entry has been read, so that the command is not run
+	 * with it.
+	 */
+	if (setresgid(getgid(), getgid(), getgid()) ||
+	    setresuid(getuid(), getuid(), getuid())) {
+		fprintf(stderr, _("Error changing uid, aborting.\n"));
+		exit(-1);
+	}
+
 	if (!(p_shadow_line)) {
 		fprintf(stderr,
 			_("Cannot find your entry in the shadow passwd file.\n"));
