@@ -632,11 +632,11 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                 except FileNotFoundError as e:
                     # the program removed its copy: nothing to save
                     sys.stderr.write(_("Could not save changes to '%s': %s\n") % (i, e))
-                    continue;
+                    continue
                 except OSError as e:
                     sys.stderr.write(_("Could not save changes to '%s': %s; the edited copy is kept at '%s'\n") % (i, e, dest))
                     save_failed = True
-                    continue;
+                    continue
                 try:
                     try:
                         st = os.fstat(fd)
@@ -646,7 +646,7 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                         os.close(fd)
                 except OSError as e:
                     sys.stderr.write(_("Could not save changes to '%s': %s; the edited copy is kept at '%s'\n") % (i, e, dest))
-                    save_failed = True;
+                    save_failed = True
 
             if save_failed:
                 # Keep the directories: they hold the only edited copy.
