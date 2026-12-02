@@ -17,7 +17,6 @@
 #ifdef __NR_openat2
 #include <linux/openat2.h>
 #endif
-#include <glob.h>
 #include <pwd.h>
 #include <sched.h>
 #include <string.h>
@@ -382,33 +381,6 @@ out:
 	return rc;
 }
 
-/*
-   If path is empty or ends with  "/." or "/.. return -1 else return 0;
- */
-static int bad_path(const char *path)
-{
-	const char *ptr;
-	ptr = path;
-	while (*ptr)
-		ptr++;
-	if (ptr == path)
-		return -1; // ptr null
-	ptr--;
-	if (ptr != path && *ptr == '.') {
-		ptr--;
-		if (*ptr == '/')
-			return -1; // path ends in /.
-		if (*ptr == '.') {
-			if (ptr != path) {
-				ptr--;
-				if (*ptr == '/')
-					return -1; // path ends in /..
-			}
-		}
-	}
-	return 0;
-}
-
 static void free_args(char **args)
 {
 	char **args_p = args;
@@ -421,35 +393,49 @@ static void free_args(char **args)
 	free(args);
 }
 
-static int rsynccmd(const char *src, const char *dst, char ***cmd)
+/**
+ * Build the rsync command that copies all files in directory @src to @dst.
+ * @src is a name supplied by the user: pin it again, check against @src_st
+ * that it still is the directory that was validated, and list the files
+ * using that fd.
+ */
+static int rsynccmd(const char *src, struct stat *src_st, const char *dst,
+		    char ***cmd)
 {
 	char **args;
-	char *buf = NULL;
-	glob_t fglob;
-	fglob.gl_offs = 0;
-	int flags = GLOB_PERIOD;
-	unsigned int i = 0, index;
+	struct dirent *entry;
+	struct stat sb;
+	DIR *dir;
+	int fd;
+	unsigned int count = 0, index;
 
-	/* match glob for all files in src dir */
-	if (asprintf(&buf, "%s/*", src) == -1) {
-		fprintf(stderr, _("Out of memory\n"));
+	fd = pin_dir(src, &sb);
+	if (fd < 0)
+		return -1;
+
+	if (sb.st_dev != src_st->st_dev || sb.st_ino != src_st->st_ino) {
+		fprintf(stderr, _("%s was replaced by a different directory\n"),
+			src);
+		close(fd);
 		return -1;
 	}
 
-	if (glob(buf, flags, NULL, &fglob) != 0) {
-		free(buf);
-		buf = NULL;
+	dir = fdopendir(fd);
+	if (!dir) {
+		fprintf(stderr, _("Failed to open %s: %m\n"), src);
+		close(fd);
 		return -1;
 	}
 
-	free(buf);
-	buf = NULL;
+	while (readdir(dir) != NULL)
+		count++;
+	rewinddir(dir);
 
-	/* rsync -trlHDq -- <glob list> dst NULL */
-	*cmd = calloc(3 + fglob.gl_pathc + 2, sizeof(char *));
+	/* rsync -trlHDq -- <file list> dst NULL */
+	*cmd = calloc(3 + count + 2, sizeof(char *));
 	if (!*cmd) {
 		fprintf(stderr, _("Out of memory\n"));
-		globfree(&fglob);
+		closedir(dir);
 		return -1;
 	}
 
@@ -458,20 +444,25 @@ static int rsynccmd(const char *src, const char *dst, char ***cmd)
 	strdup_or_err(args, 1, "-trlHDq");
 	strdup_or_err(args, 2, "--");
 
-	for (i = 0, index = 3; i < fglob.gl_pathc; i++) {
-		const char *path = fglob.gl_pathv[i];
-		if (bad_path(path))
+	/* files created since the count above are left out */
+	index = 3;
+	while (index < 3 + count && (entry = readdir(dir)) != NULL) {
+		if (strcmp(entry->d_name, ".") == 0 ||
+		    strcmp(entry->d_name, "..") == 0)
 			continue;
-		strdup_or_err(args, index, path);
+		if (asprintf(&args[index], "%s/%s", src, entry->d_name) == -1) {
+			args[index] = NULL;
+			goto err;
+		}
 		index++;
 	}
 	strdup_or_err(args, index, dst);
 	index++;
 	args[index] = NULL;
-	globfree(&fglob);
+	closedir(dir);
 	return 0;
 err:
-	globfree(&fglob);
+	closedir(dir);
 	if (args) {
 		free_args(args);
 		*cmd = NULL;
@@ -761,7 +752,7 @@ static char *create_tmpdir(const char *src, struct stat *src_st,
 	if (setfsuid_checked(0, pwd->pw_uid) < 0)
 		goto err;
 
-	if (rsynccmd(src, tmpdir, &cmd) < 0) {
+	if (rsynccmd(src, src_st, tmpdir, &cmd) < 0) {
 		goto err;
 	}
 
