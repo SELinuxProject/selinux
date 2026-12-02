@@ -89,6 +89,8 @@ def copyfile(file, srcdir, dest):
     # Only copy what is below srcdir: compare whole path components.
     srcdir = srcdir.rstrip("/")
     if file.startswith(srcdir + "/"):
+        # open_nofollow() accepts no symbolic link in the path of the copy
+        dest = os.path.realpath(dest)
         dname = os.path.dirname(file)
         bname = os.path.basename(file)
         subdirs = [name for name in dname[len(srcdir):].split("/") if name]
@@ -190,6 +192,21 @@ def create_file(path):
     return open(path, "x")
 
 
+def open_nofollow(path, flags):
+    names = [name for name in path.split("/") if name]
+    dirfd = os.open("/", os.O_PATH | os.O_DIRECTORY)
+    try:
+        for name in names[:-1]:
+            fd = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW,
+                         dir_fd=dirfd)
+            os.close(dirfd)
+            dirfd = fd
+        return os.open(names[-1], flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600,
+                       dir_fd=dirfd)
+    finally:
+        os.close(dirfd)
+
+
 def savefile(new, orig, X_ind):
     copy = False
     if X_ind:
@@ -211,7 +228,17 @@ def savefile(new, orig, X_ind):
         if re.match(_("[yY]"), ans):
             copy = True
     if copy:
-        shutil.copy2(new, orig)
+        # new is a descriptor of the regular file that open_nofollow() found
+        with open(open_nofollow(orig, os.O_WRONLY | os.O_CREAT), "wb") as dst, \
+                open(new, "rb", closefd=False) as src:
+            if not stat.S_ISREG(os.fstat(dst.fileno()).st_mode):
+                raise OSError(_("not a regular file"))
+            st = os.fstat(new)
+            dst.truncate(0)
+            shutil.copyfileobj(src, dst)
+            dst.flush()
+            os.fchmod(dst.fileno(), stat.S_IMODE(st.st_mode))
+            os.utime(dst.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
 
 
 def reserve(level):
@@ -594,8 +621,16 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                 if i not in SAVE_FILES:
                     continue
                 (dest, mtime) = SAVE_FILES[i]
-                if os.path.getmtime(dest) > mtime:
-                    savefile(dest, i, self.__options.X_ind)
+                try:
+                    fd = open_nofollow(dest, os.O_RDONLY)
+                    try:
+                        st = os.fstat(fd)
+                        if stat.S_ISREG(st.st_mode) and st.st_mtime > mtime:
+                            savefile(fd, i, self.__options.X_ind)
+                    finally:
+                        os.close(fd)
+                except OSError as e:
+                    sys.stderr.write(_("Could not save changes to '%s': %s\n") % (i, e))
 
             if self.__homedir and not self.__options.homedir:
                 if self.__options.shred:
