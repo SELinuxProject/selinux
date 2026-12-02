@@ -206,7 +206,7 @@ def handleLogin(args):
 
 
 def parser_add_store(parser, name):
-    parser.add_argument('-S', '--store', default='', help=_("Select an alternate SELinux Policy Store to manage"))
+    parser.add_argument('-S', '--store', default=argparse.SUPPRESS, help=_("Select an alternate SELinux Policy Store to manage"))
 
 
 def parser_add_priority(parser, name):
@@ -871,6 +871,8 @@ def importHelper(commands):
         try:
             commandParser = createCommandParser(importing=True)
             args = commandParser.parse_args(mkargv(l))
+            if hasattr(args, "store"):
+                commandParser.error(_("Select the policy store on the import command, not in an import record"))
             args.func(args)
         except ValueError as e:
             sys.stderr.write("%s: %s\n" % (e.__class__.__name__, str(e)))
