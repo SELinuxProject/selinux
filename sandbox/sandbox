@@ -20,6 +20,7 @@
 # Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #
 
+import errno
 import os
 import stat
 import sys
@@ -106,8 +107,23 @@ def copyfile(file, srcdir, dest):
                 fd = os.open(name, nofollow, dir_fd=dirfd)
                 try:
                     for entry in os.listdir(sfd):
-                        entryfd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW
-                                          | os.O_NONBLOCK, dir_fd=sfd)
+                        try:
+                            entryfd = os.open(entry,
+                                              os.O_RDONLY | os.O_NOFOLLOW
+                                              | os.O_NONBLOCK,
+                                              dir_fd=sfd)
+                        except OSError as e:
+                            # A symbolic link is copied as a link rather
+                            # than followed.
+                            if e.errno != errno.ELOOP:
+                                raise
+                            target = os.readlink(entry, dir_fd=sfd)
+                            try:
+                                os.unlink(entry, dir_fd=fd)
+                            except FileNotFoundError:
+                                pass
+                            os.symlink(target, entry, dir_fd=fd)
+                            continue
                         try:
                             copy(entryfd, src + "/" + entry, entry, fd)
                         finally:
