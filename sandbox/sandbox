@@ -86,10 +86,17 @@ def error_exit(msg):
 
 
 def copyfile(file, srcdir, dest):
-    if file.startswith(srcdir):
+    # Only copy what is below srcdir: compare whole path components.
+    srcdir = srcdir.rstrip("/")
+    if file.startswith(srcdir + "/"):
         dname = os.path.dirname(file)
         bname = os.path.basename(file)
         subdirs = [name for name in dname[len(srcdir):].split("/") if name]
+        # A name to copy is stored resolved; a relative component in it
+        # would step outside dest before source is even looked at.
+        if bname in (os.curdir, os.pardir) \
+           or os.curdir in subdirs or os.pardir in subdirs:
+            raise ValueError("relative component in %r" % file)
         nofollow = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
         # With -H or -T, dest was writable for the programs of earlier
