@@ -88,25 +88,58 @@ def copyfile(file, srcdir, dest):
     if file.startswith(srcdir):
         dname = os.path.dirname(file)
         bname = os.path.basename(file)
-        if dname == srcdir:
-            dest = dest + "/" + bname
-        else:
-            newdir = dest + dname[len(srcdir):]
-            if not os.path.exists(newdir):
-                os.makedirs(newdir)
-            dest = newdir + "/" + bname
+        subdirs = [name for name in dname[len(srcdir):].split("/") if name]
+        nofollow = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
-        try:
-            if os.path.isdir(file):
-                shutil.copytree(file, dest)
+        # With -H or -T, dest was writable for the programs of earlier
+        # sandboxes and any name in it may by now be a symlink that leads
+        # out of it.  Reach the copy through directory file descriptors,
+        # never following a symlink below dest, and create it anew rather
+        # than write to what already has its name.
+        def copy(src, name, dirfd):
+            if os.path.isdir(src):
+                os.mkdir(name, 0o700, dir_fd=dirfd)
+                fd = os.open(name, nofollow, dir_fd=dirfd)
+                try:
+                    for entry in os.listdir(src):
+                        copy(src + "/" + entry, entry, fd)
+                    shutil.copystat(src, "/proc/self/fd/%d" % fd)
+                finally:
+                    os.close(fd)
             else:
-                shutil.copy2(file, dest)
+                st = os.stat(src)
+                try:
+                    if os.path.samestat(st, os.stat(name, dir_fd=dirfd,
+                                                    follow_symlinks=False)):
+                        raise shutil.SameFileError(
+                            "%r and %r are the same file" % (src, name))
+                    os.unlink(name, dir_fd=dirfd)
+                except FileNotFoundError:
+                    pass
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                             0o600, dir_fd=dirfd)
+                try:
+                    shutil.copy2(src, "/proc/self/fd/%d" % fd)
+                finally:
+                    os.close(fd)
 
-        except shutil.Error as elist:
-            for e in elist.message:
-                sys.stderr.write(e[2])
+        dirfd = os.open(dest, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for name in subdirs:
+                try:
+                    os.mkdir(name, dir_fd=dirfd)
+                except FileExistsError:
+                    pass
+                fd = os.open(name, nofollow, dir_fd=dirfd)
+                os.close(dirfd)
+                dirfd = fd
+            dest = "/".join([dest] + subdirs + [bname])
+            copy(file, bname, dirfd)
+            mtime = os.stat(bname, dir_fd=dirfd, follow_symlinks=False).st_mtime
+        finally:
+            os.close(dirfd)
 
-        SAVE_FILES[file] = (dest, os.path.getmtime(dest))
+        SAVE_FILES[file] = (dest, mtime)
 
 
 def savefile(new, orig, X_ind):
