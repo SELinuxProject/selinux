@@ -27,6 +27,7 @@
 #include <cap-ng.h>
 #include <getopt.h> /* for getopt_long() form of getopt() */
 #include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -413,7 +414,7 @@ static int rsynccmd(const char *src, struct stat *src_st, const char *dst,
 	struct stat sb;
 	DIR *dir;
 	int fd;
-	unsigned int count = 0, index;
+	size_t capacity, index;
 
 	fd = pin_dir(src, &sb);
 	if (fd < 0)
@@ -433,12 +434,9 @@ static int rsynccmd(const char *src, struct stat *src_st, const char *dst,
 		return -1;
 	}
 
-	while (readdir(dir) != NULL)
-		count++;
-	rewinddir(dir);
-
 	/* rsync -trlHDq -- <file list> dst NULL */
-	*cmd = calloc(3 + count + 2, sizeof(char *));
+	capacity = 16;
+	*cmd = calloc(capacity, sizeof(char *));
 	if (!*cmd) {
 		fprintf(stderr, _("Out of memory\n"));
 		closedir(dir);
@@ -450,17 +448,46 @@ static int rsynccmd(const char *src, struct stat *src_st, const char *dst,
 	strdup_or_err(args, 1, "-trlHDq");
 	strdup_or_err(args, 2, "--");
 
-	/* files created since the count above are left out */
+	/*
+	 * One checked pass: readdir() returns NULL both at the end of the
+	 * directory and on a read error.  An error must abort, or rsync
+	 * runs on a truncated list and the copy back with --delete later
+	 * removes from the original directory what the list missed.
+	 */
 	index = 3;
-	while (index < 3 + count && (entry = readdir(dir)) != NULL) {
+	errno = 0;
+	while ((entry = readdir(dir)) != NULL) {
 		if (strcmp(entry->d_name, ".") == 0 ||
-		    strcmp(entry->d_name, "..") == 0)
+		    strcmp(entry->d_name, "..") == 0) {
+			errno = 0;
 			continue;
+		}
+		if (index + 3 > capacity) { /* room for entry, dst, NULL */
+			char **resized;
+
+			if (capacity > SIZE_MAX / 2 / sizeof(char *))
+				goto err;
+			resized = realloc(args, capacity * 2 * sizeof(char *));
+			if (!resized) {
+				fprintf(stderr, _("Out of memory\n"));
+				goto err;
+			}
+			memset(resized + capacity, 0,
+			       capacity * sizeof(char *));
+			capacity *= 2;
+			args = resized;
+			*cmd = resized;
+		}
 		if (asprintf(&args[index], "%s/%s", src, entry->d_name) == -1) {
 			args[index] = NULL;
 			goto err;
 		}
 		index++;
+		errno = 0;
+	}
+	if (errno != 0) {
+		fprintf(stderr, _("Failed to read %s: %m\n"), src);
+		goto err;
 	}
 	strdup_or_err(args, index, dst);
 	index++;
