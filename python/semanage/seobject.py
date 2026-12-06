@@ -1716,7 +1716,7 @@ class ibendportRecords(semanageRecords):
     def add(self, ibendport, ibdev_name, serange, type):
         self.begin()
         if self.__exists(ibendport, ibdev_name):
-            print(_("ibendport {ibdev_name}/{port} already defined, modifying instead").format(ibdev_name=ibdev_name, port=port))
+            print(_("ibendport {ibdev_name}/{port} already defined, modifying instead").format(ibdev_name=ibdev_name, port=ibendport))
             self.__modify(ibendport, ibdev_name, serange, type)
         else:
             self.__add(ibendport, ibdev_name, serange, type)
