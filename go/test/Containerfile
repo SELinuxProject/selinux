@@ -1,0 +1,20 @@
+# Test environment for the Go semanage.
+#
+# It provides a real targeted policy store, the build dependencies
+# of the SELinux userspace in this repository (which setup.sh builds
+# and installs over the distribution packages, so that both the
+# Python reference implementation and the Go tool run against the
+# same 3.12 libraries) and the Go tool chain.
+FROM registry.opensuse.org/opensuse/tumbleweed:latest
+RUN zypper --non-interactive refresh && \
+    zypper --non-interactive install --no-recommends \
+        policycoreutils policycoreutils-python-utils \
+        selinux-policy-targeted selinux-policy-devel \
+        python3-audit python3-setools python3-distro \
+        python3-devel python3-pip python3-setuptools python3-wheel \
+        python3-build swig \
+        go gcc make pkg-config diffutils findutils which \
+        flex bison pcre2-devel libbz2-devel gettext-tools \
+        libsemanage-devel libsepol-devel libselinux-devel \
+        audit-devel && \
+    zypper clean --all
