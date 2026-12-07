@@ -502,12 +502,8 @@ typedef struct scope_datum {
 	uint32_t scope;
 	uint32_t *decl_ids;
 	uint32_t decl_ids_len;
-	/* decl_ids is a list of avrule_decl's that declare/require
-	 * this symbol.  If scope==SCOPE_DECL then this is a list of
-	 * declarations.  If the symbol may only be declared once
-	 * (types, bools) then decl_ids_len will be exactly 1.  For
-	 * implicitly declared things (roles, users) then decl_ids_len
-	 * will be at least 1. */
+	/* IDs of blocks that require or declare this symbol. For a symbol
+	 * with a single declaring block, that block's ID is kept last. */
 } scope_datum_t;
 
 /* The policy database */

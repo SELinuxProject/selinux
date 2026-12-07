@@ -1502,24 +1502,31 @@ int symtab_insert(policydb_t *pol, uint32_t sym, hashtab_key_t key,
 				return -2;
 			}
 		}
-	} else if (scope_datum->scope == SCOPE_REQ && scope == SCOPE_DECL) {
-		scope_datum->scope = SCOPE_DECL;
 	}
 
-	/* search through the pre-existing list to avoid adding duplicates */
 	for (i = 0; i < scope_datum->decl_ids_len; i++) {
-		if (scope_datum->decl_ids[i] == avrule_decl_id) {
-			/* already there, so don't modify its scope */
-			return retval;
-		}
+		if (scope_datum->decl_ids[i] == avrule_decl_id)
+			break;
 	}
 
-	if (add_i_to_a(avrule_decl_id, &scope_datum->decl_ids_len,
-		       &scope_datum->decl_ids) == -1) {
-		return -ENOMEM;
+	if (i == scope_datum->decl_ids_len) {
+		if (add_i_to_a(avrule_decl_id, &scope_datum->decl_ids_len,
+			       &scope_datum->decl_ids) == -1)
+			return -ENOMEM;
+	} else if (scope_datum->scope == SCOPE_REQ && scope == SCOPE_DECL) {
+		/* This block already required the symbol. Keep its declaration last. */
+		uint32_t *ids = scope_datum->decl_ids;
+		uint32_t last = scope_datum->decl_ids_len - 1;
+
+		memmove(ids + i, ids + i + 1, (last - i) * sizeof(*ids));
+		ids[last] = avrule_decl_id;
+	} else {
+		return retval;
 	}
 
-	if (scope_datum->scope == SCOPE_DECL && scope == SCOPE_REQ) {
+	if (scope == SCOPE_DECL) {
+		scope_datum->scope = SCOPE_DECL;
+	} else if (scope_datum->scope == SCOPE_DECL && scope == SCOPE_REQ) {
 		/* Need to keep the decl at the end of the list */
 		uint32_t len, tmp;
 		len = scope_datum->decl_ids_len;
