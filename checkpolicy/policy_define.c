@@ -1310,7 +1310,16 @@ static int add_aliases_to_type(type_datum_t *type)
 {
 	char *id;
 	type_datum_t *aliasdatum = NULL;
+	uint32_t primary;
 	int ret;
+
+	/* an alias of an alias with a value of its own is an alias of the
+	 * primary type of that alias */
+	if (type->flavor == TYPE_ALIAS)
+		primary = type->primary;
+	else
+		primary = type->s.value;
+
 	while ((id = queue_remove(id_queue))) {
 		if (id_has_dot(id)) {
 			yyerror2(
@@ -1330,7 +1339,7 @@ static int add_aliases_to_type(type_datum_t *type)
 			yyerror("Out of memory!");
 			return -1;
 		}
-		aliasdatum->s.value = type->s.value;
+		aliasdatum->s.value = primary;
 
 		ret = declare_symbol(SYM_TYPES, id, aliasdatum, NULL,
 				     &aliasdatum->s.value);
@@ -1359,7 +1368,7 @@ static int add_aliases_to_type(type_datum_t *type)
 				policydbp->symtab[SYM_TYPES].table, id);
 			assert(aliasdatum);
 
-			aliasdatum->primary = type->s.value;
+			aliasdatum->primary = primary;
 			aliasdatum->flavor = TYPE_ALIAS;
 
 			free(id);

@@ -1664,9 +1664,21 @@ static int copy_scope_index(scope_index_t *src, scope_index_t *dest,
 			continue;
 		}
 		ebitmap_for_each_positive_bit(srcmap, node, j) {
-			assert(module->map[i][j] != 0);
-			if (ebitmap_set_bit(destmap, module->map[i][j] - 1,
-					    1) != 0) {
+			uint32_t value = module->map[i][j];
+
+			assert(value != 0);
+			if (i == SYM_TYPES) {
+				/* The map leads from an alias to its primary
+				 * type, but a block that requires an alias
+				 * depends on the declaration of the alias. */
+				const type_datum_t *type = hashtab_search(
+					state->base->p_types.table,
+					module->policy->p_type_val_to_name[j]);
+
+				if (type != NULL && type->flavor == TYPE_ALIAS)
+					value = type->s.value;
+			}
+			if (ebitmap_set_bit(destmap, value - 1, 1) != 0) {
 				goto cleanup;
 			}
 			if (i == SYM_CLASSES &&

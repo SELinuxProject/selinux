@@ -320,7 +320,8 @@ static int typealiases_gather_map(char *key, void *data, void *arg)
 	uint32_t len;
 	uint32_t scope_id;
 
-	if (type->primary != 1) {
+	/* the primary of a TYPE_ALIAS style alias is a type value */
+	if (type->flavor == TYPE_ALIAS || type->primary != 1) {
 		scope = hashtab_search(pdb->scope[SYM_TYPES].table, key);
 		if (scope == NULL) {
 			return -1;

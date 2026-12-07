@@ -380,6 +380,27 @@ role_datum_t *declare_role(unsigned char isattr)
 	return dest_role;
 }
 
+/* A typealias statement gives the alias the value of its primary type, and
+ * a requirement is recorded by value.  Requiring such an alias outside of the
+ * scope it was declared in would thus require its primary type instead, which
+ * can be available while the alias is not.  Give the alias a value of its own,
+ * like the one add_aliases_to_type() keeps for an alias that was required
+ * before it was declared.
+ */
+static void separate_required_alias(const_hashtab_key_t id)
+{
+	type_datum_t *alias = hashtab_search(policydbp->p_types.table, id);
+
+	if (alias == NULL || alias->flavor != TYPE_TYPE || alias->primary ||
+	    !is_creation_allowed() || is_id_in_scope(SYM_TYPES, id)) {
+		return;
+	}
+
+	alias->primary = alias->s.value;
+	alias->s.value = ++policydbp->p_types.nprim;
+	alias->flavor = TYPE_ALIAS;
+}
+
 static int create_type(uint32_t scope, unsigned char isattr,
 		       type_datum_t **type)
 {
@@ -415,6 +436,8 @@ static int create_type(uint32_t scope, unsigned char isattr,
 	if (scope == SCOPE_DECL) {
 		ret = declare_symbol(SYM_TYPES, id, datum, &value, &value);
 	} else {
+		if (isattr == TYPE_TYPE)
+			separate_required_alias(id);
 		ret = require_symbol(SYM_TYPES, id, datum, &value, &value);
 	}
 
@@ -425,7 +448,9 @@ static int create_type(uint32_t scope, unsigned char isattr,
 		type_datum_destroy(datum);
 		free(datum);
 		*type = hashtab_search(policydbp->symtab[SYM_TYPES].table, id);
-		if (*type && (isattr != (*type)->flavor)) {
+		/* a required alias has the flavor TYPE_ALIAS */
+		if (*type && ((isattr == TYPE_ATTRIB) !=
+			      ((*type)->flavor == TYPE_ATTRIB))) {
 			yyerror2(
 				"Identifier %s used as both an attribute and a type",
 				id);

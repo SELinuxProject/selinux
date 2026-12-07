@@ -159,6 +159,39 @@ static void test_linker_alias_clash(void)
 	policydb_destroy(&mod2);
 }
 
+/*
+ * A block that requires a type alias depends on the block that declares the
+ * alias, not just on the primary type of the alias.
+ */
+static void test_linker_alias_require(void)
+{
+	policydb_t base, mod;
+	policydb_t *mods[] = { &mod };
+	avrule_decl_t *decl;
+
+	if (test_load_policy(&base, POLICY_BASE, mls, "test-linker",
+			     "small-base.conf"))
+		CU_FAIL_FATAL("Failed to load base policy");
+	if (test_load_policy(&mod, POLICY_MOD, mls, "test-linker",
+			     "alias-require-module.conf"))
+		CU_FAIL_FATAL("Failed to load module");
+
+	CU_ASSERT_FATAL(link_modules(NULL, &base, mods, 1, 0) == 0);
+
+	decl = test_find_decl_by_sym(&base, SYM_TYPES, "alias_unmet_t");
+	CU_ASSERT_FATAL(decl != NULL);
+	CU_ASSERT(decl->enabled == 0);
+	decl = test_find_decl_by_sym(&base, SYM_TYPES, "alias_met_t");
+	CU_ASSERT_FATAL(decl != NULL);
+	CU_ASSERT(decl->enabled == 1);
+	decl = test_find_decl_by_sym(&base, SYM_TYPES, "alias_early_t");
+	CU_ASSERT_FATAL(decl != NULL);
+	CU_ASSERT(decl->enabled == 1);
+
+	policydb_destroy(&base);
+	policydb_destroy(&mod);
+}
+
 int linker_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "linker_indexes", test_linker_indexes)) {
@@ -179,6 +212,11 @@ int linker_add_tests(CU_pSuite suite)
 	}
 	if (NULL ==
 	    CU_add_test(suite, "linker_alias_clash", test_linker_alias_clash)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "linker_alias_require",
+				test_linker_alias_require)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
