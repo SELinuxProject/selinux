@@ -1509,10 +1509,17 @@ static void *selinux_restorecon_thread(void *arg)
 			    fremovexattr(rd_fd,
 					 RESTORECON_PARTIAL_MATCH_DIGEST) < 0 &&
 			    errno != ENODATA) {
+				int saved_errno = errno;
 				selinux_log(
 					SELINUX_ERROR,
 					"Could not remove digest on %s: %m\n",
 					ent_path);
+				close(ent_fd);
+				close(rd_fd);
+				prune_pathbuf(state);
+				if (note_walk_error(state, saved_errno))
+					goto unlock;
+				continue;
 			}
 
 			if (descend) {
