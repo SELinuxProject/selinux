@@ -193,6 +193,13 @@ int declare_symbol(uint32_t symbol_type, hashtab_key_t key,
 		return ret;
 	}
 
+	/* As for symtab_insert(), no dest_value means that the symbol is
+	 * not primary (i.e. an alias).  datum_value then is the value of
+	 * its primary, which is not declared here. */
+	if (dest_value == NULL) {
+		return ret;
+	}
+
 	if (ebitmap_set_bit(decl->declared.scope + symbol_type,
 			    *datum_value - 1, 1)) {
 		return -3;

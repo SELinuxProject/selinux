@@ -166,10 +166,19 @@ int is_id_enabled(const char *id, const policydb_t *p, int symbol_table)
 
 	if (symbol_table == SYM_TYPES) {
 		const type_datum_t *type = hashtab_search(p->p_types.table, id);
-		uint32_t i;
+		uint32_t i, last;
 
 		if (!type)
 			return 0;
+		/* Aliases are not in the declared bitmaps, where the value of
+		 * an alias can be the one of its primary. An alias can only
+		 * be declared once, by the last block on its scope list. */
+		if (type->flavor == TYPE_ALIAS ||
+		    (type->flavor == TYPE_TYPE && !type->primary)) {
+			last = scope->decl_ids[len - 1];
+			decl = p->decl_val_to_struct[last - 1];
+			return decl != NULL && decl->enabled;
+		}
 		/* The scope list can also contain requirements. Only an enabled
 		 * declaration can make a multiply declared type available. */
 		for (i = 0; i < len; i++) {
