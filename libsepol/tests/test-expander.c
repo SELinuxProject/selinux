@@ -37,6 +37,7 @@
 #include "test-expander-users.h"
 #include "test-expander-roles.h"
 #include "test-expander-attr-map.h"
+#include "test-expander-alias.h"
 
 #include <sepol/policydb/policydb.h>
 #include <sepol/policydb/expand.h>
@@ -352,6 +353,11 @@ int expander_add_tests(CU_pSuite suite)
 	}
 	if (NULL == CU_add_test(suite, "expander_terule_multiclass_duplicate",
 				test_expander_terule_multiclass_duplicate)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "expander_alias_optional",
+				test_expander_alias_optional)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}

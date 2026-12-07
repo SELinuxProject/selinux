@@ -746,7 +746,9 @@ static int alias_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 	char *id, *new_id;
 	type_datum_t *alias, *new_alias;
 	expand_state_t *state;
-	uint32_t prival;
+	const scope_datum_t *scope;
+	const avrule_decl_t *decl;
+	uint32_t prival, decl_id, i;
 
 	id = (char *)key;
 	alias = (type_datum_t *)datum;
@@ -770,6 +772,29 @@ static int alias_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 		/* The primary type for this alias is not enabled, the alias 
  		 * shouldn't be either */
 		return 0;
+	}
+
+	if (!is_id_enabled(id, state->base, SYM_TYPES)) {
+		/* The block declaring the alias has to be enabled as well. It
+		 * records the alias under the value of the primary, which is
+		 * not where is_id_enabled() looks for an alias that has a
+		 * value of its own, so search the declaring blocks here. */
+		scope = hashtab_search(state->base->p_types_scope.table, id);
+		if (alias->flavor != TYPE_ALIAS || !scope ||
+		    scope->scope != SCOPE_DECL)
+			return 0;
+		for (i = 0; i < scope->decl_ids_len; i++) {
+			decl_id = scope->decl_ids[i];
+			decl = state->base->decl_val_to_struct[decl_id - 1];
+			if (decl && decl->enabled &&
+			    ebitmap_get_bit(&decl->declared.p_types_scope,
+					    prival - 1))
+				break;
+		}
+		if (i == scope->decl_ids_len) {
+			/* identifier's scope is not enabled */
+			return 0;
+		}
 	}
 
 	if (state->typemap[prival - 1] == 0) {
