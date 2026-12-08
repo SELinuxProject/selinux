@@ -65,21 +65,28 @@ def verify_users(users):
             error("User %s does not exist" % u)
 
 
+def get_login_mappings(users):
+    """Resolve the entire batch before issuing any semanage commands."""
+    verify_users(users)
+    seusers = seobject.loginRecords().get_all()
+    mappings = []
+    for u in users:
+        if u in seusers:
+            action = "-m"
+            seuser, level = seusers[u][:2]
+        else:
+            action = "-a"
+            seuser, level = selinux.getseuserbyname(u)[1:]
+        if not level:
+            errorExit(_("No MLS range is defined for login %s") % u)
+        mappings.append((u, action, seuser, level))
+    return mappings
+
+
 def chcat_user_add(newcat, users):
     errors = 0
-    logins = seobject.loginRecords()
-    seusers = logins.get_all()
-    add_ind = 0
-    verify_users(users)
-    for u in users:
-        if u in seusers.keys():
-            user = seusers[u]
-        else:
-            add_ind = 1
-            # No mapping of its own: start from the mapping in effect,
-            # which may be that of a %group rather than __default__.
-            user = selinux.getseuserbyname(u)[1:]
-        serange = user[1].split("-")
+    for u, action, seuser, level in get_login_mappings(users):
+        serange = level.split("-")
         cats = []
         top = ["s0"]
         if len(serange) > 1:
@@ -96,10 +103,7 @@ def chcat_user_add(newcat, users):
         else:
             new_serange = "%s-%s" % (serange[0], top[0])
 
-        if add_ind:
-            cmd = ["semanage", "login", "-a", "-r", new_serange, "-s", user[0], u]
-        else:
-            cmd = ["semanage", "login", "-m", "-r", new_serange, "-s", user[0], u]
+        cmd = ["semanage", "login", action, "-r", new_serange, "-s", seuser, u]
         try:
             subprocess.check_call(cmd, stderr=subprocess.STDOUT, shell=False)
         except subprocess.CalledProcessError:
@@ -148,19 +152,8 @@ def chcat_add(orig, newcat, objects, login_ind):
 
 def chcat_user_remove(newcat, users):
     errors = 0
-    logins = seobject.loginRecords()
-    seusers = logins.get_all()
-    add_ind = 0
-    verify_users(users)
-    for u in users:
-        if u in seusers.keys():
-            user = seusers[u]
-        else:
-            add_ind = 1
-            # No mapping of its own: start from the mapping in effect,
-            # which may be that of a %group rather than __default__.
-            user = selinux.getseuserbyname(u)[1:]
-        serange = user[1].split("-")
+    for u, action, seuser, level in get_login_mappings(users):
+        serange = level.split("-")
         cats = []
         top = ["s0"]
         if len(serange) > 1:
@@ -177,10 +170,7 @@ def chcat_user_remove(newcat, users):
         else:
             new_serange = "%s-%s" % (serange[0], top[0])
 
-        if add_ind:
-            cmd = ["semanage", "login", "-a", "-r", new_serange, "-s", user[0], u]
-        else:
-            cmd = ["semanage", "login", "-m", "-r", new_serange, "-s", user[0], u]
+        cmd = ["semanage", "login", action, "-r", new_serange, "-s", seuser, u]
 
         try:
             subprocess.check_call(cmd, stderr=subprocess.STDOUT, shell=False)
@@ -239,27 +229,13 @@ def chcat_remove(orig, newcat, objects, login_ind):
 
 def chcat_user_replace(newcat, users):
     errors = 0
-    logins = seobject.loginRecords()
-    seusers = logins.get_all()
-    add_ind = 0
-    verify_users(users)
-    for u in users:
-        if u in seusers.keys():
-            user = seusers[u]
-        else:
-            add_ind = 1
-            # No mapping of its own: start from the mapping in effect,
-            # which may be that of a %group rather than __default__.
-            user = selinux.getseuserbyname(u)[1:]
-        serange = user[1].split("-")
+    for u, action, seuser, level in get_login_mappings(users):
+        serange = level.split("-")
         new_serange = "%s-%s:%s" % (serange[0], newcat[0], ",".join(newcat[1:]))
         if new_serange[-1:] == ":":
             new_serange = new_serange[:-1]
 
-        if add_ind:
-            cmd = ["semanage", "login", "-a", "-r", new_serange, "-s", user[0], u]
-        else:
-            cmd = ["semanage", "login", "-m", "-r", new_serange, "-s", user[0], u]
+        cmd = ["semanage", "login", action, "-r", new_serange, "-s", seuser, u]
         try:
             subprocess.check_call(cmd, stderr=subprocess.STDOUT, shell=False)
         except subprocess.CalledProcessError:
