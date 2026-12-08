@@ -29,6 +29,7 @@
 
 #include <stdlib.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
@@ -950,23 +951,15 @@ static int alias_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 				    state->cur_mod_name, id, target_id);
 				return -1;
 			}
-			/* error checking */
-			assert(base_type->primary ==
-			       mod->map[SYM_TYPES][primval - 1]);
-			assert(mod->map[SYM_TYPES][type->s.value - 1] ==
-			       base_type->primary);
-			return 0;
-		}
-
-		if (base_type->flavor == TYPE_ATTRIB) {
+		} else if (base_type->flavor == TYPE_ATTRIB) {
 			ERR(state->handle,
 			    "%s is an alias of an attribute, not allowed", id);
 			return -1;
+		} else {
+			base_type->flavor = TYPE_ALIAS;
+			base_type->primary = target_type->s.value;
+			base_type->flags |= target_type->flags;
 		}
-
-		base_type->flavor = TYPE_ALIAS;
-		base_type->primary = target_type->s.value;
-		base_type->flags |= target_type->flags;
 	}
 	/* the aliases map points from its value to its primary so when this module 
 	 * references this type the value it gets back from the map is the primary */
@@ -1650,7 +1643,8 @@ static int copy_identifiers(link_state_t *state, symtab_t *src_symtab,
 }
 
 static int copy_scope_index(scope_index_t *src, scope_index_t *dest,
-			    policy_module_t *module, link_state_t *state)
+			    policy_module_t *module, link_state_t *state,
+			    bool required)
 {
 	unsigned int i, j;
 	uint32_t largest_mapped_class_value = 0;
@@ -1671,10 +1665,21 @@ static int copy_scope_index(scope_index_t *src, scope_index_t *dest,
 				/* The map leads from an alias to its primary
 				 * type, but a block that requires an alias
 				 * depends on the declaration of the alias. */
-				const type_datum_t *type = hashtab_search(
+				type_datum_t *type = hashtab_search(
 					state->base->p_types.table,
 					module->policy->p_type_val_to_name[j]);
 
+				if (required && type &&
+				    type->flavor == TYPE_TYPE &&
+				    !type->primary) {
+					if (state->base->p_types.nprim ==
+					    UINT32_MAX)
+						goto cleanup;
+					type->primary = type->s.value;
+					type->s.value =
+						++state->base->p_types.nprim;
+					type->flavor = TYPE_ALIAS;
+				}
 				if (type != NULL && type->flavor == TYPE_ALIAS)
 					value = type->s.value;
 			}
@@ -1757,15 +1762,8 @@ static int copy_avrule_decl(link_state_t *state, policy_module_t *module,
 		return ret;
 	}
 
-	/* then copy required and declared scope indices here */
-	if (copy_scope_index(&src_decl->required, &dest_decl->required, module,
-			     state) == -1 ||
-	    copy_scope_index(&src_decl->declared, &dest_decl->declared, module,
-			     state) == -1) {
-		return -1;
-	}
-
-	return 0;
+	return copy_scope_index(&src_decl->declared, &dest_decl->declared,
+				module, state, false);
 }
 
 static int copy_avrule_block(link_state_t *state, policy_module_t *module,
@@ -1956,6 +1954,26 @@ static int copy_module(link_state_t *state, policy_module_t *module)
 		}
 	}
 
+	return 0;
+}
+
+static int copy_module_requirements(link_state_t *state,
+				    policy_module_t *module)
+{
+	avrule_block_t *block;
+	avrule_decl_t *src;
+
+	for (block = module->policy->global; block; block = block->next) {
+		for (src = block->branch_list; src; src = src->next) {
+			uint32_t id = module->avdecl_map[src->decl_id];
+			avrule_decl_t *dest =
+				state->base->decl_val_to_struct[id - 1];
+
+			if (copy_scope_index(&src->required, &dest->required,
+					     module, state, true))
+				return -1;
+		}
+	}
 	return 0;
 }
 
@@ -2507,6 +2525,14 @@ int link_modules(sepol_handle_t *handle, policydb_t *b, policydb_t **mods,
 			goto cleanup;
 		}
 	}
+
+	/*
+	 * Assign separate values to required base aliases only after all
+	 *  modules have finished mapping their rule operands.
+	 */
+	for (i = 0; i < len; i++)
+		if (copy_module_requirements(&state, modules[i]))
+			goto cleanup;
 
 	/* re-index base, for symbols were added to symbol tables  */
 	if (policydb_index_classes(state.base)) {
