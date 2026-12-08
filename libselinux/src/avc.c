@@ -165,6 +165,8 @@ static int avc_init_internal(const char *prefix,
 	if (!avc_func_alloc_lock && (!avc_lock || !avc_log_lock)) {
 		avc_free_lock(avc_lock);
 		avc_free_lock(avc_log_lock);
+		avc_lock = NULL;
+		avc_log_lock = NULL;
 		errno = ENOMEM;
 		return -1;
 	}
@@ -239,6 +241,8 @@ err_sidtab:
 err_locks:
 	avc_free_lock(avc_lock);
 	avc_free_lock(avc_log_lock);
+	avc_lock = NULL;
+	avc_log_lock = NULL;
 	return rc;
 }
 
@@ -591,6 +595,8 @@ void avc_destroy(void)
 	sidtab_destroy(&avc_sidtab);
 	avc_free_lock(avc_lock);
 	avc_free_lock(avc_log_lock);
+	avc_lock = NULL;
+	avc_log_lock = NULL;
 	avc_free(avc_audit_buf);
 	avc_running = 0;
 }
@@ -1131,6 +1137,10 @@ int avc_ss_reset(uint32_t seqno)
 	int rc;
 
 	rc = avc_reset();
+
+	/* the locks only exist while the AVC is running */
+	if (!avc_running)
+		return rc;
 
 	avc_get_lock(avc_lock);
 	if (seqno > avc_cache.latest_notif)

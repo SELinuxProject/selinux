@@ -20,3 +20,4 @@ test-restorecon-digest
 /test-descendant-oom
 /test-regex-context-lifetime
 /test-context-level
+/test-avc-stale-locks
