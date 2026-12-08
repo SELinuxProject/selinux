@@ -46,6 +46,11 @@ static int fallback_policyload;
 
 static void *fallback_netlink_thread = NULL;
 
+int avc_status_is_open(void)
+{
+	return selinux_status != NULL;
+}
+
 /*
  * read_sequence
  *

@@ -151,6 +151,7 @@ static int avc_init_internal(const char *prefix,
 {
 	struct avc_node *new;
 	int i, rc = 0, enforcing;
+	int status_was_open;
 
 	if (avc_running)
 		return 0;
@@ -212,6 +213,7 @@ static int avc_init_internal(const char *prefix,
 	 * a setenforce after the mode was read is always reported by
 	 * selinux_status_updated().
 	 */
+	status_was_open = avc_status_is_open();
 	rc = selinux_status_open(0);
 	if (rc < 0) {
 		avc_log(SELINUX_ERROR,
@@ -235,7 +237,8 @@ static int avc_init_internal(const char *prefix,
 	return rc;
 
 err_status:
-	selinux_status_close();
+	if (!status_was_open)
+		selinux_status_close();
 err_audit_buf:
 	while (avc_node_freelist) {
 		new = avc_node_freelist;
