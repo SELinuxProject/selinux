@@ -2555,12 +2555,21 @@ exit:
 
 static void cil_mark_subtree_abstract(struct cil_tree_node *node)
 {
-	struct cil_block *block = node->data;
+	if (node->flavor == CIL_BLOCK) {
+		struct cil_block *block = node->data;
 
-	block->is_abstract = CIL_TRUE;
+		block->is_abstract = CIL_TRUE;
+	}
 
+	/*
+	 * A sub-block is not always a direct child of its parent block. The
+	 * contents of an in-statement and of a high-level language line mark
+	 * are below a CIL_SRC_INFO node and the contents of an inherited
+	 * block are below the CIL_BLOCKINHERIT node.
+	 */
 	for (node = node->cl_head; node; node = node->next) {
-		if (node->flavor == CIL_BLOCK) {
+		if (node->flavor == CIL_BLOCK || node->flavor == CIL_SRC_INFO ||
+		    node->flavor == CIL_BLOCKINHERIT) {
 			cil_mark_subtree_abstract(node);
 		}
 	}
