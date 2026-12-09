@@ -33,6 +33,7 @@ ssize_t __wrap_getxattr(const char *path, const char *name, void *value,
 			size_t size);
 int __wrap_fsetxattr(int fd, const char *name, const void *value, size_t size,
 		     int flags);
+int __wrap_fremovexattr(int fd, const char *name);
 
 int __real_fstatfs(int fd, struct statfs *buf);
 int __wrap_fstatfs(int fd, struct statfs *buf)
@@ -82,6 +83,23 @@ ssize_t __wrap_getxattr(const char *path, const char *name, void *value,
 			memcpy(value, entries[i].hash, 20);
 			assert(pthread_mutex_unlock(&lock) == 0);
 			return 20;
+		}
+	}
+	assert(pthread_mutex_unlock(&lock) == 0);
+	errno = ENODATA;
+	return -1;
+}
+int __wrap_fremovexattr(int fd, const char *name)
+{
+	struct stat sb;
+	assert(!strcmp(name, "security.sehash"));
+	assert(fstat(fd, &sb) == 0);
+	assert(pthread_mutex_lock(&lock) == 0);
+	for (unsigned i = 0; i < nentries; i++) {
+		if (entries[i].ino == sb.st_ino) {
+			entries[i] = entries[--nentries];
+			assert(pthread_mutex_unlock(&lock) == 0);
+			return 0;
 		}
 	}
 	assert(pthread_mutex_unlock(&lock) == 0);

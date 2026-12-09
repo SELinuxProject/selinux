@@ -7,6 +7,7 @@
 #include <selinux/label.h>
 #include <selinux/restorecon.h>
 #include <selinux/selinux.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@ static char recorded[128];
 static char root[] = "/tmp/selinux-match-limit-XXXXXX";
 static char fc[256];
 static unsigned char cached[20];
+static bool cache_present = true;
 static long filesystem;
 static unsigned digest_writes;
 
@@ -27,6 +29,7 @@ int __wrap_fstatfs(int fd, struct statfs *buf);
 int __wrap_fstatfs64(int fd, struct statfs64 *buf);
 int __wrap_fsetxattr(int fd, const char *name, const void *value, size_t size,
 		     int flags);
+int __wrap_fremovexattr(int fd, const char *name);
 ssize_t __wrap_getxattr(const char *path, const char *name, void *value,
 			size_t size);
 int __wrap_pcre2_match_8(const pcre2_code *code, PCRE2_SPTR subject,
@@ -70,8 +73,20 @@ ssize_t __wrap_getxattr(const char *path, const char *name, void *value,
 {
 	(void)path;
 	assert(!strcmp(name, "security.sehash") && size >= sizeof(cached));
+	if (!cache_present) {
+		errno = ENODATA;
+		return -1;
+	}
 	memcpy(value, cached, sizeof(cached));
 	return sizeof(cached);
+}
+
+int __wrap_fremovexattr(int fd, const char *name)
+{
+	(void)fd;
+	assert(!strcmp(name, "security.sehash") && cache_present);
+	cache_present = false;
+	return 0;
 }
 
 int __real_pcre2_match_8(const pcre2_code *, PCRE2_SPTR, PCRE2_SIZE, PCRE2_SIZE,
@@ -294,6 +309,7 @@ static void recursive(void)
 			selinux_restorecon_set_sehandle(h);
 			injected = PCRE2_ERROR_MATCHLIMIT;
 			writes = digest_writes = 0;
+			cache_present = true;
 			int rc = selinux_restorecon_parallel(
 				dir,
 				SELINUX_RESTORECON_RECURSE |
