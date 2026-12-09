@@ -1043,7 +1043,7 @@ static int parse_command_line_arguments(int argc, char **argv, char *ttyn,
 
 	if (security_check_context(new_con) < 0) {
 		/* As above, audit before writing to the caller's stderr. */
-		send_audit_message(0, old_context, new_con, ttyn);
+		send_audit_message(0, old_context, NULL, ttyn);
 		fprintf(stderr, _("%s is not a valid context\n"), new_con);
 		goto err_free;
 	}
