@@ -1189,7 +1189,6 @@ allow %s_t %s_t:%s_socket name_%s;
         else:
             selinux_policyver = selinux_policynvr[1]
 
-        newspec += spec.header_comment_section
         newspec += re.sub("VERSION", selinux_policyver, spec.base_section)
         newspec = re.sub("MODULENAME", self.file_name, newspec)
         newspec = re.sub("DOMAINNAME", self.name, newspec)
@@ -1208,6 +1207,9 @@ allow %s_t %s_t:%s_socket name_%s;
         # Remove user context file from non users spec file
         if self.type not in (TUSER, XUSER, AUSER, LUSER, RUSER):
             newspec = re.sub(".*%s_u.*" % self.name, "", newspec)
+        # The relabel macro goes between the header and the base section, whose
+        # leading blank line ends the macro's last continuation line.
+        relabel = ""
         if self.type in APPLICATIONS:
             relabel = spec.define_relabel_files_begin
             for path in self.relabel_paths():
@@ -1216,13 +1218,14 @@ allow %s_t %s_t:%s_socket name_%s;
                 if any(c in path for c in "%\r\n\\"):
                     raise ValueError(_("Cannot represent path in RPM spec: %r") % path)
                 relabel += spec.define_relabel_files_end.replace("FILENAME", shlex.quote(path))
-            newspec = relabel + newspec
-        return newspec
+        return spec.header_comment_section + relabel + newspec
 
     def write_spec(self, out_dir):
         specfile = "%s/%s_selinux.spec" % (out_dir, self.file_name)
+        # Generate first: do not leave an empty spec file behind on failure.
+        newspec = self.generate_spec()
         fd = open(specfile, "w")
-        fd.write(self.generate_spec())
+        fd.write(newspec)
         fd.close()
 
         return specfile
