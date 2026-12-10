@@ -811,20 +811,8 @@ static int restorecon_sb(int fd, const char *pathname, const struct stat *sb,
 	}
 
 	if (curcon == NULL || strcmp(curcon, newcon) != 0) {
-		int customizable = 0;
-
-		if (!flags->set_specctx && curcon) {
-			customizable = is_context_customizable(curcon);
-			/*
-			 * ENOENT: no customizable types are defined. Any
-			 * other error leaves the answer unknown, so do not
-			 * reset the context.
-			 */
-			if (customizable < 0 && errno != ENOENT)
-				goto err;
-		}
-
-		if (customizable > 0) {
+		if (!flags->set_specctx && curcon &&
+		    (is_context_customizable(curcon) > 0)) {
 			if (flags->verbose) {
 				selinux_log(
 					SELINUX_INFO,
@@ -1657,14 +1645,6 @@ static int selinux_restorecon_common(const char *pathname_orig,
 
 	if (!fc_sehandle)
 		return -1;
-
-	/*
-	 * Load the customizable types before the tree walk: the walk keeps
-	 * a descriptor open per directory level, so the owner of a deep
-	 * tree could otherwise make opening the list fail.
-	 */
-	if (!state.flags.set_specctx)
-		(void)is_context_customizable("");
 
 	/*
 	 * If selabel_no_digest = true then no digest has been requested by
