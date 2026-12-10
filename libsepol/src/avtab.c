@@ -102,7 +102,7 @@ static avtab_ptr_t avtab_insert_node(avtab_t *h, int hvalue, avtab_ptr_t prev,
 	memset(newnode, 0, sizeof(struct avtab_node));
 	newnode->key = *key;
 
-	if (key->specified & AVTAB_XPERMS) {
+	if (key->specified & (AVTAB_XPERMS | AVTAB_XPERMS_NEVERALLOW)) {
 		xperms = calloc(1, sizeof(avtab_extended_perms_t));
 		if (xperms == NULL) {
 			free(newnode);
@@ -315,7 +315,8 @@ void avtab_destroy(avtab_t *h)
 	for (i = 0; i < h->nslot; i++) {
 		cur = h->htable[i];
 		while (cur != NULL) {
-			if (cur->key.specified & AVTAB_XPERMS) {
+			if (cur->key.specified &
+			    (AVTAB_XPERMS | AVTAB_XPERMS_NEVERALLOW)) {
 				free(cur->datum.xperms);
 			}
 			temp = cur;
