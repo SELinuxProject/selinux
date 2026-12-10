@@ -1,6 +1,7 @@
 /*-*- Mode: C; c-basic-offset: 8; indent-tabs-mode: nil -*-*/
 #include <unistd.h>
 #include <sys/types.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <errno.h>
 #include "selinux_internal.h"
@@ -16,6 +17,13 @@ static void avc_init_once(void)
 	selinux_enabled = is_selinux_enabled();
 	if (selinux_enabled == 1 && avc_open(NULL, 0) == 0)
 		avc_ok = 1;
+}
+
+static bool allow_unknown(void)
+{
+	return security_deny_unknown() == 0 ||
+	       (avc_setenforce ? !avc_enforcing :
+				 selinux_status_getenforce() == 0);
 }
 
 int selinux_check_access(const char *scon, const char *tcon, const char *class,
@@ -51,7 +59,8 @@ int selinux_check_access(const char *scon, const char *tcon, const char *class,
 	if (sclass == 0) {
 		rc = errno;
 		avc_log(SELINUX_ERROR, "Unknown class %s", class);
-		if (security_deny_unknown() == 0)
+
+		if (allow_unknown())
 			return 0;
 		errno = rc;
 		return -1;
@@ -61,7 +70,7 @@ int selinux_check_access(const char *scon, const char *tcon, const char *class,
 		rc = errno;
 		avc_log(SELINUX_ERROR, "Unknown permission %s for class %s",
 			perm, class);
-		if (security_deny_unknown() == 0)
+		if (allow_unknown())
 			return 0;
 		errno = rc;
 		return -1;
