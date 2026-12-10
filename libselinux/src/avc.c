@@ -724,8 +724,8 @@ void avc_audit(security_id_t ssid, security_id_t tsid, security_class_t tclass,
 	 * so do not append the query and the result there, where they
 	 * would be truncated.
 	 */
-	avc_log(SELINUX_AVC, "%.*s scontext=%s tcontext=%s tclass=%s%s",
-		AVC_AUDIT_BUFSIZE, avc_audit_buf, ssid->ctx, tsid->ctx,
+	avc_log(SELINUX_AVC, "%s scontext=%s tcontext=%s tclass=%s%s",
+		avc_audit_buf, ssid->ctx, tsid->ctx,
 		security_class_to_string(tclass), permissive);
 
 	avc_release_lock(avc_log_lock);
