@@ -121,6 +121,17 @@ err:
 	return STATUS_ERR;
 }
 
+/* Clear database - the emptied cache belongs to the current
+ * transaction state, so cache() must not drop it as a stale view */
+static int dbase_file_clear(semanage_handle_t *handle, dbase_file_t *dbase)
+{
+	if (dbase_llist_clear(handle, &dbase->llist) < 0)
+		return STATUS_ERR;
+
+	dbase->cache_in_transaction = handle->is_in_transaction;
+	return STATUS_SUCCESS;
+}
+
 /* Flush database to file */
 static int dbase_file_flush(semanage_handle_t *handle, dbase_file_t *dbase)
 {
@@ -233,7 +244,7 @@ dbase_table_t const SEMANAGE_FILE_DTABLE = {
 	.add = (void *)dbase_llist_add,
 	.set = (void *)dbase_llist_set,
 	.del = (void *)dbase_llist_del,
-	.clear = (void *)dbase_llist_clear,
+	.clear = dbase_file_clear,
 	.modify = (void *)dbase_llist_modify,
 	.query = (void *)dbase_llist_query,
 	.count = (void *)dbase_llist_count,

@@ -5,3 +5,4 @@ test-genhomedircon-parent
 test-ro-store-policydb
 /test-ro-store-self
 test-read-lock-release
+/test-ro-store-clear
