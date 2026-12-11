@@ -163,7 +163,7 @@ int regex_load_mmap(struct mmap_area *mmap_area, struct regex_data **regex,
 		    int do_load_precompregex, bool jit, bool *regex_compiled)
 {
 	int rc;
-	uint32_t data_u32, entry_len;
+	uint32_t data_u32, entry_len, options;
 
 	*regex_compiled = false;
 	rc = next_entry(&data_u32, mmap_area, sizeof(uint32_t));
@@ -194,11 +194,29 @@ int regex_load_mmap(struct mmap_area *mmap_area, struct regex_data **regex,
 		if (rc != 1)
 			goto err;
 
-		if (jit)
-			(void)pcre2_jit_compile((*regex)->regex,
-						PCRE2_JIT_COMPLETE);
+		/*
+		 * regex_prepare_data() anchors through the compile options.
+		 * Code serialized by a libselinux that still anchored as
+		 * ^pattern$ lacks PCRE2_DOLLAR_ENDONLY and matches
+		 * differently, but is stored in the same file format. Do
+		 * not use it; the regex is then compiled from its string
+		 * on first use.
+		 */
+		rc = pcre2_pattern_info((*regex)->regex, PCRE2_INFO_ARGOPTIONS,
+					&options);
+		if (rc < 0)
+			goto err;
 
-		*regex_compiled = true;
+		if (options & PCRE2_DOLLAR_ENDONLY) {
+			if (jit)
+				(void)pcre2_jit_compile((*regex)->regex,
+							PCRE2_JIT_COMPLETE);
+
+			*regex_compiled = true;
+		} else {
+			regex_data_free(*regex);
+			*regex = NULL;
+		}
 	}
 
 	/* and skip the decoded bit */
@@ -491,6 +509,7 @@ int regex_load_mmap(struct mmap_area *mmap_area, struct regex_data **regex,
 	int rc;
 	uint32_t data_u32, entry_len;
 	size_t info_len;
+	unsigned long options;
 
 	rc = next_entry(&data_u32, mmap_area, sizeof(uint32_t));
 	if (rc < 0)
@@ -536,6 +555,23 @@ int regex_load_mmap(struct mmap_area *mmap_area, struct regex_data **regex,
 				   PCRE_INFO_STUDYSIZE, &info_len);
 		if (rc < 0 || info_len != entry_len)
 			goto err;
+	}
+
+	/*
+	 * regex_prepare_data() sets PCRE_DOLLAR_ENDONLY since it anchors as
+	 * \A(?:pattern)\z. Code written by a libselinux that still anchored
+	 * as ^pattern$ lacks it and matches differently, but is stored in
+	 * the same file format. Do not use it; the regex is then compiled
+	 * from its string on first use.
+	 */
+	rc = pcre_fullinfo((*regex)->regex, NULL, PCRE_INFO_OPTIONS, &options);
+	if (rc < 0)
+		goto err;
+
+	if (!(options & PCRE_DOLLAR_ENDONLY)) {
+		regex_data_free(*regex);
+		*regex = NULL;
+		return 0;
 	}
 
 	*regex_compiled = true;
