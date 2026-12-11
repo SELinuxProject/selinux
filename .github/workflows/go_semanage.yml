@@ -1,0 +1,60 @@
+name: Go semanage
+
+# Build and test the Go semanage (go/) and compare it with the Python
+# semanage in the test container described in go/test/.
+
+on:
+  push:
+    paths:
+      - 'go/**'
+      - 'libsepol/**'
+      - 'libselinux/**'
+      - 'libsemanage/**'
+      - 'python/semanage/**'
+      - 'python/sepolicy/**'
+      - '.github/workflows/go_semanage.yml'
+  pull_request:
+    paths:
+      - 'go/**'
+      - 'libsepol/**'
+      - 'libselinux/**'
+      - 'libsemanage/**'
+      - 'python/semanage/**'
+      - 'python/sepolicy/**'
+      - '.github/workflows/go_semanage.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the test container
+        run: docker build -t semanage-go-test -f go/test/Containerfile go/test
+
+      - name: Build the libraries, the Python tool and the Go tool
+        run: |
+          docker run -d --name sgt -v "$PWD":/src:ro semanage-go-test sleep infinity
+          docker exec sgt bash /src/go/test/setup.sh
+
+      - name: Unit tests
+        run: |
+          docker exec sgt bash -c 'cd /build/go && if [ -n "$(gofmt -l .)" ]; then gofmt -d .; exit 1; fi && make test'
+
+      - name: Compare with the Python semanage
+        id: compare
+        run: docker exec sgt bash /src/go/test/compare.sh
+
+      - name: Collect the differences
+        if: failure() && steps.compare.outcome == 'failure'
+        run: docker exec sgt tar -C /var/tmp -czf - compare > compare.tar.gz || true
+
+      - uses: actions/upload-artifact@v7
+        if: failure() && steps.compare.outcome == 'failure'
+        with:
+          name: compare-results
+          path: compare.tar.gz
