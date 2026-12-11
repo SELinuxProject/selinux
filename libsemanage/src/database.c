@@ -32,10 +32,15 @@ static int enter_ro(semanage_handle_t *handle, dbase_config_t *dconfig)
 	}
 
 	if (dconfig->dtable->cache(handle, dconfig->dbase) < 0)
-		goto err;
+		goto err_unlock;
 
 	return STATUS_SUCCESS;
 
+err_unlock:
+	/* callers skip exit_ro() when entering the section fails */
+	if (!handle->is_in_transaction &&
+	    handle->conf->store_type == SEMANAGE_CON_DIRECT)
+		semanage_release_active_lock(handle);
 err:
 	ERR(handle, "could not enter read-only section");
 	return STATUS_ERR;
