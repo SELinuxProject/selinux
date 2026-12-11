@@ -199,32 +199,70 @@ static int ignore(const char *homedir)
 	return 0;
 }
 
-/* Canonicalize every entry of a home directory list in place.  Since
- * canonicalization may make entries collide (e.g. when the useradd and
- * libuser defaults resolve to the same directory), the list is rebuilt
- * without duplicates, preserving its order. */
+/* Turn the canonical home directory of a user, in place, into the home
+ * root that holds it, without trailing slashes, which a rule target may
+ * add.  Returns false if the home is not an absolute path or its root
+ * would be "/". */
+static bool home_to_root(char *home)
+{
+	size_t len = strlen(home);
+
+	while (len > 1 && home[len - 1] == '/')
+		home[--len] = '\0';
+	if (home[0] != '/' || semanage_str_count(home, '/') <= 1)
+		return false;
+	semanage_rtrim(home, '/');
+	len = strlen(home);
+	while (len > 1 && home[len - 1] == '/')
+		home[--len] = '\0';
+	return len > 1;
+}
+
+/* Canonicalize every entry of a home directory list.  An entry stands
+ * for the directory itself and for the home directories below it, and
+ * a substitution rule need not treat the two alike: one whose source
+ * ends in a wildcard rewrites the paths below a directory, but not the
+ * directory.  So a home directory below the entry is canonicalized as
+ * well and its parent is added to the list, as is done for the home
+ * directories of the passwd entries.  Since canonicalization may make
+ * entries collide (e.g. when the useradd and libuser defaults resolve
+ * to the same directory), the list is rebuilt without duplicates,
+ * preserving its order. */
 static int canonicalize_homedir_list(genhomedircon_settings_t *s,
 				     semanage_list_t **list)
 {
 	semanage_list_t *canonical = NULL, *h, *prev = NULL, *next;
-
-	for (h = *list; h; h = h->next) {
-		char *newpath = NULL;
-
-		if (semanage_path_subs_canonicalize(s->local_subs, s->dist_subs,
-						    h->data, &newpath) < 0)
-			goto err;
-		if (newpath) {
-			free(h->data);
-			h->data = newpath;
-		}
-	}
+	char *newpath = NULL, *home = NULL;
 
 	/* semanage_list_push() skips duplicates but prepends, so the
 	 * rebuilt list has to be reversed afterwards */
 	for (h = *list; h; h = h->next) {
-		if (semanage_list_push(&canonical, h->data))
+		if (semanage_path_subs_canonicalize(s->local_subs, s->dist_subs,
+						    h->data, &newpath) < 0)
 			goto err;
+		if (semanage_list_push(&canonical, newpath ? newpath : h->data))
+			goto err;
+		free(newpath);
+		newpath = NULL;
+
+		/* The user name placeholder of the templates is a single
+		 * path component that no rule names, so this is the home
+		 * directory of any user without a rule of their own. */
+		if (asprintf(&home, "%s/%s", h->data, TEMPLATE_USERNAME) < 0) {
+			home = NULL;
+			goto err;
+		}
+		if (semanage_path_subs_canonicalize(s->local_subs, s->dist_subs,
+						    home, &newpath) < 0)
+			goto err;
+		if (newpath && home_to_root(newpath)) {
+			if (semanage_list_push(&canonical, newpath))
+				goto err;
+		}
+		free(newpath);
+		newpath = NULL;
+		free(home);
+		home = NULL;
 	}
 
 	h = canonical;
@@ -241,6 +279,8 @@ static int canonicalize_homedir_list(genhomedircon_settings_t *s,
 	return STATUS_SUCCESS;
 
 err:
+	free(newpath);
+	free(home);
 	semanage_list_destroy(&canonical);
 	return STATUS_ERR;
 }

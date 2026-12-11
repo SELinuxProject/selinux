@@ -8,3 +8,4 @@ test-read-lock-release
 /test-ro-store-clear
 /test-stale-linked
 test-genhomedircon-user-home
+test-genhomedircon-default-root
