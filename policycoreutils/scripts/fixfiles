@@ -426,14 +426,19 @@ case "$1" in
 	    usage
 	    exit 1
 	fi
+	# Force full relabel if SELinux is not enabled: no time limit, and
+	# no skipping of directories whose digest still matches
+	if ! selinuxenabled; then
+	    FORCEFLAG="-F"
+	    BOOTTIME=""
+	    [ -z "$DIGESTFLAG" ] || DIGESTFLAG="-I"
+	fi
 	> /.autorelabel || exit $?
 	[ -z "$FORCEFLAG" ] || echo -n "$FORCEFLAG " >> /.autorelabel
 	[ -z "$DIGESTFLAG" ] || echo -n "$DIGESTFLAG " >> /.autorelabel
 	[ -z "$BOOTTIME" ] || echo -n "-N $BOOTTIME " >> /.autorelabel
 	[ -z "$BIND_MOUNT_FILESYSTEMS" ] || echo -n "-M " >> /.autorelabel
 	[ -z "$THREADS" ] || echo -n "$THREADS " >> /.autorelabel
-	# Force full relabel if SELinux is not enabled
-	selinuxenabled || echo -F > /.autorelabel
 	echo "System will relabel on next boot"
 	;;
     *)
