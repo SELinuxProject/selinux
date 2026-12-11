@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdio_ext.h>
 #include <ctype.h>
+#include <errno.h>
 #include <alloca.h>
 #include <fnmatch.h>
 #include <syslog.h>
@@ -78,6 +79,10 @@ void finish_context_colors(void)
 	my_context = NULL;
 }
 
+/*
+ * Returns 0 if the range of pattern dominates the range of raw, 1 if it
+ * does not, and -1 if that could not be determined.
+ */
 static int check_dominance(const char *pattern, const char *raw)
 {
 	char *ctx;
@@ -119,8 +124,12 @@ static int check_dominance(const char *pattern, const char *raw)
 
 	rc = security_compute_av_raw(ctx, raw, context_class,
 				     context_contains_perm, &avd);
-	if (rc)
+	if (rc) {
+		/* A range that is not valid in the policy matches nothing. */
+		if (errno == EINVAL)
+			rc = 1;
 		goto out;
+	}
 
 	rc = (context_contains_perm & avd.allowed) != context_contains_perm;
 out:
@@ -130,31 +139,43 @@ out:
 	return rc;
 }
 
-static const secolor_t *find_color(int idx, const char *component,
-				   const char *raw)
+/*
+ * Sets *color to the first matching entry, or to NULL if there is none.
+ * Returns -1 if a range entry could not be evaluated: skipping it would
+ * hand out the color of a later entry that was not meant for this range.
+ */
+static int find_color(int idx, const char *component, const char *raw,
+		      const secolor_t **color)
 {
 	setab_t *ptr = clist[idx];
+	int rc;
+
+	*color = NULL;
 
 	if (idx == COLOR_RANGE) {
 		if (!raw) {
-			return NULL;
+			return 0;
 		}
 	} else if (!component) {
-		return NULL;
+		return 0;
 	}
 
 	while (ptr) {
 		if (idx == COLOR_RANGE) {
-			if (check_dominance(ptr->pattern, raw) == 0)
-				return &ptr->color;
+			rc = check_dominance(ptr->pattern, raw);
+			if (rc < 0)
+				return -1;
 		} else {
-			if (fnmatch(ptr->pattern, component, 0) == 0)
-				return &ptr->color;
+			rc = fnmatch(ptr->pattern, component, 0);
+		}
+		if (rc == 0) {
+			*color = &ptr->color;
+			return 0;
 		}
 		ptr = ptr->next;
 	}
 
-	return NULL;
+	return 0;
 }
 
 static int add_secolor(int idx, char *pattern, uint32_t fg, uint32_t bg)
@@ -333,7 +354,10 @@ int raw_color(const char *raw, char **color_str)
 
 	/* find colors for which we have a match */
 	for (i = 0; i < N_COLOR; i++) {
-		items[i] = find_color(i, components[i], raw);
+		if (find_color(i, components[i], raw, &items[i]) < 0) {
+			free(result);
+			goto out;
+		}
 		if (items[i])
 			mask |= (1 << i);
 	}

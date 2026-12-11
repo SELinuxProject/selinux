@@ -18,7 +18,9 @@ clean:
 	$(MAKE) -C src clean
 	$(MAKE) -C utils clean
 	$(MAKE) -C man clean
+	$(MAKE) -C tests clean
 
 relabel:
 
 test:
+	$(MAKE) -C tests test
