@@ -41,9 +41,12 @@ static pthread_once_t match_data_key_once = PTHREAD_ONCE_INIT;
 static int match_data_key_alloc_failed = 0;
 static int match_data_key_created = 0;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
-static pthread_once_t compile_context_once = PTHREAD_ONCE_INIT;
-static pcre2_match_context *match_context;
-static pcre2_compile_context *compile_context;
+/*
+ * Owned by the thread and freed together with its match data. The library
+ * destructor also runs from exit(), while other threads may still be matching,
+ * so it must not free a context that other threads use.
+ */
+static __thread pcre2_match_context *match_context;
 static char arch_string_buffer[32];
 
 /*
@@ -88,40 +91,23 @@ struct regex_data {
 	pcre2_code *regex; /* compiled regular expression */
 };
 
-static void compile_context_init(void)
-{
-	pcre2_compile_context *cctx;
-
-	cctx = pcre2_compile_context_create(NULL);
-	if (cctx) {
-		pcre2_set_compile_extra_options(cctx, PCRE2_EXTRA_MATCH_LINE);
-		compile_context = cctx;
-	}
-}
-
 int regex_prepare_data(struct regex_data **regex, char const *pattern_string,
 		       struct regex_error_data *errordata, bool jit)
 {
-	pcre2_compile_context *cctx, *tmp_cctx = NULL;
+	pcre2_compile_context *cctx;
 
 	memset(errordata, 0, sizeof(struct regex_error_data));
 	*regex = NULL;
 
-	__selinux_once(compile_context_once, compile_context_init);
-	cctx = compile_context;
-	if (!cctx) {
-		/*
-		 * One-time init failed (OOM); retry per call so a
-		 * long-running process is not left permanently unable to
-		 * compile file context entries.
-		 */
-		tmp_cctx = pcre2_compile_context_create(NULL);
-		if (!tmp_cctx)
-			return -1;
-		pcre2_set_compile_extra_options(tmp_cctx,
-						PCRE2_EXTRA_MATCH_LINE);
-		cctx = tmp_cctx;
-	}
+	/*
+	 * The compile context is owned by this call. A shared one could only
+	 * be freed by the library destructor, which also runs from exit()
+	 * while other threads may still be compiling.
+	 */
+	cctx = pcre2_compile_context_create(NULL);
+	if (!cctx)
+		return -1;
+	pcre2_set_compile_extra_options(cctx, PCRE2_EXTRA_MATCH_LINE);
 
 	*regex = regex_data_create();
 	if (!(*regex))
@@ -152,11 +138,11 @@ int regex_prepare_data(struct regex_data **regex, char const *pattern_string,
 	if (jit)
 		(void)pcre2_jit_compile((*regex)->regex, PCRE2_JIT_COMPLETE);
 
-	pcre2_compile_context_free(tmp_cctx);
+	pcre2_compile_context_free(cctx);
 	return 0;
 
 err:
-	pcre2_compile_context_free(tmp_cctx);
+	pcre2_compile_context_free(cctx);
 	regex_data_free(*regex);
 	*regex = NULL;
 	return -1;
@@ -272,29 +258,34 @@ out:
 static void match_data_thread_free(void *ptr)
 {
 	pcre2_match_data_free(ptr);
+	pcre2_match_context_free(match_context);
+	match_context = NULL;
 }
 
 static void match_data_key_init(void)
 {
-	pcre2_match_context *mctx;
-
 	if (__selinux_key_create(&match_data_key, match_data_thread_free) == 0)
 		match_data_key_created = 1;
 	else
 		match_data_key_alloc_failed = 1;
-
-	mctx = pcre2_match_context_create(NULL);
-	if (mctx) {
-		pcre2_set_match_limit(mctx, REGEX_MATCH_LIMIT);
-		match_context = mctx;
-	}
 }
 
 static void __attribute__((destructor)) match_data_key_destroy(void)
 {
-	pcre2_compile_context_free(compile_context);
-	pcre2_match_context_free(match_context);
+	void *match_data;
+
 	if (match_data_key_created) {
+		/*
+		 * Deleting the key does not run its destructor. Release what
+		 * the calling thread owns, so that a thread which unloads the
+		 * library after its own lookups leaks nothing; what any other
+		 * thread owns may still be in use and is left alone.
+		 */
+		match_data = __selinux_getspecific(match_data_key);
+		if (match_data) {
+			match_data_thread_free(match_data);
+			(void)__selinux_setspecific(match_data_key, NULL);
+		}
 		__selinux_key_delete(match_data_key);
 		match_data_key_created = 0;
 	}
@@ -314,6 +305,7 @@ int regex_match(struct regex_data *regex, char const *subject, int partial)
 	int rc;
 	bool temporary = false;
 	pcre2_match_data *match_data = NULL;
+	pcre2_match_context *mctx;
 
 	__selinux_once(match_data_key_once, match_data_key_init);
 
@@ -337,17 +329,33 @@ int regex_match(struct regex_data *regex, char const *subject, int partial)
 		temporary = true;
 	}
 
+	/*
+	 * Keep the match context for the thread only if the thread-specific
+	 * match data will have it freed at thread exit. Without a context the
+	 * match proceeds with the default limits.
+	 */
+	mctx = match_context;
+	if (!mctx) {
+		mctx = pcre2_match_context_create(NULL);
+		if (mctx) {
+			pcre2_set_match_limit(mctx, REGEX_MATCH_LIMIT);
+			if (!temporary)
+				match_context = mctx;
+		}
+	}
+
 	/* Use pcre2_match() rather than pcre2_jit_match(): pcre2_match()
 	 * automatically uses the JIT when the code has been compiled with
 	 * pcre2_jit_compile(), while pcre2_jit_match() is known to produce
 	 * incorrect results on some platforms (e.g. aarch64). */
 	rc = pcre2_match(regex->regex, (PCRE2_SPTR)subject,
 			 PCRE2_ZERO_TERMINATED, 0,
-			 partial ? PCRE2_PARTIAL_SOFT : 0, match_data,
-			 match_context);
+			 partial ? PCRE2_PARTIAL_SOFT : 0, match_data, mctx);
 
 	if (temporary)
 		pcre2_match_data_free(match_data);
+	if (mctx != match_context)
+		pcre2_match_context_free(mctx);
 
 	if (rc >= 0)
 		return REGEX_MATCH;

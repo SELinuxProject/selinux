@@ -116,8 +116,14 @@ static void *worker(void *unused)
 	};
 	struct selabel_handle *h = openfn(SELABEL_CTX_FILE, opts, 3);
 	assert(h);
+	/* A compile context that cannot be allocated fails that lookup only. */
+	unsigned failing = fail_compile;
 	for (unsigned i = 0; i < 3; i++) {
 		char *ctx = NULL;
+		if (i < failing) {
+			assert(lookupfn(h, &ctx, "/test/leaf", 0) < 0 && !ctx);
+			continue;
+		}
 		assert(lookupfn(h, &ctx, "/test/leaf", 0) == 0);
 		assert(!strcmp(ctx, "system_u:object_r:test_t:s0"));
 		free(ctx);
@@ -138,7 +144,7 @@ int main(int argc, char **argv)
 	file = path;
 	unsigned cases = 0;
 	for (jit = 0; jit < 2; jit++) {
-		for (unsigned mode = 0; mode < 5; mode++) {
+		for (unsigned mode = 0; mode < 6; mode++) {
 			for (unsigned cycle = 0; cycle < 3; cycle++) {
 				memset(allocated, 0, sizeof(allocated));
 				memset(freed, 0, sizeof(freed));
@@ -151,7 +157,16 @@ int main(int argc, char **argv)
 					fprintf(stderr, "%s\n", dlerror());
 					abort();
 				}
-				if (mode) {
+				if (mode == 5) {
+					/*
+					 * The unloading thread is still alive:
+					 * the library frees what it owns.
+					 */
+					worker(NULL);
+					assert(allocated[0] == 1U &&
+					       allocated[0] == freed[0]);
+					assert(allocated[1] == 1U && !freed[1]);
+				} else if (mode) {
 					for (unsigned repeat = 0; repeat < 3;
 					     repeat++) {
 						pthread_t thread;
@@ -166,13 +181,16 @@ int main(int argc, char **argv)
 					       (mode == 2 || mode == 4));
 					assert(failures[1] ==
 					       (mode == 3 || mode == 4));
-					assert(allocated[0] ==
-					       (failures[0] ? 3U : 1U));
-					assert(allocated[1] == !failures[1]);
-					assert(allocated[0] - freed[0] ==
-					       !failures[0]);
-					assert(allocated[1] - freed[1] ==
-					       !failures[1]);
+					/*
+					 * One compile context per compiled
+					 * regex, freed by the call, and one
+					 * match context per thread, freed when
+					 * the thread exits.
+					 */
+					assert(allocated[0] == 3U &&
+					       allocated[0] == freed[0]);
+					assert(allocated[1] == 3U &&
+					       allocated[1] == freed[1]);
 				} else {
 					assert(!allocated[0] && !allocated[1]);
 				}
