@@ -608,6 +608,44 @@ int semanage_module_find_path(semanage_handle_t *sh,
 					  modinfo, type, path, len);
 }
 
+/*
+ * Unlike semanage_module_find_path(), tell a disabled file that does not exist
+ * from one that might: a module must not be enabled because the file that
+ * disables it cannot be accessed. @path is the file that was found, or the
+ * last one that could not be checked.
+ */
+int semanage_module_find_disabled(semanage_handle_t *sh,
+				  const semanage_module_info_t *modinfo,
+				  int ro_only, char *path, size_t len)
+{
+	unsigned int i, n = semanage_ro_root_count();
+	const char *root;
+	char fn[PATH_MAX];
+	struct stat sb;
+	int status = 0;
+
+	for (i = ro_only ? 1 : 0; i <= n; i++) {
+		root = (i == 0) ?
+			       semanage_module_write_root(sh) :
+			       semanage_ro_active_path(i - 1, SEMANAGE_MODULES);
+		if (semanage_module_build_path(sh, root, modinfo,
+					       SEMANAGE_MODULE_PATH_DISABLED,
+					       fn, sizeof(fn)) != 0)
+			return -1;
+		if (stat(fn, &sb) == 0) {
+			snprintf(path, len, "%s", fn);
+			return 1;
+		}
+		if (errno != ENOENT) {
+			ERR(sh, "Unable to access %s.", fn);
+			snprintf(path, len, "%s", fn);
+			status = -1;
+		}
+	}
+
+	return status;
+}
+
 int semanage_module_key_create(semanage_handle_t *sh,
 			       semanage_module_key_t **modkey)
 {

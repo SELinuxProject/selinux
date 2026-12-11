@@ -110,6 +110,17 @@ int semanage_module_find_path(semanage_handle_t *sh,
 			      enum semanage_module_path_type type, char *path,
 			      size_t len);
 
+/*
+ * Look for the disabled file of the module in the writable, unless @ro_only
+ * is set, and in any ro-store-root modules root.
+ *
+ * Returns 1 if there is one, 0 if there is none in any root, and -1 if
+ * there is none, but a root could not be checked.
+ */
+int semanage_module_find_disabled(semanage_handle_t *sh,
+				  const semanage_module_info_t *modinfo,
+				  int ro_only, char *path, size_t len);
+
 extern const size_t CHECKSUM_CONTENT_SIZE;
 void semanage_hash_to_checksum_string(const uint8_t *hash, char *checksum);
 
