@@ -78,6 +78,7 @@ show what specification matched each file.
 .TP
 .BI \-e \ directory
 directory to exclude (repeat option for more than one directory).
+If the name leads through symbolic links, the directory that it leads to is excluded.
 .TP
 .BI \-E
 treat conflicting specifications as errors, such as where two hardlinks for

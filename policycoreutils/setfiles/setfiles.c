@@ -49,19 +49,46 @@ static __attribute__((__noreturn__)) void usage(const char *const name)
 
 static void set_rootpath(const char *arg)
 {
-	if (strlen(arg) == 1 && strncmp(arg, "/", 1) == 0) {
+	/*
+	 * SELINUX_RESTORECON_REALPATH canonicalizes the pathnames to label,
+	 * and they are matched against the alternate root as strings, so
+	 * the alternate root has to be canonical as well.
+	 */
+	r_opts.rootpath = realpath(arg, NULL);
+	if (!r_opts.rootpath) {
+		fprintf(stderr, "%s:  cannot resolve alt_rootpath %s: %s\n",
+			r_opts.progname, arg, strerror(errno));
+		exit(-1);
+	}
+
+	/* Check the canonical name, to catch every spelling of "/". */
+	if (strcmp(r_opts.rootpath, "/") == 0) {
 		fprintf(stderr, "%s:  invalid alt_rootpath: %s\n",
 			r_opts.progname, arg);
 		exit(-1);
 	}
+}
 
-	r_opts.rootpath = strdup(arg);
-	if (!r_opts.rootpath) {
-		fprintf(stderr,
-			"%s:  insufficient memory for r_opts.rootpath\n",
-			r_opts.progname);
+/*
+ * Exclude a directory. The excluded directories are matched as strings against
+ * the pathnames to label, which SELINUX_RESTORECON_REALPATH canonicalizes, so
+ * exclude the canonical name as well.
+ */
+static void exclude_directory(const char *arg)
+{
+	char *resolved;
+
+	add_exclude(arg);
+
+	resolved = realpath(arg, NULL);
+	if (!resolved && errno == ENOMEM) {
+		fprintf(stderr, "%s:  out of memory while excluding %s\n",
+			r_opts.progname, arg);
 		exit(-1);
 	}
+	if (resolved && strcmp(resolved, arg) != 0)
+		add_exclude(resolved);
+	free(resolved);
 }
 
 /*
@@ -302,7 +329,7 @@ int main(int argc, char **argv)
 					optarg, strerror(errno));
 				break;
 			}
-			add_exclude(optarg);
+			exclude_directory(optarg);
 			break;
 		case 'f':
 			use_input_file = 1;
