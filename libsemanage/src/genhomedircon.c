@@ -636,6 +636,10 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 			if (canonical) {
 				free(path);
 				path = canonical;
+				len = strlen(path) - 1;
+				for (; len > 0 && path[len] == '/'; len--) {
+					path[len] = '\0';
+				}
 				if (path[0] != '/' ||
 				    semanage_str_count(path, '/') <= 1 ||
 				    ignore(path)) {
@@ -1361,6 +1365,23 @@ retry:
 					    &canonical_home) < 0) {
 		retval = STATUS_ERR;
 		goto cleanup;
+	}
+
+	if (canonical_home) {
+		/* the substituted path is the one that gets labeled, so it
+		 * has to pass the same checks as the passwd entry above */
+		len = strlen(canonical_home) - 1;
+		for (; len > 0 && canonical_home[len] == '/'; len--) {
+			canonical_home[len] = '\0';
+		}
+
+		if (canonical_home[0] != '/' ||
+		    strcmp(canonical_home, "/") == 0 ||
+		    ignore(canonical_home)) {
+			free(canonical_home);
+			retval = STATUS_SUCCESS;
+			goto cleanup;
+		}
 	}
 
 	retval =

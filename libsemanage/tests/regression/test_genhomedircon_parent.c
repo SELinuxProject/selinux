@@ -160,6 +160,8 @@ int main(void)
 		{ "/srv/alice", "", "/srv/alice /\n", NULL },
 		{ "/srv/alice", "", "/srv/alice /alice\n", NULL },
 		{ "/srv/alice", "", "/srv/alice relative\n", NULL },
+		{ "/srv/alice", "", "/srv/alice /alice/\n", NULL },
+		{ "/srv/alice", "", "/srv/alice //\n", NULL },
 		{ "/", "", "", NULL },
 		{ "/alice", "", "", NULL },
 	};
