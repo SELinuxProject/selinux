@@ -113,6 +113,29 @@ int __wrap___asprintf_chk(char **out, int flag, const char *format, ...)
 	return rc;
 }
 
+int __wrap___asprintfieee128(char **out, const char *format, ...)
+	__attribute__((format(printf, 2, 3)));
+int __wrap___asprintfieee128(char **out, const char *format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	int rc = allocate_path(out, format, args);
+	va_end(args);
+	return rc;
+}
+
+int __wrap___asprintf_chkieee128(char **out, int flag, const char *format, ...)
+	__attribute__((format(printf, 3, 4)));
+int __wrap___asprintf_chkieee128(char **out, int flag, const char *format, ...)
+{
+	(void)flag;
+	va_list args;
+	va_start(args, format);
+	int rc = allocate_path(out, format, args);
+	va_end(args);
+	return rc;
+}
+
 static void write_context(const char *path, const char *context)
 {
 	FILE *fp = fopen(path, "w");

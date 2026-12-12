@@ -33,6 +33,13 @@ static unsigned int read_attempts, target_labels, other_labels;
 	}
 WRAP_STAT(fstat, stat)
 WRAP_STAT(fstat64, stat64)
+#if defined(__USE_TIME64_REDIRECTS) || \
+    (defined(__USE_TIME_BITS64) && defined(__TIMESIZE) && __TIMESIZE == 32)
+WRAP_STAT(__fstat64_time64, stat)
+#define real_fstat __real___fstat64_time64
+#else
+#define real_fstat __real_fstat
+#endif
 
 /* The pinned inode remains real; only its read-open can be denied. */
 #define WRAP_OPENAT(name)                                             \
@@ -43,7 +50,7 @@ WRAP_STAT(fstat64, stat64)
 		assert(!(flags & O_CREAT));                           \
 		if (!(flags & O_PATH) && !strcmp(path, ".")) {        \
 			struct stat sb;                               \
-			assert(__real_fstat(fd, &sb) == 0);           \
+			assert(real_fstat(fd, &sb) == 0);             \
 			if (sb.st_ino == target_ino &&                \
 			    sb.st_dev == target_dev) {                \
 				__atomic_add_fetch(&read_attempts, 1, \
