@@ -15,20 +15,26 @@ static bool active;
 static uint8_t cached[20];
 
 void *__real_malloc(size_t size);
+void *__real_calloc(size_t nmemb, size_t size);
 void __real_free(void *ptr);
 
 void *__wrap_malloc(size_t size);
+void *__wrap_calloc(size_t nmemb, size_t size);
 void __wrap_free(void *ptr);
 ssize_t __wrap_getxattr(const char *path, const char *name, void *value,
 			size_t size);
 
-void *__wrap_malloc(size_t size)
+static bool fail_alloc(void)
 {
 	if (active && ++calls == fail_at) {
 		errno = ENOMEM;
-		return NULL;
+		return true;
 	}
-	void *ptr = __real_malloc(size);
+	return false;
+}
+
+static void *track_alloc(void *ptr)
+{
 	if (active && ptr) {
 		unsigned i;
 		for (i = 0; i < 128 && live[i]; i++) {
@@ -38,6 +44,16 @@ void *__wrap_malloc(size_t size)
 		outstanding++;
 	}
 	return ptr;
+}
+
+void *__wrap_malloc(size_t size)
+{
+	return fail_alloc() ? NULL : track_alloc(__real_malloc(size));
+}
+
+void *__wrap_calloc(size_t nmemb, size_t size)
+{
+	return fail_alloc() ? NULL : track_alloc(__real_calloc(nmemb, size));
 }
 
 void __wrap_free(void *ptr)
@@ -114,8 +130,9 @@ static void check(struct selabel_handle *h, const char *path, unsigned first)
 				h, path, &calculated, &stored, &length);
 			active = false;
 			assert(!rc && errno == ENOMEM && !calculated && stored);
-			assert(length == sizeof(cached) && !outstanding);
+			assert(length == sizeof(cached));
 			free(stored);
+			assert(!outstanding);
 			fail_at = 0;
 			calls = 0;
 			active = true;
