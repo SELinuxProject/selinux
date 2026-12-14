@@ -15,8 +15,8 @@ static int avc_ok;
 static void avc_init_once(void)
 {
 	selinux_enabled = is_selinux_enabled();
-	if (selinux_enabled == 1 && avc_open(NULL, 0) == 0)
-		avc_ok = 1;
+	if (selinux_enabled == 1)
+		avc_ok = avc_running || avc_open(NULL, 0) >= 0;
 }
 
 static bool allow_unknown(void)
