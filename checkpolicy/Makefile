@@ -60,6 +60,7 @@ test: checkpolicy checkmodule tests/test-type-enabled
 	sh ./tests/test_typealias_optional.sh
 	sh ./tests/test_require_alias.sh
 	sh ./tests/test_negative_typeset.sh
+	sh ./tests/test_neverallow_notself.sh
 
 tests/test-type-enabled: tests/test_type_enabled.c $(LIBSEPOLA)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS_LIBSEPOLA)

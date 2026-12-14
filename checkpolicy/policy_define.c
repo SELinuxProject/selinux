@@ -2279,6 +2279,7 @@ static int define_te_avtab_xperms_helper(int which, avrule_t **rule)
 				yyerror("self and -self are mutual exclusive");
 				goto out;
 			}
+			add = 1;
 			continue;
 		}
 		if (set_types(&avrule->ttypes, id, &add,
@@ -2914,6 +2915,7 @@ static int define_te_avtab_helper(int which, avrule_t **rule)
 				ret = -1;
 				goto out;
 			}
+			add = 1;
 			continue;
 		}
 		if (set_types(&avrule->ttypes, id, &add,
