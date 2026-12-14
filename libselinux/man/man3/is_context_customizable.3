@@ -15,7 +15,15 @@ administrators set on files, usually to allow certain domains to share the file 
 .
 .SH "RETURN VALUE"
 Returns 1 if security context is customizable or 0 if it is not.
-Returns \-1 on error.
+Returns \-1 on error and sets
+.I errno
+appropriately;
+.B ENOENT
+means that the file is missing or empty, so that no type is customizable.
+The file is read once per process.
+If reading it fails for another reason, such as
+.BR EMFILE ,
+it is read again on the next call.
 .
 .SH "FILE"
 .TP

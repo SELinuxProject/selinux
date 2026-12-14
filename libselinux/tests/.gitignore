@@ -26,3 +26,5 @@ test-restorecon-digest
 /test-avc-stale-locks
 /test-check-access-unknown
 /test-class-lookup-failure
+/test-restorecon-customizable
+/test-customizable-load

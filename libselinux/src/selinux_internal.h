@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 extern int require_seusers;
+extern int selinux_customizable_types_load(void);
 extern size_t selinux_page_size;
 
 /* Look up a class and one of its permissions in a single class cache entry. */

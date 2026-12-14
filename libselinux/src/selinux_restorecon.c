@@ -1647,6 +1647,20 @@ static int selinux_restorecon_common(const char *pathname_orig,
 		return -1;
 
 	/*
+	 * Load the customizable types before the tree walk: the walk keeps
+	 * a descriptor open per directory level, so the owner of a deep
+	 * tree could otherwise make the load fail.  If the list cannot be
+	 * read now, warn and go on: a file with a customizable type is then
+	 * relabeled unless a later check, which retries the load, succeeds.
+	 */
+	if (!state.flags.set_specctx && selinux_customizable_types_load() < 0 &&
+	    errno != ENOENT)
+		selinux_log(
+			SELINUX_WARNING,
+			"Could not read %s: %m; customizable types may be reset\n",
+			selinux_customizable_types_path());
+
+	/*
 	 * If selabel_no_digest = true then no digest has been requested by
 	 * an external selabel_open(3) call.
 	 */
