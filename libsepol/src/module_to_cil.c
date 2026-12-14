@@ -58,6 +58,7 @@
 #endif
 
 static FILE *out_file;
+static int gen_require_macro_used;
 
 #define STACK_SIZE 16
 #define DEFAULT_LEVEL "systemlow"
@@ -2294,17 +2295,72 @@ exit:
 }
 
 static int class_to_cil(int indent, struct policydb *pdb,
-			struct avrule_block *UNUSED(block),
-			struct stack *UNUSED(decl_stack), char *key,
-			void *datum, int scope)
+			struct avrule_block *block, struct stack *decl_stack,
+			char *key, void *datum, int scope)
 {
 	int rc = -1;
 	struct class_datum *class = datum;
 	const char *dflt;
 	struct class_perm_array arr;
 	uint32_t i;
+	struct avrule_decl *decl = stack_peek(decl_stack);
+	struct avrule_decl *global = pdb->global->branch_list;
+	uint32_t idx = class->s.value - 1;
+	struct ebitmap *map;
+	struct ebitmap_node *node;
+	uint32_t av = 0;
+	char *perms;
 
 	if (scope == SCOPE_REQ) {
+		// if a class or permission is in the REQ scope, then it could
+		// cause an optional block to fail, even if it is never used.
+		// However in CIL, symbols must be used in order to cause an
+		// optional block to fail. So for classes in the REQ scope of an
+		// optional block, add the required permissions to a
+		// classpermission as a way to 'use' them in the optional
+		// without affecting the resulting policy.
+		if (!(block->flags & AVRULE_OPTIONAL) ||
+		    idx >= decl->required.class_perms_len) {
+			return 0;
+		}
+
+		map = &decl->required.class_perms_map[idx];
+		ebitmap_for_each_positive_bit(map, node, i) {
+			av |= UINT32_C(1) << i;
+		}
+
+		// Permissions required in the global scope are also in the
+		// ebitmap of all avrule decls. The requirements of the global
+		// scope are not checked, so leave those out here as well.
+		if (global != NULL && idx < global->required.class_perms_len) {
+			map = &global->required.class_perms_map[idx];
+			ebitmap_for_each_positive_bit(map, node, i) {
+				av &= ~(UINT32_C(1) << i);
+			}
+		}
+
+		if (av == 0) {
+			return 0;
+		}
+
+		perms = sepol_av_to_string(pdb, class->s.value, av);
+		if (perms == NULL) {
+			ERR(NULL, "Failed to generate permission string");
+			return -1;
+		}
+		if (*perms == '\0') {
+			ERR(NULL, "No permissions in permission string");
+			free(perms);
+			return -1;
+		}
+		cil_println(indent,
+			    "(classpermission %s_" GEN_REQUIRE_ATTR "_%i_%s)",
+			    pdb->name, decl->decl_id, key);
+		cil_println(indent,
+			    "(classpermissionset %s_" GEN_REQUIRE_ATTR
+			    "_%i_%s (%s (%s)))",
+			    pdb->name, decl->decl_id, key, key, perms + 1);
+		free(perms);
 		return 0;
 	}
 
@@ -2714,12 +2770,14 @@ static int user_to_cil(int indent, struct policydb *pdb,
 	return 0;
 }
 
-static int boolean_to_cil(int indent, struct policydb *UNUSED(pdb),
-			  struct avrule_block *UNUSED(block),
-			  struct stack *UNUSED(decl_stack), char *key,
-			  void *datum, int scope)
+static int boolean_to_cil(int indent, struct policydb *pdb,
+			  struct avrule_block *block, struct stack *decl_stack,
+			  char *key, void *datum, int scope)
 {
 	struct cond_bool_datum *boolean = datum;
+	struct avrule_decl *decl = stack_peek(decl_stack);
+	struct cond_node *cond;
+	struct cond_expr *expr;
 	const char *type;
 
 	if (scope == SCOPE_DECL) {
@@ -2731,17 +2789,50 @@ static int boolean_to_cil(int indent, struct policydb *UNUSED(pdb),
 
 		cil_println(indent, "(%s %s %s)", type, key,
 			    boolean->state ? "true" : "false");
+	} else if (block->flags & AVRULE_OPTIONAL) {
+		// if a boolean/tunable is in the REQ scope, then it could cause
+		// an optional block to fail, even if it is never used. However
+		// in CIL, symbols must be used in order to cause an optional
+		// block to fail. So for symbols in the REQ scope of an optional
+		// block that are not used by one of its conditionals, test them
+		// in a conditional that only calls an empty macro as a way to
+		// 'use' them in the optional without adding rules to the
+		// resulting policy.
+		for (cond = decl->cond_list; cond != NULL; cond = cond->next) {
+			if (!cond->avtrue_list && !cond->avfalse_list) {
+				continue;
+			}
+
+			for (expr = cond->expr; expr != NULL;
+			     expr = expr->next) {
+				if (expr->expr_type == COND_BOOL &&
+				    expr->boolean == boolean->s.value) {
+					return 0;
+				}
+			}
+		}
+
+		if (boolean->flags & COND_BOOL_FLAGS_TUNABLE) {
+			type = "tunableif";
+		} else {
+			type = "booleanif";
+		}
+
+		cil_println(indent,
+			    "(%s %s (true (call %s_" GEN_REQUIRE_ATTR ")))",
+			    type, key, pdb->name);
+		gen_require_macro_used = 1;
 	}
 
 	return 0;
 }
 
 static int sens_to_cil(int indent, struct policydb *pdb,
-		       struct avrule_block *UNUSED(block),
-		       struct stack *UNUSED(decl_stack), char *key, void *datum,
-		       int scope)
+		       struct avrule_block *block, struct stack *decl_stack,
+		       char *key, void *datum, int scope)
 {
 	level_datum_t *level = datum;
+	struct avrule_decl *decl = stack_peek(decl_stack);
 
 	if (!pdb->mls)
 		return 0;
@@ -2755,6 +2846,16 @@ static int sens_to_cil(int indent, struct policydb *pdb,
 				indent, "(sensitivityaliasactual %s %s)", key,
 				pdb->p_sens_val_to_name[level->level->sens - 1]);
 		}
+	} else if (block->flags & AVRULE_OPTIONAL) {
+		// if a sensitivity is in the REQ scope, then it could cause an
+		// optional block to fail, even if it is never used. However in
+		// CIL, symbols must be used in order to cause an optional block
+		// to fail. So for symbols in the REQ scope of an optional
+		// block, add them to a level as a way to 'use' them in the
+		// optional without affecting the resulting policy.
+		cil_println(indent,
+			    "(level %s_" GEN_REQUIRE_ATTR "_%i_%s (%s))",
+			    pdb->name, decl->decl_id, key, key);
 	}
 
 	if (!ebitmap_is_empty(&level->level->cat)) {
@@ -2793,16 +2894,28 @@ static int sens_order_to_cil(int indent, struct policydb *pdb,
 }
 
 static int cat_to_cil(int indent, struct policydb *pdb,
-		      struct avrule_block *UNUSED(block),
-		      struct stack *UNUSED(decl_stack), char *key, void *datum,
-		      int scope)
+		      struct avrule_block *block, struct stack *decl_stack,
+		      char *key, void *datum, int scope)
 {
 	struct cat_datum *cat = datum;
+	struct avrule_decl *decl = stack_peek(decl_stack);
 
 	if (!pdb->mls)
 		return 0;
 
 	if (scope == SCOPE_REQ) {
+		// if a category is in the REQ scope, then it could cause an
+		// optional block to fail, even if it is never used. However in
+		// CIL, symbols must be used in order to cause an optional block
+		// to fail. So for symbols in the REQ scope of an optional
+		// block, add them to a categoryset as a way to 'use' them in
+		// the optional without affecting the resulting policy.
+		if (block->flags & AVRULE_OPTIONAL) {
+			cil_println(indent,
+				    "(categoryset %s_" GEN_REQUIRE_ATTR
+				    "_%i_%s (%s))",
+				    pdb->name, decl->decl_id, key, key);
+		}
 		return 0;
 	}
 
@@ -4499,6 +4612,7 @@ int sepol_module_policydb_to_cil(FILE *fp, struct policydb *pdb, int linked)
 	int rc = -1;
 
 	out_file = fp;
+	gen_require_macro_used = 0;
 
 	if (pdb == NULL) {
 		rc = 0;
@@ -4588,6 +4702,11 @@ int sepol_module_policydb_to_cil(FILE *fp, struct policydb *pdb, int linked)
 	}
 	if (rc != 0) {
 		goto exit;
+	}
+
+	if (gen_require_macro_used) {
+		// empty macro called to mimic gen_require of booleans in CIL
+		cil_println(0, "(macro %s_" GEN_REQUIRE_ATTR " ())", pdb->name);
 	}
 
 	rc = 0;

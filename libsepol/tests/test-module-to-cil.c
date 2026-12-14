@@ -4,6 +4,7 @@
 
 #include <sepol/cil/cil.h>
 #include <sepol/module_to_cil.h>
+#include <sepol/policydb.h>
 #include <sepol/policydb/expand.h>
 #include <sepol/policydb/link.h>
 
@@ -246,6 +247,107 @@ static void test_module_to_cil_star_with_negset(void)
 	policydb_destroy(&basemod);
 }
 
+static char *policy_to_cil(int policy_type, const char *policy, size_t *len)
+{
+	policydb_t p;
+	char *buf = NULL;
+	FILE *out;
+
+	if (test_load_policy(&p, policy_type, mls, "test-module-to-cil",
+			     policy))
+		CU_FAIL_FATAL("Failed to load policy");
+
+	/* the conversion names a base module itself */
+	if (policy_type == POLICY_BASE) {
+		free(p.name);
+		p.name = NULL;
+	}
+
+	out = open_memstream(&buf, len);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
+	CU_ASSERT(sepol_module_policydb_to_cil(out, &p, 0) == 0);
+	CU_ASSERT_FATAL(fclose(out) == 0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(buf);
+
+	policydb_destroy(&p);
+
+	return buf;
+}
+
+static int type_exists(sepol_policydb_t *pdb, const char *name)
+{
+	return hashtab_search(pdb->p.p_types.table, name) != NULL;
+}
+
+/*
+ * Convert a base and a module whose optional blocks each require a symbol
+ * without using it, compile both as CIL and check that exactly the blocks
+ * with a requirement that the base meets are enabled.
+ */
+static void do_optional_requires(const char *base, int req_met)
+{
+	sepol_policydb_t *pdb = NULL;
+	cil_db_t *db = NULL;
+	char *base_cil, *mod_cil;
+	size_t base_len, mod_len;
+	int rc;
+
+	base_cil = policy_to_cil(POLICY_BASE, base, &base_len);
+	mod_cil = policy_to_cil(POLICY_MOD, "modreq-unused-opt.conf", &mod_len);
+
+	/* CIL logs why it disables an optional block; that is expected here. */
+	quiet_cil_logs = 1;
+	cil_set_log_handler(test_cil_log_handler);
+
+	cil_db_init(&db);
+	cil_set_mls(db, mls);
+	rc = cil_add_file(db, "base", base_cil, base_len);
+	CU_ASSERT_FATAL(rc == SEPOL_OK);
+	rc = cil_add_file(db, "module", mod_cil, mod_len);
+	CU_ASSERT_FATAL(rc == SEPOL_OK);
+	CU_ASSERT_FATAL(cil_compile(db) == SEPOL_OK);
+	CU_ASSERT_FATAL(cil_build_policydb(db, &pdb) == SEPOL_OK);
+
+	CU_ASSERT(type_exists(pdb, "mod_global_t"));
+	CU_ASSERT(type_exists(pdb, "mod_opt_bool_t") == req_met);
+	CU_ASSERT(type_exists(pdb, "mod_opt_tunable_t") == req_met);
+	CU_ASSERT(type_exists(pdb, "mod_opt_obj_t") == req_met);
+	CU_ASSERT(type_exists(pdb, "mod_opt_perm_t") == req_met);
+	if (mls) {
+		CU_ASSERT(type_exists(pdb, "mod_opt_sens_t") == req_met);
+		CU_ASSERT(type_exists(pdb, "mod_opt_cat_t") == req_met);
+	}
+
+	sepol_policydb_free(pdb);
+	cil_db_destroy(&db);
+	quiet_cil_logs = 0;
+	free(mod_cil);
+	free(base_cil);
+}
+
+static void test_module_to_cil_optional_requires(void)
+{
+	do_optional_requires("base-metreq.conf", 1);
+	do_optional_requires("base-notmetreq.conf", 0);
+}
+
+/*
+ * A requirement that the optional block uses itself needs no extra
+ * statement, and the requirements of the global scope are left alone.
+ */
+static void test_module_to_cil_used_requires(void)
+{
+	char *mod_cil;
+	size_t mod_len;
+
+	mod_cil = policy_to_cil(POLICY_MOD, "modreq-used-opt.conf", &mod_len);
+
+	CU_ASSERT_PTR_NOT_NULL(strstr(mod_cil, "(booleanif (bool_req)\n"));
+	CU_ASSERT_PTR_NULL(strstr(mod_cil, "cil_gen_require"));
+
+	free(mod_cil);
+}
+
 int module_to_cil_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "module_to_cil_negset_without_positive",
@@ -261,6 +363,16 @@ int module_to_cil_add_tests(CU_pSuite suite)
 	}
 	if (NULL == CU_add_test(suite, "module_to_cil_star_with_negset",
 				test_module_to_cil_star_with_negset)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "module_to_cil_optional_requires",
+				test_module_to_cil_optional_requires)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "module_to_cil_used_requires",
+				test_module_to_cil_used_requires)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
