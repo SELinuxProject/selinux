@@ -353,16 +353,23 @@ int cond_normalize_expr(policydb_t *p, cond_node_t *cn)
 	memset(cn->bool_ids, 0, sizeof(cn->bool_ids));
 	cn->expr_pre_comp = 0x0;
 
-	/* take care of !expr case */
-	ne = NULL;
-	e = cn->expr;
+	/*
+	 * take care of !expr case: strip every trailing not, so that
+	 * normalizing the result again (e.g. a copy without the rule
+	 * lists during expansion) finds nothing left to swap
+	 */
+	for (;;) {
+		ne = NULL;
+		e = cn->expr;
 
-	/* because it's RPN look at last element */
-	while (e->next != NULL) {
-		ne = e;
-		e = e->next;
-	}
-	if (e->expr_type == COND_NOT) {
+		/* because it's RPN look at last element */
+		while (e->next != NULL) {
+			ne = e;
+			e = e->next;
+		}
+		if (e->expr_type != COND_NOT)
+			break;
+
 		if (ne) {
 			ne->next = NULL;
 		} else { /* ne should never be NULL */

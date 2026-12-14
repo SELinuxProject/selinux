@@ -19,6 +19,7 @@
  */
 
 #include "test-cond.h"
+#include "test-cond-normalize.h"
 #include "test-ebitmap.h"
 #include "test-linker.h"
 #include "test-expander.h"
@@ -73,6 +74,7 @@ static bool do_tests(int interactive, int verbose)
 
 	DECLARE_SUITE(ebitmap);
 	DECLARE_SUITE(cond);
+	DECLARE_SUITE(cond_normalize);
 	DECLARE_SUITE(linker);
 	DECLARE_SUITE(expander);
 	DECLARE_SUITE(deps);
