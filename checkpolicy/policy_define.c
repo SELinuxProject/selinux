@@ -213,6 +213,40 @@ cleanup:
 	return ret == 1 ? 0 : -1;
 }
 
+/*
+ * Set flags of a type on its datum of the current avrule_decl, as
+ * define_typebounds_helper() does for bounds, so that they only take
+ * effect if the enclosing optional block is enabled.
+ */
+static int set_local_type_flags(type_datum_t *t, uint32_t flags)
+{
+	char *id;
+	uint32_t value, i;
+
+	/* resolve an alias, which may be one of another alias, to its type */
+	for (i = 0; i < policydbp->p_types.nprim; i++) {
+		if (t->flavor != TYPE_ALIAS && t->primary)
+			break;
+		value = (t->flavor == TYPE_ALIAS) ? t->primary : t->s.value;
+		t = policydbp->type_val_to_struct[value - 1];
+	}
+
+	value = t->s.value;
+	id = strdup(policydbp->p_type_val_to_name[value - 1]);
+	if (!id) {
+		yyerror("Out of memory!");
+		return -1;
+	}
+	t = get_local_type(id, value, 0);
+	if (!t) {
+		yyerror("Out of memory!");
+		return -1;
+	}
+	t->flags |= flags;
+
+	return 0;
+}
+
 int define_permissive(void)
 {
 	char *type = NULL;
@@ -249,7 +283,8 @@ int define_permissive(void)
 		goto out;
 	}
 
-	t->flags |= TYPE_FLAGS_PERMISSIVE;
+	if (set_local_type_flags(t, TYPE_FLAGS_PERMISSIVE))
+		rc = -1;
 
 out:
 	free(type);
@@ -292,7 +327,8 @@ int define_neveraudit(void)
 		goto out;
 	}
 
-	t->flags |= TYPE_FLAGS_NEVERAUDIT;
+	if (set_local_type_flags(t, TYPE_FLAGS_NEVERAUDIT))
+		rc = -1;
 
 out:
 	free(type);

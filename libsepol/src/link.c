@@ -476,8 +476,6 @@ static int type_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 			    state->cur_mod_name, id);
 			return -1;
 		}
-
-		base_type->flags |= type->flags;
 	} else {
 		if (state->verbose)
 			INFO(state->handle, "copying type %s", id);
@@ -491,7 +489,6 @@ static int type_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 			goto cleanup;
 		}
 		new_type->primary = type->primary;
-		new_type->flags = type->flags;
 		new_type->flavor = type->flavor;
 		/* for attributes, the writing of new_type->types is
 		   done in type_fix_callback() */
@@ -507,6 +504,12 @@ static int type_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 		state->base->p_types.nprim++;
 		base_type = new_type;
 	}
+
+	/* The flags of a type datum of an avrule_decl stay with that decl,
+	 * so that they only take effect if it is enabled, see
+	 * type_flags_copy_callback() in expand.c. */
+	if (state->dest_decl == NULL)
+		base_type->flags |= type->flags;
 
 	if (state->dest_decl) {
 		new_id = NULL;

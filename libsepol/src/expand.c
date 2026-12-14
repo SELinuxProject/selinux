@@ -666,6 +666,50 @@ static int type_bounds_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 	return 0;
 }
 
+/*
+ * A permissive or neveraudit statement within an optional block is kept
+ * on the type datum of its avrule_decl, so like the boundaries these
+ * flags are copied for the enabled declarations only.
+ */
+static int type_flags_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
+				    void *data)
+{
+	expand_state_t *state = (expand_state_t *)data;
+	type_datum_t *type = (type_datum_t *)datum;
+	type_datum_t *dest;
+	uint32_t flags;
+
+	flags = type->flags & (TYPE_FLAGS_PERMISSIVE | TYPE_FLAGS_NEVERAUDIT);
+	if (!flags)
+		return 0;
+
+	if (!is_id_enabled((char *)key, state->base, SYM_TYPES))
+		return 0;
+
+	dest = hashtab_search(state->out->p_types.table, (char *)key);
+	if (!dest) {
+		ERR(state->handle, "Type lookup failed for %s", (char *)key);
+		return -1;
+	}
+	dest->flags |= flags;
+
+	if (flags & TYPE_FLAGS_PERMISSIVE)
+		if (ebitmap_set_bit(&state->out->permissive_map, dest->s.value,
+				    1)) {
+			ERR(state->handle, "Out of memory!");
+			return -1;
+		}
+
+	if (flags & TYPE_FLAGS_NEVERAUDIT)
+		if (ebitmap_set_bit(&state->out->neveraudit_map, dest->s.value,
+				    1)) {
+			ERR(state->handle, "Out of memory!");
+			return -1;
+		}
+
+	return 0;
+}
+
 static int role_bounds_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 				     void *data)
 {
@@ -3370,6 +3414,9 @@ int expand_module(sepol_handle_t *handle, policydb_t *base, policydb_t *out,
 				&state))
 			goto cleanup;
 		if (hashtab_map(decl->p_types.table, type_bounds_copy_callback,
+				&state))
+			goto cleanup;
+		if (hashtab_map(decl->p_types.table, type_flags_copy_callback,
 				&state))
 			goto cleanup;
 	}
