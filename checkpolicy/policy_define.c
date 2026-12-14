@@ -2239,7 +2239,8 @@ error:
 	return -1;
 }
 
-static int avrule_xperm_ranges(struct av_xperm_range_list **rangelist)
+static int avrule_xperm_ranges(const avrule_t *avrule_template,
+			       struct av_xperm_range_list **rangelist)
 {
 	struct av_xperm_range_list *rangehead;
 	uint8_t omit;
@@ -2260,6 +2261,16 @@ static int avrule_xperm_ranges(struct av_xperm_range_list **rangelist)
 	if (omit) {
 		if (avrule_omit_xperms(&rangehead))
 			return -1;
+	}
+	/*
+	 * Extended permissions are only filtered where an allowxperm rule
+	 * exists. Without any left no rule would be generated, which allows
+	 * all of them instead of none.
+	 */
+	if (rangehead == NULL &&
+	    avrule_template->specified == AVRULE_XPERMS_ALLOWED) {
+		yyerror("no extended permissions in allowxperm rule");
+		return -1;
 	}
 
 	*rangelist = rangehead;
@@ -2651,7 +2662,7 @@ static int define_te_avtab_ioctl(const avrule_t *avrule_template,
 	unsigned int i;
 
 	/* organize ioctl ranges */
-	if (avrule_xperm_ranges(&rangelist))
+	if (avrule_xperm_ranges(avrule_template, &rangelist))
 		return -1;
 
 	/* create rule for ioctl driver types that are entirely enabled */
@@ -2738,7 +2749,7 @@ static int define_te_avtab_netlink(const avrule_t *avrule_template,
 	unsigned int i;
 
 	/* organize ranges */
-	if (avrule_xperm_ranges(&rangelist))
+	if (avrule_xperm_ranges(avrule_template, &rangelist))
 		return -1;
 
 	/* flag driver codes that are partially enabled */
