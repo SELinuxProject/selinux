@@ -1738,6 +1738,21 @@ oom:
 	return -1;
 }
 
+static void check_type_set(const type_set_t *set, uint32_t rule_flags)
+{
+	if (rule_flags & (RULE_SELF | RULE_NOTSELF))
+		return;
+
+	if (ebitmap_is_empty(&set->types) && !ebitmap_is_empty(&set->negset) &&
+	    !(set->flags & TYPE_STAR)) {
+		if (set->flags & TYPE_COMP) {
+			yywarn("complemented type set has no positive types and matches all types");
+		} else {
+			yywarn("type set has no positive types and evaluates to the empty set");
+		}
+	}
+}
+
 static int define_compute_type_helper(int which, avrule_t **rule)
 {
 	char *id;
@@ -1770,6 +1785,7 @@ static int define_compute_type_helper(int which, avrule_t **rule)
 		if (set_types(&avrule->stypes, id, &add, 0))
 			goto bad;
 	}
+	check_type_set(&avrule->stypes, 0);
 	add = 1;
 	while ((id = queue_remove(id_queue))) {
 		if (strcmp(id, "self") == 0) {
@@ -1784,6 +1800,7 @@ static int define_compute_type_helper(int which, avrule_t **rule)
 		if (set_types(&avrule->ttypes, id, &add, 0))
 			goto bad;
 	}
+	check_type_set(&avrule->ttypes, avrule->flags);
 
 	if (read_classes(&tclasses))
 		goto bad;
@@ -2245,6 +2262,7 @@ static int define_te_avtab_xperms_helper(int which, avrule_t **rule)
 			goto out;
 		}
 	}
+	check_type_set(&avrule->stypes, 0);
 	add = 1;
 	while ((id = queue_remove(id_queue))) {
 		if (strcmp(id, "self") == 0) {
@@ -2277,6 +2295,7 @@ static int define_te_avtab_xperms_helper(int which, avrule_t **rule)
 			avrule->flags |= RULE_NOTSELF;
 		}
 	}
+	check_type_set(&avrule->ttypes, avrule->flags);
 
 	ebitmap_init(&tclasses);
 	ret = read_classes(&tclasses);
@@ -2876,6 +2895,7 @@ static int define_te_avtab_helper(int which, avrule_t **rule)
 			goto out;
 		}
 	}
+	check_type_set(&avrule->stypes, 0);
 	add = 1;
 	while ((id = queue_remove(id_queue))) {
 		if (strcmp(id, "self") == 0) {
@@ -2912,6 +2932,7 @@ static int define_te_avtab_helper(int which, avrule_t **rule)
 			avrule->flags |= RULE_NOTSELF;
 		}
 	}
+	check_type_set(&avrule->ttypes, avrule->flags);
 
 	ret = read_classes(&tclasses);
 	if (ret)
@@ -3339,6 +3360,7 @@ int define_role_trans(int class_specified)
 		if (set_types(&types, id, &add, 0))
 			goto bad;
 	}
+	check_type_set(&types, 0);
 
 	if (class_specified) {
 		if (read_classes(&e_classes))
@@ -3541,6 +3563,7 @@ int define_filename_trans(void)
 		if (set_types(&stypes, id, &add, 0))
 			goto bad;
 	}
+	check_type_set(&stypes, 0);
 
 	self = 0;
 	add = 1;
@@ -3557,6 +3580,7 @@ int define_filename_trans(void)
 		if (set_types(&ttypes, id, &add, 0))
 			goto bad;
 	}
+	check_type_set(&ttypes, self ? RULE_SELF : 0);
 
 	if (read_classes(&e_tclasses))
 		goto bad;
@@ -6266,11 +6290,13 @@ int define_range_trans(int class_specified)
 		if (set_types(&rule->stypes, id, &add, 0))
 			goto out;
 	}
+	check_type_set(&rule->stypes, 0);
 	add = 1;
 	while ((id = queue_remove(id_queue))) {
 		if (set_types(&rule->ttypes, id, &add, 0))
 			goto out;
 	}
+	check_type_set(&rule->ttypes, 0);
 
 	if (class_specified) {
 		if (read_classes(&rule->tclasses))
