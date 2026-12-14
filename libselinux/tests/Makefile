@@ -2,12 +2,12 @@ PCRE_LDLIBS ?= -lpcre2-8
 CFLAGS ?= -O2 -g -Wall -Wextra -Werror
 override CFLAGS += -I../include -I../src -pthread -Wno-deprecated-declarations
 PYTHON ?= python3
-INIT_OOM_WRAPS = asprintf __asprintf_chk strdup calloc free
-XDEV_WRAPS = getfilecon_raw lgetfilecon_raw openat openat64 fstat fstat64
+INIT_OOM_WRAPS = asprintf __asprintf_chk __asprintfieee128 __asprintf_chkieee128 strdup calloc free
+XDEV_WRAPS = getfilecon_raw lgetfilecon_raw openat openat64 fstat fstat64 __fstat64_time64
 EXCLUDE_WRAPS = getfilecon_raw lgetfilecon_raw openat openat64
 WRAPS = getfilecon_raw setfilecon_raw getxattr fsetxattr pthread_cond_wait fstatfs fstatfs64
 ERROR_WRAPS = getfilecon_raw setfilecon_raw lgetfilecon_raw lsetfilecon_raw
-ERRNO_WRAPS = $(ERROR_WRAPS) close closedir fdopendir readdir readdir64 fstatfs fstatfs64 openat openat64 fstat fstat64 reallocarray
+ERRNO_WRAPS = $(ERROR_WRAPS) close closedir fdopendir readdir readdir64 fstatfs fstatfs64 openat openat64 fstat fstat64 __fstat64_time64 reallocarray
 
 test-restorecon-digest: test_restorecon_digest.c ../src/libselinux.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(WRAPS)) $(PCRE_LDLIBS) -ldl -pthread

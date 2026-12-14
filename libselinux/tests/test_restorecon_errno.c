@@ -117,6 +117,11 @@ WRAP_STATFS(fstatfs64, struct statfs64)
 	}
 WRAP_STAT(fstat, struct stat)
 WRAP_STAT(fstat64, struct stat64)
+#if defined(__USE_TIME64_REDIRECTS) ||                        \
+	(defined(__USE_TIME_BITS64) && defined(__TIMESIZE) && \
+	 __TIMESIZE == 32)
+WRAP_STAT(__fstat64_time64, struct stat)
+#endif
 
 void *__real_reallocarray(void *ptr, size_t n, size_t size);
 void *__wrap_reallocarray(void *ptr, size_t n, size_t size);
