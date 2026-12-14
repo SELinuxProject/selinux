@@ -33,6 +33,12 @@ static unsigned int read_attempts, target_labels, other_labels;
 	}
 WRAP_STAT(fstat, stat)
 WRAP_STAT(fstat64, stat64)
+/*
+ * With a 64-bit time_t on a 32-bit target, glibc redirects fstat() and
+ * fstat64() to __fstat64_time64(). The second test is for glibc versions
+ * that do not define __USE_TIME64_REDIRECTS. This must agree with how
+ * libselinux was built, so the Makefile passes CPPFLAGS to both.
+ */
 #if defined(__USE_TIME64_REDIRECTS) ||                        \
 	(defined(__USE_TIME_BITS64) && defined(__TIMESIZE) && \
 	 __TIMESIZE == 32)
