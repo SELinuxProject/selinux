@@ -28,6 +28,33 @@ is set appropriately.
 The errors documented for the
 .BR stat (2)
 system call are also applicable here.
+
+The
+.I seusers
+file is looked up in each configuration root, see
+.BR selinux_policy_open (3).
+A copy that does not exist or may not be accessed
+.RB ( EACCES )
+is passed over if a later root has one that can be opened.
+
+If no root has the file, the Linux username is returned as the SELinux
+username, with no level, unless
+.B REQUIRESEUSERS
+is enabled in
+.IR /etc/selinux/config :
+the function fails then.  If no copy can be opened and access to at least one
+was refused, or if opening the file fails with any other error, for example
+.BR EMFILE ,
+the function always fails.  If reading the file fails, the function fails
+unless the entry for the Linux user was read before the error.
+
+An entry for the Linux user itself takes precedence over the entries for
+groups, and these over the default entry.  If the file has an entry for a group
+and the user or group database cannot be read, so that it is not known whether
+the user is a member, the function fails instead of using the default entry,
+unless there is an entry for the user itself or a group listed before matches.
+This can happen for any user without an entry of their own, for example while a
+network service that provides groups is unavailable.
 .
 .SH "SEE ALSO"
-.BR selinux "(8)"
+.BR selinux "(8), " selinux_config "(5), " selinux_policy_open "(3)"

@@ -29,6 +29,7 @@ test-restorecon-digest
 /test-class-lookup-failure
 /test-restorecon-customizable
 /test-customizable-load
+/test-seuser-group-lookup
 /test-none-precedence
 /test-regex-stems
 /test-label-read-error

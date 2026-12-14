@@ -15,7 +15,8 @@
 #include "callbacks.h"
 
 /* Process line from seusers.conf and split into its fields.
-   Returns 0 on success, -1 on comments, and -2 on error. */
+   Returns 0 on success, -1 on comments, -2 on a malformed line, and -3
+   if memory runs out. */
 static int process_seusers(const char *buffer, char **luserp, char **seuserp,
 			   char **levelp, int mls_enabled)
 {
@@ -23,9 +24,10 @@ static int process_seusers(const char *buffer, char **luserp, char **seuserp,
 	char *luser = NULL, *seuser = NULL, *level = NULL;
 	char *start, *end;
 	int mls_found = 1;
+	int rc = -2;
 
 	if (!newbuf)
-		goto err;
+		return -3;
 
 	start = newbuf;
 	while (isspace((unsigned char)*start))
@@ -40,8 +42,10 @@ static int process_seusers(const char *buffer, char **luserp, char **seuserp,
 	*end = 0;
 
 	luser = strdup(start);
-	if (!luser)
+	if (!luser) {
+		rc = -3;
 		goto err;
+	}
 
 	start = end + 1;
 	end = strchr(start, ':');
@@ -55,8 +59,10 @@ static int process_seusers(const char *buffer, char **luserp, char **seuserp,
 	*end = 0;
 
 	seuser = strdup(start);
-	if (!seuser)
+	if (!seuser) {
+		rc = -3;
 		goto err;
+	}
 
 	if (!strcmp(seuser, ""))
 		goto err;
@@ -71,8 +77,10 @@ static int process_seusers(const char *buffer, char **luserp, char **seuserp,
 	*end = 0;
 
 	level = strdup(start);
-	if (!level)
+	if (!level) {
+		rc = -3;
 		goto err;
+	}
 
 	if (!strcmp(level, ""))
 		goto err;
@@ -88,7 +96,7 @@ err:
 	free(luser);
 	free(seuser);
 	free(level);
-	return -2; /* error */
+	return rc;
 }
 
 int require_seusers = 0;
@@ -96,22 +104,23 @@ int require_seusers = 0;
 #include <pwd.h>
 #include <grp.h>
 
-static gid_t get_default_gid(const char *name)
+/* Stores the primary group of name in *gid, or (gid_t)-1 if there is no
+   such user. Returns -1 with errno set if the user cannot be looked up. */
+static int get_default_gid(const char *name, gid_t *gid)
 {
 	struct passwd pwstorage, *pwent = NULL;
-	gid_t gid = (gid_t)-1;
+	int rc;
 	/* Allocate space for the getpwnam_r buffer */
 	char *rbuf = NULL;
 	long rbuflen = sysconf(_SC_GETPW_R_SIZE_MAX);
 	if (rbuflen <= 0)
 		rbuflen = 1024;
 
+	*gid = (gid_t)-1;
 	for (;;) {
-		int rc;
-
 		rbuf = malloc(rbuflen);
 		if (rbuf == NULL)
-			break;
+			return -1;
 
 		rc = getpwnam_r(name, &pwstorage, rbuf, rbuflen, &pwent);
 		if (rc == ERANGE &&
@@ -120,18 +129,26 @@ static gid_t get_default_gid(const char *name)
 			continue;
 		}
 		if (rc == 0 && pwent)
-			gid = pwent->pw_gid;
+			*gid = pwent->pw_gid;
 
 		break;
 	}
 
 	free(rbuf);
-	return gid;
+	if (rc != 0) {
+		errno = rc;
+		return -1;
+	}
+	return 0;
 }
 
+/* Returns 1 if name is a member of group, 0 if it is not or there is no
+   such group, and -1 with errno set if membership cannot be determined. */
 static int check_group(const char *group, const char *name, const gid_t gid)
 {
-	int match = 0;
+	int match = 0, listed = 0;
+	int saved_errno;
+	const int entry_errno = errno;
 	int i, ng = 0;
 	gid_t *groups = NULL;
 	struct group gbuf, *grent = NULL;
@@ -144,29 +161,42 @@ static int check_group(const char *group, const char *name, const gid_t gid)
 	while (1) {
 		rbuf = malloc(rbuflen);
 		if (rbuf == NULL)
-			return 0;
+			return -1;
 		int retval = getgrnam_r(group, &gbuf, rbuf, rbuflen, &grent);
 		if (retval == ERANGE && rbuflen < LONG_MAX / 2) {
 			free(rbuf);
 			rbuflen = rbuflen * 2;
-		} else if (retval != 0 || grent == NULL) {
+		} else if (retval != 0) {
+			errno = retval;
+			goto err;
+		} else if (grent == NULL) {
 			goto done;
 		} else {
 			break;
 		}
 	}
 
+	/* getgrouplist() always includes the primary group. */
+	if (gid == grent->gr_gid) {
+		match = 1;
+		goto done;
+	}
+	for (i = 0; !listed && grent->gr_mem && grent->gr_mem[i]; i++)
+		listed = !strcmp(grent->gr_mem[i], name);
+
+	errno = 0;
 	if (getgrouplist(name, gid, NULL, &ng) < 0) {
 		if (ng == 0)
-			goto done;
+			goto err;
 		groups = calloc(ng, sizeof(*groups));
 		if (!groups)
-			goto done;
+			goto err;
+		errno = 0;
 		if (getgrouplist(name, gid, groups, &ng) < 0)
-			goto done;
+			goto err;
 	} else {
 		/* WTF?  ng was 0 and we didn't fail? Are we in 0 groups? */
-		goto done;
+		ng = 0;
 	}
 
 	for (i = 0; i < ng; i++) {
@@ -176,10 +206,33 @@ static int check_group(const char *group, const char *name, const gid_t gid)
 		}
 	}
 
+	/*
+	 * getgrouplist() does not report every error of the group database
+	 * backends, and leaves out the groups of the failed ones. It is the
+	 * other way round for a user who is only in its result: not all
+	 * backends list the members of a group.
+	 */
+	if (listed) {
+		selinux_log(
+			SELINUX_ERROR,
+			"%s is listed as a member of group %s, but the group is missing from the groups of the user\n",
+			name, group);
+		errno = EIO;
+		goto err;
+	}
+
 done:
 	free(groups);
 	free(rbuf);
+	errno = entry_errno;
 	return match;
+err:
+	/* getgrouplist() need not set errno, e.g. when the list has grown. */
+	saved_errno = errno ? errno : EAGAIN;
+	free(groups);
+	free(rbuf);
+	errno = saved_errno;
+	return -1;
 }
 
 int getseuserbyname(const char *name, char **r_seuser, char **r_level)
@@ -188,6 +241,9 @@ int getseuserbyname(const char *name, char **r_seuser, char **r_level)
 	size_t size = 0;
 	char *buffer = NULL;
 	int rc;
+	int giderr = 0;
+	int grouperr = 0;
+	int readerr = 0;
 	unsigned long lineno = 0;
 	int mls_enabled = is_selinux_mls_enabled();
 
@@ -199,14 +255,26 @@ int getseuserbyname(const char *name, char **r_seuser, char **r_level)
 	char *defaultseuser = NULL;
 	char *defaultlevel = NULL;
 
-	gid_t gid = get_default_gid(name);
+	gid_t gid;
+
+	if (get_default_gid(name, &gid) < 0)
+		giderr = errno;
 
 	cfg = selinux_policy_fopen(selinux_usersconf_path(), "re");
-	if (!cfg)
+	if (!cfg) {
+		/* Only a missing file means that there are no mappings. */
+		if (errno != ENOENT)
+			return -1;
 		goto nomatch;
+	}
 
 	__fsetlocking(cfg, FSETLOCKING_BYCALLER);
 	while (getline(&buffer, &size, cfg) > 0) {
+		/* If a read fails in the middle of a line, getline() returns
+		   the part before the error: do not take it for an entry. */
+		if (ferror(cfg))
+			break;
+
 		++lineno;
 		rc = process_seusers(buffer, &username, &seuser, &level,
 				     mls_enabled);
@@ -219,14 +287,30 @@ int getseuserbyname(const char *name, char **r_seuser, char **r_level)
 			continue;
 		}
 
+		if (rc == -3) {
+			readerr = ENOMEM;
+			break;
+		}
+
 		if (!strcmp(username, name))
 			break;
 
-		if (username[0] == '%' && !groupseuser &&
-		    check_group(&username[1], name, gid)) {
+		/* Once a group lookup has failed, membership of the groups
+		   listed after it can no longer select the mapping. Without
+		   the primary group no membership can be ruled out at all. */
+		rc = 0;
+		if (username[0] == '%' && !groupseuser && !grouperr) {
+			if (giderr)
+				grouperr = giderr;
+			else
+				rc = check_group(&username[1], name, gid);
+		}
+		if (rc > 0) {
 			groupseuser = seuser;
 			grouplevel = level;
 		} else {
+			if (rc < 0)
+				grouperr = errno;
 			if (!defaultseuser &&
 			    !strcmp(username, "__default__")) {
 				defaultseuser = seuser;
@@ -241,6 +325,21 @@ int getseuserbyname(const char *name, char **r_seuser, char **r_level)
 		seuser = NULL;
 	}
 
+	/* getline() also returns -1 on an error. An entry for the user, which
+	   overrides the others, may be in the part that was not read. */
+	if (!seuser && !readerr && (ferror(cfg) || !feof(cfg)))
+		readerr = errno ? errno : EIO;
+	if (readerr) {
+		free(buffer);
+		fclose(cfg);
+		free(defaultseuser);
+		free(defaultlevel);
+		free(groupseuser);
+		free(grouplevel);
+		errno = readerr;
+		return -1;
+	}
+
 	free(buffer);
 	fclose(cfg);
 
@@ -253,6 +352,15 @@ int getseuserbyname(const char *name, char **r_seuser, char **r_level)
 		*r_seuser = seuser;
 		*r_level = level;
 		return 0;
+	}
+
+	/* Only an entry for the user itself overrides a group mapping, so
+	   do not fall back to the default when group membership is unknown. */
+	if (grouperr) {
+		free(defaultseuser);
+		free(defaultlevel);
+		errno = grouperr;
+		return -1;
 	}
 
 	if (groupseuser) {
