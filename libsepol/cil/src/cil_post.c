@@ -70,8 +70,8 @@ static int __cil_expr_list_to_bitmap(struct cil_list *expr_list, ebitmap_t *out,
 
 static int cats_compare(struct cil_cats *a, struct cil_cats *b)
 {
-	struct cil_list_item *i, *j;
-	int rc;
+	struct cil_list_item *i;
+	struct cil_cat *cat, *only_a = NULL, *only_b = NULL;
 
 	if (a == b)
 		return 0;
@@ -80,15 +80,33 @@ static int cats_compare(struct cil_cats *a, struct cil_cats *b)
 	if (!b)
 		return 1;
 
-	/* Expects cat expression to have been evaluated */
+	/*
+	 * Expects cat expression to have been evaluated. A plain list of
+	 * categories is left as written, so it can be in any order and can
+	 * name a category more than once. Find the lowest category that
+	 * only one of the two sets contains.
+	 */
 	cil_list_for_each(i, a->datum_expr) {
-		cil_list_for_each(j, b->datum_expr) {
-			rc = strcmp(DATUM(i->data)->fqn, DATUM(j->data)->fqn);
-			if (!rc)
-				return rc;
-		}
+		cat = i->data;
+		if (!cil_list_contains(b->datum_expr, cat) &&
+		    (!only_a || cat->value < only_a->value))
+			only_a = cat;
 	}
-	return 0;
+	cil_list_for_each(i, b->datum_expr) {
+		cat = i->data;
+		if (!cil_list_contains(a->datum_expr, cat) &&
+		    (!only_b || cat->value < only_b->value))
+			only_b = cat;
+	}
+
+	if (!only_a && !only_b)
+		return 0;
+	/* The set that contains that category sorts first */
+	if (!only_b)
+		return -1;
+	if (!only_a)
+		return 1;
+	return spaceship_cmp(only_a->value, only_b->value);
 }
 
 static int level_compare(struct cil_level *a, struct cil_level *b)

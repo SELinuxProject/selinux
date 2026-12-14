@@ -59,6 +59,7 @@ $(EXE): $(objs) $(parserobjs) $(LIBSEPOL)
 clean: 
 	rm -f $(objs) $(EXE) regression/test_conditional_count
 	rm -f regression/test_conditional_order
+	rm -f regression/test_cil_context_cats
 	rm -f $(policies)
 	rm -f policies/test-downgrade/policy.hi policies/test-downgrade/policy.lo
 
@@ -68,7 +69,7 @@ clean:
 #   you should either link runtime to your application or manually preload it with LD_PRELOAD
 #
 # when the source code is built with ASan
-test: $(EXE) $(policies) test-conditional-count test-conditional-order
+test: $(EXE) $(policies) test-conditional-count test-conditional-order test-cil-context-cats
 	$(ENV) -i $(MKDIR) -p policies/test-downgrade
 	../../checkpolicy/checkpolicy -M policies/test-cond/refpolicy-base.conf -o policies/test-downgrade/policy.hi	
 	./$(EXE)
@@ -85,4 +86,10 @@ regression/test_conditional_order: regression/test_conditional_order.c $(LIBSEPO
 test-conditional-order: regression/test_conditional_order
 	./regression/test_conditional_order
 
-.PHONY: all policies clean test test-conditional-count test-conditional-order
+regression/test_cil_context_cats: regression/test_cil_context_cats.c $(LIBSEPOL)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LIBSEPOL)
+
+test-cil-context-cats: regression/test_cil_context_cats
+	./regression/test_cil_context_cats
+
+.PHONY: all policies clean test test-conditional-count test-conditional-order test-cil-context-cats
