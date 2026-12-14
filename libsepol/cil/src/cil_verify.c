@@ -1755,7 +1755,21 @@ exit:
 static int __cil_verify_avrulex(struct cil_tree_node *node)
 {
 	struct cil_avrule *avrulex = node->data;
-	return __cil_verify_permissionx(avrulex->perms.x.permx, node);
+	struct cil_permissionx *permx = avrulex->perms.x.permx;
+
+	/*
+	 * Extended permissions are only filtered where an allowx rule exists.
+	 * An empty rule cannot be left out of the policy like other empty
+	 * rules, because that would allow all of them instead of none.
+	 */
+	if (avrulex->rule_kind == CIL_AVRULE_ALLOWED &&
+	    ebitmap_is_empty(permx->perms)) {
+		cil_tree_log(node, CIL_ERR,
+			     "No extended permissions in allowx rule");
+		return SEPOL_ERR;
+	}
+
+	return __cil_verify_permissionx(permx, node);
 }
 
 static int __cil_verify_class(struct cil_tree_node *node)

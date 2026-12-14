@@ -2,3 +2,4 @@ libsepol-tests
 /regression/test_conditional_count
 /regression/test_conditional_order
 /regression/test_cil_context_cats
+/regression/test_cil_empty_allowx
