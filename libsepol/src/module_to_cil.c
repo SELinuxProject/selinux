@@ -853,15 +853,17 @@ static int cil_print_attr_strs(int indent, struct policydb *pdb, int is_type,
 			       void *set, char *attr_name)
 {
 	// CIL doesn't support anonymous positive/negative/complemented sets.  So
-	// instead we create a CIL type/roleattributeset that matches the set. If
-	// the set has a negative set, then convert it to is (P & !N), where P is
-	// the list of members in the positive set and N is the list of members
-	// in the negative set. Additionally, if the set is complemented, then wrap
-	// the whole thing with a negation.
+	// instead we create a CIL type/roleattributeset that matches the set.
+	// Match expand.c semantics (type_set_expand() / role_set_expand()):
+	// - STAR selects all members except any in N (ignoring P and COMP).
+	// - Otherwise, if P is empty, (P & !N) is empty: emit (all) if COMP is
+	//   set, or leave the attribute empty otherwise.
+	// - Otherwise, emit P (or (P & !N) if N is non-empty), wrapped in
+	//   (not ...) if COMP is set.
 
 	struct ebitmap_node *node;
 	struct ebitmap *pos, *neg;
-	uint32_t flags;
+	uint32_t flags, star_flag, comp_flag;
 	unsigned i;
 	struct type_set *ts;
 	struct role_set *rs;
@@ -877,6 +879,8 @@ static int cil_print_attr_strs(int indent, struct policydb *pdb, int is_type,
 		pos = &ts->types;
 		neg = &ts->negset;
 		flags = ts->flags;
+		star_flag = TYPE_STAR;
+		comp_flag = TYPE_COMP;
 		has_positive = pos && !ebitmap_is_empty(pos);
 		has_negative = neg && !ebitmap_is_empty(neg);
 	} else {
@@ -886,33 +890,54 @@ static int cil_print_attr_strs(int indent, struct policydb *pdb, int is_type,
 		pos = &rs->roles;
 		neg = NULL;
 		flags = rs->flags;
+		star_flag = ROLE_STAR;
+		comp_flag = ROLE_COMP;
 		has_positive = pos && !ebitmap_is_empty(pos);
 		has_negative = 0;
 	}
 
 	cil_println(indent, "(%sattribute %s)", kind, attr_name);
+
+	if (flags & star_flag) {
+		cil_indent(indent);
+		if (has_negative) {
+			cil_printf("(%sattributeset %s (not (", kind,
+				   attr_name);
+			ebitmap_for_each_positive_bit(neg, node, i) {
+				cil_printf("%s ", val_to_name[i]);
+			}
+			cil_printf(")))\n");
+		} else {
+			cil_printf("(%sattributeset %s (all))\n", kind,
+				   attr_name);
+		}
+		return rc;
+	}
+
+	if (!has_positive) {
+		if (flags & comp_flag) {
+			cil_println(indent, "(%sattributeset %s (all))", kind,
+				    attr_name);
+		}
+		return rc;
+	}
+
 	cil_indent(indent);
 	cil_printf("(%sattributeset %s ", kind, attr_name);
 
-	if (flags & TYPE_STAR) {
-		cil_printf("(all)");
-	}
-
-	if (flags & TYPE_COMP) {
+	if (flags & comp_flag) {
 		cil_printf("(not ");
 	}
 
-	if (has_positive && has_negative) {
+	if (has_negative) {
 		cil_printf("(and ");
 	}
 
-	if (has_positive) {
-		cil_printf("(");
-		ebitmap_for_each_positive_bit(pos, node, i) {
-			cil_printf("%s ", val_to_name[i]);
-		}
-		cil_printf(") ");
+	cil_printf("(");
+	ebitmap_for_each_positive_bit(pos, node, i) {
+		cil_printf("%s ", val_to_name[i]);
 	}
+	cil_printf(") ");
 
 	if (has_negative) {
 		cil_printf("(not (");
@@ -921,14 +946,10 @@ static int cil_print_attr_strs(int indent, struct policydb *pdb, int is_type,
 			cil_printf("%s ", val_to_name[i]);
 		}
 
-		cil_printf("))");
+		cil_printf(")))");
 	}
 
-	if (has_positive && has_negative) {
-		cil_printf(")");
-	}
-
-	if (flags & TYPE_COMP) {
+	if (flags & comp_flag) {
 		cil_printf(")");
 	}
 
