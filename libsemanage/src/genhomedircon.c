@@ -547,6 +547,44 @@ static bool parse_uid_config(const char *file, const char *key, const char *sep,
 	return false;
 }
 
+/* Find the home root that a substitution rule gives the tree holding
+ * the home directory home: canonicalize the home of a user without a
+ * rule of their own in the same parent directory, as
+ * canonicalize_homedir_list() does, and strip the user name.  Sets
+ * *root to NULL if home_to_root() rejects the result.  Returns 0 on
+ * success, -1 on error. */
+static int tree_home_root(genhomedircon_settings_t *s, const char *home,
+			  char **root)
+{
+	char *parent = NULL, *other = NULL, *canonical = NULL;
+
+	*root = NULL;
+	parent = strdup(home);
+	if (!parent)
+		return -1;
+	semanage_rtrim(parent, '/');
+	if (asprintf(&other, "%s/%s", parent, TEMPLATE_USERNAME) < 0) {
+		free(parent);
+		return -1;
+	}
+	free(parent);
+	if (semanage_path_subs_canonicalize(s->local_subs, s->dist_subs, other,
+					    &canonical) < 0) {
+		free(other);
+		return -1;
+	}
+	if (canonical) {
+		free(other);
+		other = canonical;
+	}
+	if (!home_to_root(other)) {
+		free(other);
+		return 0;
+	}
+	*root = other;
+	return 0;
+}
+
 static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 {
 	semanage_list_t *homedir_list = NULL;
@@ -692,6 +730,44 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 
 		/* Substitutions can match the username component of the home. */
 		semanage_rtrim(path, '/');
+
+		/*
+		 * A rule may rewrite this one home rather than the tree
+		 * holding it, e.g. to make it equivalent to a directory
+		 * the policy labels.  The parent of such a target is no
+		 * home root: making it one would label all of its other
+		 * entries as user homes.  Use the root of the tree that
+		 * the home is in instead, as for its other users, unless
+		 * the rule keeps the home in the directory that the
+		 * passwd entry puts it in (an exception to a rule for the
+		 * whole tree, e.g. /srv -> /canonical with /srv/alice ->
+		 * /srv/special): that directory is a home root anyway
+		 * without the rules.
+		 */
+		{
+			char *root = NULL;
+			size_t plen =
+				strrchr(pwbuf->pw_dir, '/') - pwbuf->pw_dir;
+			bool own_parent = strlen(path) == plen &&
+					  !strncmp(path, pwbuf->pw_dir, plen);
+
+			/* the passwd directory needs no root from the rules */
+			if (!own_parent) {
+				if (tree_home_root(s, pwbuf->pw_dir, &root) < 0)
+					goto fail;
+				if (!root) {
+					free(path);
+					path = NULL;
+					continue;
+				}
+				if (strcmp(path, root)) {
+					free(path);
+					path = root;
+				} else {
+					free(root);
+				}
+			}
+		}
 
 		if (!semanage_list_find(homedir_list, path)) {
 			/*

@@ -135,35 +135,91 @@ static void put(const char *path, const char *text)
 	assert(fp && fputs(text, fp) >= 0 && fclose(fp) == 0);
 }
 
+static bool is_home_file(struct selabel_handle *labels, const char *path)
+{
+	char *context = NULL;
+	bool home_file;
+
+	if (selabel_lookup_raw(labels, &context, path, S_IFREG) < 0) {
+		assert(errno == ENOENT);
+		return false;
+	}
+	home_file = strstr(context, ":ssh_home_t:") != NULL;
+	free(context);
+	return home_file;
+}
+
+/* Is a file in the home of another user next to user_home labeled as one? */
+static bool other_user_is_home(struct selabel_handle *labels,
+			       const char *user_home)
+{
+	char key[512];
+	size_t len;
+
+	snprintf(key, sizeof(key), "%s", user_home);
+	len = strlen(key);
+	while (len > 1 && key[len - 1] == '/')
+		key[--len] = '\0';
+	*strrchr(key, '/') = '\0';
+	strcat(key, "/bob/ssh_key");
+	return is_home_file(labels, key);
+}
+
 int main(void)
 {
+	/* per_user: a rule moves this home out of the tree that holds
+	 * it, so the root is that of the tree (as for any other user in
+	 * it) and the home itself gets no home labels.
+	 * own_parent: a rule keeps this home in its passwd directory
+	 * while moving the rest of the tree, so that directory is the
+	 * root, and other users of the tree are not covered by it. */
 	const struct {
 		const char *home, *local, *dist, *parent;
+		bool per_user, own_parent;
 	} scenarios[] = {
 		{ "/srv/alice", "",
-		  "/srv /canonical\n/srv/alice /srv/special\n", "/srv" },
-		{ "/srv/alice", "", "", "/srv" },
-		{ "/srv/alice/", "", "/srv /canonical\n", "/canonical" },
-		{ "/srv/alice", "", "/srv/alice /canonical/alice\n",
-		  "/canonical" },
-		{ "/srv/team/alice", "", "/srv/* /canonical\n", "/canonical" },
+		  "/srv /canonical\n/srv/alice /srv/special\n", "/srv", false,
+		  true },
+		/* the same with a tree rule whose homes have no root */
+		{ "/srv/alice", "", "/srv /\n/srv/alice /srv/special\n", "/srv",
+		  false, true },
+		{ "/srv/alice", "", "", "/srv", false, false },
+		{ "/srv/alice/", "", "/srv /canonical\n", "/canonical", false,
+		  false },
+		{ "/srv/alice", "", "/srv/alice /canonical/alice\n", "/srv",
+		  true, false },
+		{ "/srv/team/alice", "", "/srv/* /canonical\n", "/canonical",
+		  false, false },
 		{ "/srv/team/alice", "", "/srv/*/alice /canonical/alice\n",
-		  "/canonical" },
+		  "/srv/team", true, false },
 		{ "/srv/alice", "/srv /middle\n", "/middle /canonical\n",
-		  "/canonical" },
+		  "/canonical", false, false },
 		{ "/srv/alice", "/srv /middle\n",
-		  "/middle/alice /canonical/alice\n", "/canonical" },
+		  "/middle/alice /canonical/alice\n", "/middle", true, false },
 		{ "/srv/alice", "",
-		  "/srv /canonical\n/srv/alice /special/alice\n", "/special" },
+		  "/srv /canonical\n/srv/alice /special/alice\n", "/canonical",
+		  true, false },
 		{ "/srv/alice", "",
-		  "/srv/alice /srv/special\n/srv /canonical\n", "/canonical" },
-		{ "/srv/alice", "", "/srv/alice /\n", NULL },
-		{ "/srv/alice", "", "/srv/alice /alice\n", NULL },
-		{ "/srv/alice", "", "/srv/alice relative\n", NULL },
-		{ "/srv/alice", "", "/srv/alice /alice/\n", NULL },
-		{ "/srv/alice", "", "/srv/alice //\n", NULL },
-		{ "/", "", "", NULL },
-		{ "/alice", "", "", NULL },
+		  "/srv/alice /srv/special\n/srv /canonical\n", "/canonical",
+		  false, false },
+		{ "/srv/alice", "",
+		  "/srv /canonical\n/srv/alice /canonical/other\n",
+		  "/canonical", false, false },
+		/* a home made equivalent to a directory the policy labels,
+		 * or to one deeper in a labeled tree */
+		{ "/srv/alice", "", "/srv/alice /opt/acme/www\n", "/srv", true,
+		  false },
+		{ "/srv/alice", "", "/srv/alice /opt/acme/www/sites/a\n",
+		  "/srv", true, false },
+		{ "/srv/alice", "", "/srv/alice /\n", NULL, false, false },
+		{ "/srv/alice", "", "/srv/alice /alice\n", NULL, false, false },
+		{ "/srv/alice", "", "/srv/alice relative\n", NULL, false,
+		  false },
+		{ "/srv/alice", "", "/srv/alice /alice/\n", NULL, false,
+		  false },
+		{ "/srv/alice", "", "/srv/alice //\n", NULL, false, false },
+		{ "/", "", "", NULL, false, false },
+		{ "/alice", "", "", NULL, false, false },
 	};
 	semanage_handle_t sh = { 0 };
 	sh.sepolh = sepol_handle_create();
@@ -255,12 +311,11 @@ int main(void)
 					assert(labels);
 					snprintf(key, sizeof(key), "%s/ssh_key",
 						 home);
-					char *context = NULL;
-					assert(selabel_lookup_raw(
-						       labels, &context, key,
-						       S_IFREG) == 0);
-					assert(strstr(context, ":ssh_home_t:"));
-					free(context);
+					assert(is_home_file(labels, key) ==
+					       !scenarios[i].per_user);
+					if (!scenarios[i].own_parent)
+						assert(other_user_is_home(
+							labels, home));
 					selabel_close(labels);
 					assert(unlink(fc) == 0);
 				}
