@@ -7,9 +7,19 @@
 #endif
 
 %module selinux
+%begin %{
+	/* For O_PATH. The same value as in pyconfig.h, which may define it. */
+	#ifndef _GNU_SOURCE
+	#define _GNU_SOURCE 1
+	#endif
+%}
 %{
+	#include <fcntl.h>
 	#include "selinux/selinux.h"
 %}
+
+/* For chcon() below: PyPy lacks os.O_PATH, and the value depends on the arch. */
+%constant int _O_PATH = O_PATH;
 
 %pythoncode %{
 
@@ -46,12 +56,88 @@ def restorecon(path, recursive=False, verbose=False, force=False, nthreads=1):
     selinux_restorecon_parallel(os.path.expanduser(path), restorecon_flags, nthreads)
 
 def chcon(path, context, recursive=False):
-    """ Set the SELinux context on a given path """
-    lsetfilecon(path, context)
-    if recursive:
-        for root, dirs, files in os.walk(path):
+    """ Set the SELinux context on a given path
+
+    Keyword arguments:
+    recursive -- Also set the context on everything below path, without
+    following symbolic links, except for path itself (default False). Path is
+    looked up once, before anything is labeled, and each entry is named relative
+    to the open descriptor of its directory in /proc/self/fd, so that a file
+    replaced by a symbolic link in the meantime does not lead outside of the
+    directory. If path is a symbolic link, the link that was found is labeled,
+    and the directory is the one that it leads to when its target is looked up
+    next. If path is replaced before the directory is opened, either this has
+    no effect, or OSError is raised and nothing is labeled. Without /proc,
+    pathnames are used for the entries, as in selinux_restorecon(3), and for
+    path itself unless it is a directory.
+    """
+    import errno
+    import stat
+
+    if not recursive:
+        lsetfilecon(path, context)
+        return
+    if not path:
+        raise OSError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+
+    # Names must be of the type of path, str or bytes.
+    dot = b"." if isinstance(path, bytes) else "."
+    have_proc = os.path.isdir("/proc/self/fd")
+    fds = []
+
+    def open_fd(name, flags, dir_fd=None):
+        fds.append(os.open(name, flags | os.O_CLOEXEC, dir_fd=dir_fd))
+        return fds[-1]
+
+    try:
+        # Look at path once: it could be replaced before a second look. Keep
+        # its parent, too, as the target of a link can be relative to it.
+        parent = open_fd(os.path.dirname(path) or dot,
+                         _O_PATH | os.O_DIRECTORY)
+        name = os.path.basename(path) or dot
+        pinned = open_fd(name, _O_PATH | os.O_NOFOLLOW, parent)
+        observed = os.fstat(pinned)
+        is_link = stat.S_ISLNK(observed.st_mode)
+        if is_link:
+            try:
+                observed = os.stat(os.readlink(dot[:0], dir_fd=pinned),
+                                   dir_fd=parent)
+            except OSError:
+                pass
+
+        top = None
+        if stat.S_ISDIR(observed.st_mode):
+            # Let the kernel follow the link: it may refuse to, see
+            # fs.protected_symlinks in proc_sys_fs(5).
+            top = open_fd(name, os.O_RDONLY | os.O_DIRECTORY |
+                          (0 if is_link else os.O_NOFOLLOW), parent)
+            if not os.path.samestat(observed, os.fstat(top)):
+                raise OSError(errno.ESTALE, "Directory was replaced", path)
+            if not have_proc:
+                realpath = os.path.realpath(path)
+
+        if top is not None and not is_link:
+            fsetfilecon(top, context)
+        elif have_proc:
+            # This needs /proc for a descriptor opened with O_PATH.
+            fsetfilecon(pinned, context)
+        else:
+            lsetfilecon(path, context)
+        if top is None:
+            return
+
+        for root, dirs, files, dirfd in os.fwalk(dot, dir_fd=top):
+            if have_proc:
+                root = "/proc/self/fd/%d" % dirfd
+                if isinstance(path, bytes):
+                    root = os.fsencode(root)
+            else:
+                root = os.path.normpath(os.path.join(realpath, root))
             for name in files + dirs:
                 lsetfilecon(os.path.join(root, name), context)
+    finally:
+        for fd in fds:
+            os.close(fd)
 
 def copytree(src, dest):
     """ An SELinux-friendly shutil.copytree method """
