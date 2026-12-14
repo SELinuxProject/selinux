@@ -1885,7 +1885,8 @@ static avtab_ptr_t find_avtab_node(sepol_handle_t *handle, avtab_t *avtab,
 				if ((node->datum.xperms->specified ==
 				     xperms->specified) &&
 				    (node->datum.xperms->driver ==
-				     xperms->driver)) {
+				     xperms->driver) &&
+				    (!cond || node->parse_context == cond)) {
 					match = 1;
 					break;
 				}
