@@ -81,10 +81,7 @@ exclude_dirs_from_relabelling() {
     local f i p
     EXCLUDE_PATHS=()
     exclude_from_relabelling=
-    f=$(selinux_resolve fixfiles_exclude_dirs) || {
-	EXCLUDEDIRS=
-	return 0
-    }
+    f=$(selinux_resolve fixfiles_exclude_dirs) || return 0
     while read -r i || [ -n "$i" ]
     do
 	# skip blank line and comment
@@ -106,9 +103,6 @@ exclude_dirs_from_relabelling() {
 	done
 	EXCLUDE_PATHS+=("$p")
     done < "$f"
-    # Callers that use command substitution only keep stdout. The -N/-B
-    # path calls this function directly so the array survives.
-    EXCLUDEDIRS=$exclude_from_relabelling
     echo "$exclude_from_relabelling"
 }
 
@@ -224,35 +218,24 @@ mount_excluded() {
 # Find files newer then the passed in date and fix the label
 #
 newer() {
-	DATE=$1
-	shift
-	LogReadOnly
-
-	local -a prune=()
-	local -a exclude_args=()
-	local e m escaped
-	local rc=0 status
-	for e in "${EXCLUDE_PATHS[@]}"; do
-		escaped=$(escape_find_path "$e")
-		prune+=(-path "$escaped" -prune -o)
-		exclude_args+=(-e "$e")
-	done
-
-	for m in ${FILESYSTEMSRW}; do
-		if mount_excluded "$m"; then
-			continue
-		fi
-		find "$m" -mount \( "${prune[@]}" -newermt "$DATE" -print0 \) 2>/dev/null | \
-			${RESTORECON} ${FORCEFLAG} ${DIGESTFLAG} ${VERBOSE} ${THREADS} \
-				"${exclude_args[@]}" "$@" -i -0 -f -
-		# The pipeline status is find's. Remember restorecon's, including
-		# when a later mount is skipped with continue.
-		status=${PIPESTATUS[1]}
-		if [ "$status" -ne 0 ]; then
-			rc=$status
-		fi
-	done
-	return "$rc"
+    DATE=$1
+    shift
+    LogReadOnly
+    local -a prune=() exclude_args=()
+    local e m rc=0 status
+    for e in "${EXCLUDE_PATHS[@]}"; do
+	prune+=(-path "$(escape_find_path "$e")" -prune -o)
+	exclude_args+=(-e "$e")
+    done
+    for m in ${FILESYSTEMSRW}; do
+	mount_excluded "$m" && continue
+	find "$m" -mount \( "${prune[@]}" -newermt "$DATE" -print0 \) 2>/dev/null | ${RESTORECON} ${FORCEFLAG} ${DIGESTFLAG} ${VERBOSE} ${THREADS} "${exclude_args[@]}" "$@" -i -0 -f -
+	# Without pipefail this is restorecon's status. Keep the last
+	# failure so a later mount cannot reset it.
+	status=$?
+	[ "$status" -ne 0 ] && rc=$status
+    done;
+    return "$rc"
 }
 
 #
