@@ -31,6 +31,7 @@
 #include "test-module-to-cil.h"
 #include "test-ocontext.h"
 #include "test-cil-blockabstract.h"
+#include "test-cil.h"
 
 #include <CUnit/Basic.h>
 #include <CUnit/Console.h>
@@ -86,6 +87,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(module_to_cil);
 	DECLARE_SUITE(ocontext);
 	DECLARE_SUITE(cil_blockabstract);
+	DECLARE_SUITE(cil);
 
 	if (verbose)
 		CU_basic_set_mode(CU_BRM_VERBOSE);

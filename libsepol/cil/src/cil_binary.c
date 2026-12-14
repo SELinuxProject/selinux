@@ -526,6 +526,16 @@ int cil_type_to_policydb(policydb_t *pdb, struct cil_type *cil_type,
 	if (rc != SEPOL_OK) {
 		goto exit;
 	}
+	/*
+	 * An avtab key stores a type value in 16 bits. The symtab owns key
+	 * and sepol_type by now, so do not free them.
+	 */
+	if (value > UINT16_MAX) {
+		cil_log(CIL_ERR,
+			"Too many types and attributes, the maximum is %u\n",
+			UINT16_MAX);
+		return SEPOL_ERR;
+	}
 	sepol_type->s.value = value;
 	sepol_type->primary = 1;
 
@@ -661,6 +671,16 @@ int cil_typeattribute_to_policydb(policydb_t *pdb,
 			   &value);
 	if (rc != SEPOL_OK) {
 		goto exit;
+	}
+	/*
+	 * An avtab key stores a type value in 16 bits. The symtab owns key
+	 * and sepol_attr by now, so do not free them.
+	 */
+	if (value > UINT16_MAX) {
+		cil_log(CIL_ERR,
+			"Too many types and attributes, the maximum is %u\n",
+			UINT16_MAX);
+		return SEPOL_ERR;
 	}
 	sepol_attr->s.value = value;
 	sepol_attr->primary = 1;
