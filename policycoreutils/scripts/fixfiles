@@ -78,9 +78,13 @@ selinux_resolve() {
 }
 
 exclude_dirs_from_relabelling() {
-    local f
+    local f i p
+    EXCLUDE_PATHS=()
     exclude_from_relabelling=
-    f=$(selinux_resolve fixfiles_exclude_dirs) || return 0
+    f=$(selinux_resolve fixfiles_exclude_dirs) || {
+	EXCLUDEDIRS=
+	return 0
+    }
     while read -r i || [ -n "$i" ]
     do
 	# skip blank line and comment
@@ -90,8 +94,21 @@ exclude_dirs_from_relabelling() {
 	[[ "${i}" =~ ^[[:blank:]]*# ]] && continue
 	[[ ! "${i}" =~ ^/.* ]] && continue
 	[[ ! -d "${i}" ]] && continue
+	# Legacy callers expand this string unquoted. Keep the file's
+	# spelling, including a trailing slash, so private[1]/ does not
+	# match the sibling file private1.
 	exclude_from_relabelling="$exclude_from_relabelling -e $i"
+	# The array is quoted. Drop every trailing slash, but leave "/"
+	# alone. One slash would turn /// into // and private// into private/.
+	p=$i
+	while [[ $p != / && $p == */ ]]; do
+		p=${p%/}
+	done
+	EXCLUDE_PATHS+=("$p")
     done < "$f"
+    # Callers that use command substitution only keep stdout. The -N/-B
+    # path calls this function directly so the array survives.
+    EXCLUDEDIRS=$exclude_from_relabelling
     echo "$exclude_from_relabelling"
 }
 
@@ -142,6 +159,16 @@ done
 }
 
 #
+# Log exclude paths without word-splitting or globbing the names.
+#
+LogExcludedPaths() {
+	local e
+	for e in "${EXCLUDE_PATHS[@]}"; do
+		echo "skipping the directory $e"
+	done
+}
+
+#
 # Drop mount points that are excluded, or that sit under an excluded
 # directory, from the list printed and passed to setfiles.  -e is still
 # passed so the same paths are skipped if reached from a parent mount.
@@ -168,15 +195,64 @@ filesystems_to_relabel() {
 }
 
 #
+# Escape find -path metacharacters so the exclude entry stays a literal path.
+#
+escape_find_path() {
+	local p=$1
+	p=${p//\\/\\\\}
+	p=${p//\*/\\*}
+	p=${p//\?/\\?}
+	p=${p//\[/\\[}
+	p=${p//\]/\\]}
+	printf '%s' "$p"
+}
+
+#
+# True when this mount root is an exclude entry, or is already inside one.
+#
+mount_excluded() {
+	local m=$1 e
+	for e in "${EXCLUDE_PATHS[@]}"; do
+		if [ "$e" = / ] || [ "$m" = "$e" ] || [[ "$m" == "$e"/* ]]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+#
 # Find files newer then the passed in date and fix the label
 #
 newer() {
-    DATE=$1
-    shift
-    LogReadOnly
-    for m in `echo $FILESYSTEMSRW`; do
-	find $m -mount -newermt $DATE -print0 2>/dev/null | ${RESTORECON} ${FORCEFLAG} ${DIGESTFLAG} ${VERBOSE} ${THREADS} $* -i -0 -f -
-    done;
+	DATE=$1
+	shift
+	LogReadOnly
+
+	local -a prune=()
+	local -a exclude_args=()
+	local e m escaped
+	local rc=0 status
+	for e in "${EXCLUDE_PATHS[@]}"; do
+		escaped=$(escape_find_path "$e")
+		prune+=(-path "$escaped" -prune -o)
+		exclude_args+=(-e "$e")
+	done
+
+	for m in ${FILESYSTEMSRW}; do
+		if mount_excluded "$m"; then
+			continue
+		fi
+		find "$m" -mount \( "${prune[@]}" -newermt "$DATE" -print0 \) 2>/dev/null | \
+			${RESTORECON} ${FORCEFLAG} ${DIGESTFLAG} ${VERBOSE} ${THREADS} \
+				"${exclude_args[@]}" "$@" -i -0 -f -
+		# The pipeline status is find's. Remember restorecon's, including
+		# when a later mount is skipped with continue.
+		status=${PIPESTATUS[1]}
+		if [ "$status" -ne 0 ]; then
+			rc=$status
+		fi
+	done
+	return "$rc"
 }
 
 #
@@ -258,7 +334,9 @@ shift
 
 # [-B | -N time ]
 if [ -n "$BOOTTIME" ]; then
-	newer $BOOTTIME $*
+	exclude_dirs_from_relabelling >/dev/null
+	LogExcludedPaths
+	newer "$BOOTTIME" "$@"
 	return
 fi
 
