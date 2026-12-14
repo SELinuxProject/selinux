@@ -31,3 +31,4 @@ test-restorecon-digest
 /test-customizable-load
 /test-none-precedence
 /test-regex-stems
+/test-label-read-error
