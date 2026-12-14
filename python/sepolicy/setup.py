@@ -6,7 +6,7 @@ from setuptools import setup
 
 setup(
     name="sepolicy",
-    version="3.12",
+    version="3.12.1",
     description="Python SELinux Policy Analyses bindings",
     packages=[
         "sepolicy",
