@@ -476,7 +476,11 @@ static int report_assertion_avtab_matches(avtab_key_t *k, avtab_datum_t *d,
 
 		ebitmap_for_each_positive_bit(&src_matches, snode, i) {
 			ebitmap_for_each_positive_bit(&tgt_matches, tnode, j) {
-				if (is_narule_self && i != j)
+				/* self only covers identical types, any other
+				 * pair must be matched by the rule's tgts
+				 */
+				if (is_narule_self && i != j &&
+				    !ebitmap_get_bit(&narule->ttypes.types, j))
 					continue;
 				if (is_narule_notself && i == j)
 					continue;
@@ -751,7 +755,11 @@ static int check_assertion_extended_permissions(const avrule_t *narule,
 
 	ebitmap_for_each_positive_bit(&src_matches, snode, i) {
 		ebitmap_for_each_positive_bit(&tgt_matches, tnode, j) {
-			if (is_narule_self && i != j)
+			/* self only covers identical types, any other
+			 * pair must be matched by the rule's tgts
+			 */
+			if (is_narule_self && i != j &&
+			    !ebitmap_get_bit(&narule->ttypes.types, j))
 				continue;
 			if (is_narule_notself && i == j)
 				continue;
