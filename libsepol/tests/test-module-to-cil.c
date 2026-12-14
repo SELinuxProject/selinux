@@ -3,6 +3,7 @@
 #include "helpers.h"
 
 #include <sepol/cil/cil.h>
+#include <sepol/errcodes.h>
 #include <sepol/module_to_cil.h>
 #include <sepol/policydb.h>
 #include <sepol/policydb/expand.h>
@@ -348,6 +349,147 @@ static void test_module_to_cil_used_requires(void)
 	free(mod_cil);
 }
 
+/* Convert a source policy to CIL the way hll/pp converts a policy module. */
+static void source_policy_to_cil(const char *policy_name, char **buf,
+				 size_t *len)
+{
+	policydb_t basemod;
+	FILE *out;
+
+	if (load_policy_quiet(&basemod, policy_name))
+		CU_FAIL_FATAL("Failed to load policy");
+
+	/* a base module has no name, the converter gives it one */
+	free(basemod.name);
+	basemod.name = NULL;
+
+	out = open_memstream(buf, len);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
+	CU_ASSERT(sepol_module_policydb_to_cil(out, &basemod, 0) == 0);
+	CU_ASSERT_FATAL(fclose(out) == 0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(*buf);
+
+	policydb_destroy(&basemod);
+}
+
+/* Compile CIL to a kernel policy; *pdb is only set on success. */
+static int cil_to_policy(const char *buf, size_t len, int disable_neverallow,
+			 sepol_policydb_t **pdb)
+{
+	cil_db_t *db = NULL;
+	int rc;
+
+	cil_db_init(&db);
+	cil_set_disable_neverallow(db, disable_neverallow);
+
+	rc = cil_add_file(db, "policy.cil", buf, len);
+	CU_ASSERT_FATAL(rc == SEPOL_OK);
+	rc = cil_compile(db);
+	CU_ASSERT_FATAL(rc == SEPOL_OK);
+	rc = cil_build_policydb(db, pdb);
+
+	cil_db_destroy(&db);
+	return rc;
+}
+
+/* Is src allowed, directly or through attributes, to write tgt files? */
+static int file_write_allowed(policydb_t *p, const char *src, const char *tgt)
+{
+	type_datum_t *stype, *ttype;
+	class_datum_t *cls;
+	perm_datum_t *perm;
+	avtab_datum_t *avd;
+	ebitmap_t *sattrs, *tattrs;
+	ebitmap_node_t *snode, *tnode;
+	avtab_key_t key;
+	unsigned int i, j;
+
+	stype = hashtab_search(p->p_types.table, src);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(stype);
+	ttype = hashtab_search(p->p_types.table, tgt);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(ttype);
+	cls = hashtab_search(p->p_classes.table, "file");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(cls);
+	perm = hashtab_search(cls->permissions.table, "write");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(perm);
+
+	sattrs = &p->type_attr_map[stype->s.value - 1];
+	tattrs = &p->type_attr_map[ttype->s.value - 1];
+	key.target_class = cls->s.value;
+	key.specified = AVTAB_ALLOWED;
+
+	ebitmap_for_each_positive_bit(sattrs, snode, i) {
+		ebitmap_for_each_positive_bit(tattrs, tnode, j) {
+			key.source_type = i + 1;
+			key.target_type = j + 1;
+			avd = avtab_search(&p->te_avtab, &key);
+			if (avd && (avd->data & (1U << (perm->s.value - 1))))
+				return 1;
+		}
+	}
+
+	return 0;
+}
+
+/*
+ * A type set with excluded types but nothing to exclude them from is empty.
+ * The CIL writer must not turn it into "every type but the excluded ones".
+ */
+static void test_module_to_cil_typeset_negset(void)
+{
+	sepol_policydb_t *pdb = NULL;
+	policydb_t *p;
+	char *buf = NULL;
+	size_t len = 0;
+
+	source_policy_to_cil("typeset-negset.conf", &buf, &len);
+
+	CU_ASSERT_FATAL(cil_to_policy(buf, len, 0, &pdb) == SEPOL_OK);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(pdb);
+	p = &pdb->p;
+
+	/* { -test1_neg_t } */
+	CU_ASSERT(!file_write_allowed(p, "test1_src_t", "test1_neg_t"));
+	CU_ASSERT(!file_write_allowed(p, "test1_src_t", "test1_src_t"));
+	CU_ASSERT(!file_write_allowed(p, "test1_src_t", "other_t"));
+
+	/* { self -test2_neg_t } */
+	CU_ASSERT(file_write_allowed(p, "test2_src_t", "test2_src_t"));
+	CU_ASSERT(!file_write_allowed(p, "test2_src_t", "test2_neg_t"));
+	CU_ASSERT(!file_write_allowed(p, "test2_src_t", "other_t"));
+
+	/* { test3_a -test3_neg_t } */
+	CU_ASSERT(file_write_allowed(p, "test3_src_t", "test3_pos_t"));
+	CU_ASSERT(!file_write_allowed(p, "test3_src_t", "test3_neg_t"));
+	CU_ASSERT(!file_write_allowed(p, "test3_src_t", "other_t"));
+
+	sepol_policydb_free(pdb);
+	free(buf);
+}
+
+/*
+ * The complement of such an empty type set is every type, so a neverallow
+ * rule using it must still catch a violation after the conversion to CIL.
+ */
+static void test_module_to_cil_typeset_negset_comp(void)
+{
+	sepol_policydb_t *pdb = NULL;
+	char *buf = NULL;
+	size_t len = 0;
+
+	source_policy_to_cil("typeset-negset-comp.conf", &buf, &len);
+
+	/* the policy is valid apart from the neverallow violation */
+	CU_ASSERT(cil_to_policy(buf, len, 1, &pdb) == SEPOL_OK);
+	sepol_policydb_free(pdb);
+	pdb = NULL;
+
+	CU_ASSERT(cil_to_policy(buf, len, 0, &pdb) != SEPOL_OK);
+	sepol_policydb_free(pdb);
+
+	free(buf);
+}
+
 int module_to_cil_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "module_to_cil_negset_without_positive",
@@ -373,6 +515,16 @@ int module_to_cil_add_tests(CU_pSuite suite)
 	}
 	if (NULL == CU_add_test(suite, "module_to_cil_used_requires",
 				test_module_to_cil_used_requires)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "module_to_cil_typeset_negset",
+				test_module_to_cil_typeset_negset)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "module_to_cil_typeset_negset_comp",
+				test_module_to_cil_typeset_negset_comp)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
