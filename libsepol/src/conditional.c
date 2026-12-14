@@ -345,7 +345,7 @@ int cond_normalize_expr(policydb_t *p, cond_node_t *cn)
 	cond_av_list_t *tmp;
 	unsigned int i, j, orig_value[COND_MAX_BOOLS];
 	int k;
-	uint32_t test = 0x0;
+	uint32_t test = 0x0, id;
 	avrule_t *tmp2;
 
 	cn->nbools = 0;
@@ -403,6 +403,17 @@ int cond_normalize_expr(policydb_t *p, cond_node_t *cn)
 
 	/* only precompute for exprs with <= COND_AX_BOOLS */
 	if (cn->nbools <= COND_MAX_BOOLS) {
+		/* sort the bools: each of them is one bit of the index into
+		 * the precomputed values, so their order must not depend on
+		 * where they first appear in the expression or two equal
+		 * expressions would not get equal precomputed values */
+		for (i = 1; i < cn->nbools; i++) {
+			id = cn->bool_ids[i];
+			for (j = i; j > 0 && cn->bool_ids[j - 1] > id; j--)
+				cn->bool_ids[j] = cn->bool_ids[j - 1];
+			cn->bool_ids[j] = id;
+		}
+
 		/* save the default values for the bools so we can play with them */
 		for (i = 0; i < cn->nbools; i++) {
 			orig_value[i] =

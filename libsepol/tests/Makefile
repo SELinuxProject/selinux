@@ -58,6 +58,7 @@ $(EXE): $(objs) $(parserobjs) $(LIBSEPOL)
 
 clean: 
 	rm -f $(objs) $(EXE) regression/test_conditional_count
+	rm -f regression/test_conditional_order
 	rm -f $(policies)
 	rm -f policies/test-downgrade/policy.hi policies/test-downgrade/policy.lo
 
@@ -67,7 +68,7 @@ clean:
 #   you should either link runtime to your application or manually preload it with LD_PRELOAD
 #
 # when the source code is built with ASan
-test: $(EXE) $(policies) test-conditional-count
+test: $(EXE) $(policies) test-conditional-count test-conditional-order
 	$(ENV) -i $(MKDIR) -p policies/test-downgrade
 	../../checkpolicy/checkpolicy -M policies/test-cond/refpolicy-base.conf -o policies/test-downgrade/policy.hi	
 	./$(EXE)
@@ -78,4 +79,10 @@ regression/test_conditional_count: regression/test_conditional_count.c $(LIBSEPO
 test-conditional-count: regression/test_conditional_count
 	./regression/test_conditional_count
 
-.PHONY: all policies clean test test-conditional-count
+regression/test_conditional_order: regression/test_conditional_order.c $(LIBSEPOL)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LIBSEPOL)
+
+test-conditional-order: regression/test_conditional_order
+	./regression/test_conditional_order
+
+.PHONY: all policies clean test test-conditional-count test-conditional-order
