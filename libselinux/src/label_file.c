@@ -2328,7 +2328,13 @@ static struct lookup_result *lookup_check_node(struct spec_node *node,
 					if (partial)
 						continue;
 
-					goto fail;
+					/*
+					 * A single lookup keeps it as the
+					 * match so far: a later entry in a
+					 * parent node still overrides it.
+					 */
+					if (find_all)
+						goto fail;
 				}
 
 				if (child_regex_match) {
@@ -2377,8 +2383,15 @@ parent_node:
 		continue;
 	}
 
-	if (child_regex_match)
+	if (child_regex_match) {
+		/* <<none>> is the last matching entry */
+		if (strcmp(child_regex_match->lr->ctx_raw, "<<none>>") == 0) {
+			errno = ENOENT;
+			goto fail;
+		}
+
 		return child_regex_match;
+	}
 
 	if (!result)
 		errno = ENOENT;

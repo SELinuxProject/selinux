@@ -28,3 +28,4 @@ test-restorecon-digest
 /test-class-lookup-failure
 /test-restorecon-customizable
 /test-customizable-load
+/test-none-precedence
