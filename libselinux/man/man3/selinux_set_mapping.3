@@ -19,12 +19,12 @@ struct security_class_mapping {
 .
 .SH "DESCRIPTION"
 .BR selinux_set_mapping ()
-establishes a mapping from a user-provided ordering of object classes and permissions to the numbers actually used by the loaded system policy. If using this function, applications should also set a
-.B SELINUX_CB_POLICYLOAD
-callback via
-.BR selinux_set_callback(3)
-that calls this function again upon a policy reload to re-create the mapping
-in case the class or permission values change in the new policy.
+establishes a mapping from a user-provided ordering of object classes and permissions to the numbers actually used by the loaded system policy.
+Applications should call this function only once, during startup, before
+creating any threads that use libselinux.
+The mapping is not updated upon a policy reload.
+To refresh it, e.g. to use a class or permission that a new policy has
+added, restart the application.
 Generally it is preferred to instead use
 .BR selinux_check_access(3)
 instead of
@@ -91,6 +91,13 @@ and
 (for the 
 .B file
 class) will be identified by 1, 2, 4, and 8 respectively.  Classes and permissions not listed in the mapping cannot be used.
+.
+.SH "THREAD SAFETY"
+.BR selinux_set_mapping ()
+is not thread-safe.
+It must not be called while other threads may be using libselinux,
+including
+.BR selinux_check_access (3).
 .
 .SH "AUTHOR"
 Originally Eamon Walsh.  Updated by Stephen Smalley <stephen.smalley.work@gmail.com>

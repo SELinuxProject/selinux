@@ -48,11 +48,13 @@ classes or permissions as inputs, use
 and
 .BR string_to_av_perm(3)
 to map the class and permission names to their policy values.
-These values may change across a policy reload, so they should be
-re-acquired on every use or using a
+The values of existing classes and permissions do not change while the
+system is running.
+Names that were not found can be looked up again after a policy reload,
+e.g. from a
 .B SELINUX_CB_POLICYLOAD
 callback set via
-.BR selinux_set_callback(3).
+.BR selinux_set_callback (3).
 
 An alternative approach is to use
 .BR selinux_set_mapping(3)
@@ -61,8 +63,8 @@ used by the application to the policy values,
 thereby allowing the application to pass its own
 fixed constants for the classes and permissions to
 these functions and internally mapping them on demand.
-However, this also requires setting up a callback as above
-to address policy reloads.
+The mapping should be established only once, during startup; see
+.BR selinux_set_mapping (3).
 
 .BR avc_entry_ref_init ()
 initializes an
