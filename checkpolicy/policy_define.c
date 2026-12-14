@@ -2864,7 +2864,7 @@ static int define_te_avtab_helper(int which, avrule_t **rule)
 	char *id;
 	class_datum_t *cladatum;
 	perm_datum_t *perdatum = NULL;
-	class_perm_node_t *perms, *tail = NULL, *cur_perms = NULL;
+	class_perm_node_t *perms, *tail = NULL, *cur_perms = NULL, *prev;
 	ebitmap_t tclasses;
 	ebitmap_node_t *node;
 	avrule_t *avrule;
@@ -2961,6 +2961,7 @@ static int define_te_avtab_helper(int which, avrule_t **rule)
 
 	while ((id = queue_remove(id_queue))) {
 		cur_perms = perms;
+		prev = NULL;
 		ebitmap_for_each_positive_bit(&tclasses, node, i) {
 			cladatum = policydbp->class_val_to_struct[i];
 
@@ -2982,7 +2983,9 @@ static int define_te_avtab_helper(int which, avrule_t **rule)
 				if (cur_perms->data == 0) {
 					class_perm_node_t *tmp = cur_perms;
 					yywarn("omitting avrule with no permission set");
-					if (perms == cur_perms)
+					if (prev)
+						prev->next = cur_perms->next;
+					else
 						perms = cur_perms->next;
 					cur_perms = cur_perms->next;
 					free(tmp);
@@ -3025,6 +3028,7 @@ static int define_te_avtab_helper(int which, avrule_t **rule)
 						   << (perdatum->s.value - 1);
 			}
 next:
+			prev = cur_perms;
 			cur_perms = cur_perms->next;
 		}
 
