@@ -4221,5 +4221,5 @@ int policydb_set_target_platform(policydb_t *p, int platform)
 
 int policydb_sort_ocontexts(policydb_t *p)
 {
-	return sort_ocontexts(p);
+	return sort_ocontexts(p, 0);
 }

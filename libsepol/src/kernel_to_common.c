@@ -702,7 +702,12 @@ static int sort_ocontext_data(struct ocontext **ocons,
 	return 0;
 }
 
-int sort_ocontexts(struct policydb *pdb)
+/*
+ * Port and ibpkey contexts are searched for the first entry covering a value,
+ * so sorting them changes the meaning of overlapping ranges. They are left in
+ * the order of the policy if keep_range_order is set.
+ */
+int sort_ocontexts(struct policydb *pdb, int keep_range_order)
 {
 	int rc = 0;
 
@@ -712,9 +717,12 @@ int sort_ocontexts(struct policydb *pdb)
 			goto exit;
 		}
 
-		rc = sort_ocontext_data(&pdb->ocontexts[2], portcon_data_cmp);
-		if (rc != 0) {
-			goto exit;
+		if (!keep_range_order) {
+			rc = sort_ocontext_data(&pdb->ocontexts[2],
+						portcon_data_cmp);
+			if (rc != 0) {
+				goto exit;
+			}
 		}
 
 		rc = sort_ocontext_data(&pdb->ocontexts[3], netif_data_cmp);
@@ -732,10 +740,12 @@ int sort_ocontexts(struct policydb *pdb)
 			goto exit;
 		}
 
-		rc = sort_ocontext_data(&pdb->ocontexts[OCON_IBPKEY],
-					ibpkey_data_cmp);
-		if (rc != 0) {
-			goto exit;
+		if (!keep_range_order) {
+			rc = sort_ocontext_data(&pdb->ocontexts[OCON_IBPKEY],
+						ibpkey_data_cmp);
+			if (rc != 0) {
+				goto exit;
+			}
 		}
 
 		rc = sort_ocontext_data(&pdb->ocontexts[OCON_IBENDPORT],

@@ -3667,7 +3667,7 @@ int sepol_kernel_policydb_to_cil(FILE *out, struct policydb *pdb)
 	strs_write_each(non_mls_constraints, out);
 	strs_write_each(non_mls_validatetrans, out);
 
-	rc = sort_ocontexts(pdb);
+	rc = sort_ocontexts(pdb, 0);
 	if (rc != 0) {
 		goto exit;
 	}

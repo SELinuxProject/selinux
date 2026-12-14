@@ -2860,6 +2860,7 @@ exit:
 static int write_selinux_port_rules_to_conf(FILE *out, struct policydb *pdb)
 {
 	struct ocontext *portcon;
+	struct ocontext *prev;
 	const char *protocol;
 	uint16_t low;
 	uint16_t high;
@@ -2891,6 +2892,23 @@ static int write_selinux_port_rules_to_conf(FILE *out, struct policydb *pdb)
 
 		low = portcon->u.port.low_port;
 		high = portcon->u.port.high_port;
+
+		/*
+		 * An entry covered by an earlier one can never match and
+		 * would be rejected by checkpolicy.
+		 */
+		for (prev = pdb->ocontexts[2]; prev != portcon;
+		     prev = prev->next) {
+			if (prev->u.port.protocol == portcon->u.port.protocol &&
+			    prev->u.port.low_port <= low &&
+			    prev->u.port.high_port >= high) {
+				break;
+			}
+		}
+		if (prev != portcon) {
+			continue;
+		}
+
 		if (low == high) {
 			rc = snprintf(low_high_str, 44, "%u", low);
 		} else {
@@ -3044,6 +3062,7 @@ exit:
 static int write_selinux_ibpkey_rules_to_conf(FILE *out, struct policydb *pdb)
 {
 	struct ocontext *ibpkeycon;
+	struct ocontext *prev;
 	char subnet_prefix_str[INET6_ADDRSTRLEN];
 	struct in6_addr subnet_prefix = IN6ADDR_ANY_INIT;
 	uint16_t low;
@@ -3067,6 +3086,24 @@ static int write_selinux_ibpkey_rules_to_conf(FILE *out, struct policydb *pdb)
 
 		low = ibpkeycon->u.ibpkey.low_pkey;
 		high = ibpkeycon->u.ibpkey.high_pkey;
+
+		/*
+		 * An entry covered by an earlier one can never match and
+		 * would be rejected by checkpolicy.
+		 */
+		for (prev = pdb->ocontexts[OCON_IBPKEY]; prev != ibpkeycon;
+		     prev = prev->next) {
+			if (prev->u.ibpkey.subnet_prefix ==
+				    ibpkeycon->u.ibpkey.subnet_prefix &&
+			    prev->u.ibpkey.low_pkey <= low &&
+			    prev->u.ibpkey.high_pkey >= high) {
+				break;
+			}
+		}
+		if (prev != ibpkeycon) {
+			continue;
+		}
+
 		if (low == high) {
 			rc = snprintf(low_high_str, 44, "%u", low);
 		} else {
@@ -3499,7 +3536,12 @@ int sepol_kernel_policydb_to_conf(FILE *out, struct policydb *pdb)
 	strs_write_each(non_mls_constraints, out);
 	strs_write_each(non_mls_validatetrans, out);
 
-	rc = sort_ocontexts(pdb);
+	/*
+	 * The first matching portcon or ibpkeycon statement is used and
+	 * checkpolicy keeps them in the order they are written, so unlike the
+	 * other ocontexts these must not be sorted.
+	 */
+	rc = sort_ocontexts(pdb, 1);
 	if (rc != 0) {
 		goto exit;
 	}
