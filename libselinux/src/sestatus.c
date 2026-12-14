@@ -205,6 +205,20 @@ int selinux_status_getenforce(void)
 }
 
 /*
+ * selinux_status_getenforce_current
+ *
+ * Like selinux_status_getenforce(), but in netlink fallback mode it reads
+ * the enforce file instead of returning the last mode seen on netlink,
+ * which may be stale if a setenforce notification was lost.
+ */
+int selinux_status_getenforce_current(void)
+{
+	if (selinux_status == MAP_FAILED)
+		return security_getenforce();
+	return selinux_status_getenforce();
+}
+
+/*
  * selinux_status_policyload
  *
  * It returns times of policy reloaded on the running system.

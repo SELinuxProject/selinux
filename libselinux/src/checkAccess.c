@@ -23,7 +23,7 @@ static bool allow_unknown(void)
 {
 	return security_deny_unknown() == 0 ||
 	       (avc_setenforce ? !avc_enforcing :
-				 selinux_status_getenforce() == 0);
+				 selinux_status_getenforce_current() == 0);
 }
 
 int selinux_check_access(const char *scon, const char *tcon, const char *class,
