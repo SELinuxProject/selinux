@@ -537,15 +537,73 @@ static int insert_spec(const struct selabel_handle *rec,
 		const char *p = regex;
 		uint32_t id;
 		int depth = 0, rc;
+		unsigned int group_depth = 0;
+		bool in_class = false, descend = true;
 
-		while (depth < SPEC_NODE_MAX_DEPTH) {
+		/*
+		 * A lookup only tries the entries of the node named by the
+		 * leading directories of the key and those of its parents. An
+		 * entry may thus only be filed below path components that each
+		 * of its matches has to start with. There are none if the regex
+		 * has an alternation outside of any group, e.g. /a/b|/c/d, and
+		 * none are looked for if the regex uses a construct that could
+		 * hide an alternation or a quantifier from the checks here.
+		 */
+		for (const char *s = regex; *s != '\0' && descend; s++) {
+			switch (*s) {
+			case '\\':
+				/* \Q...\E quoting, \cX or final backslash */
+				if (s[1] == 'Q' || s[1] == 'E' || s[1] == 'c' ||
+				    s[1] == '\0')
+					descend = false;
+				else
+					s++;
+				break;
+			case '[':
+				/* POSIX class or ']' as first class member */
+				if (in_class || s[1] == ']' ||
+				    (s[1] == '^' && s[2] == ']'))
+					descend = false;
+				in_class = true;
+				break;
+			case ']':
+				in_class = false;
+				break;
+			case '(':
+				if (in_class)
+					break;
+				/* comment, callout, option setting or verb */
+				if (s[1] == '*' || (s[1] == '?' && s[2] != ':'))
+					descend = false;
+				group_depth++;
+				break;
+			case ')':
+				if (!in_class && group_depth > 0)
+					group_depth--;
+				break;
+			case '|':
+				if (!in_class && group_depth == 0)
+					descend = false;
+				break;
+			}
+		}
+
+		while (descend && depth < SPEC_NODE_MAX_DEPTH) {
 			const char *q;
 			size_t regex_stem_len, stem_len;
 			char *stem = NULL;
 			bool child_found;
 
+			/* A leading group or anchor is not a path component */
+			if (*p != '/')
+				break;
+
 			q = strchr(p + 1, '/');
 			if (!q)
+				break;
+
+			/* The slash ending the component might be optional */
+			if (q[1] == '?' || q[1] == '*' || q[1] == '{')
 				break;
 
 			regex_stem_len = q - p - 1;

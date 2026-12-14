@@ -29,3 +29,4 @@ test-restorecon-digest
 /test-restorecon-customizable
 /test-customizable-load
 /test-none-precedence
+/test-regex-stems
