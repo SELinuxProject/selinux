@@ -85,6 +85,14 @@ A class or access vector argument is not recognized by the currently loaded poli
 .TP
 .B ENOMEM
 An attempt to allocate memory failed.
+.PP
+.BR string_to_security_class ()
+can also fail with the error of the selinuxfs access that failed while
+looking up the class, for example
+.BR EMFILE .
+Only
+.B EINVAL
+means that the currently loaded policy does not define the class.
 .
 .SH "THREAD SAFETY"
 These functions share a process-wide class/permission cache that is

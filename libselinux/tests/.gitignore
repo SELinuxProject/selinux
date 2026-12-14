@@ -25,3 +25,4 @@ test-restorecon-digest
 /test-label-fallback
 /test-avc-stale-locks
 /test-check-access-unknown
+/test-class-lookup-failure

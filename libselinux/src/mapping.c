@@ -74,6 +74,9 @@ int selinux_set_mapping(const struct security_class_mapping *map)
 
 		p_out->value = string_to_security_class(p_in->name);
 		if (!p_out->value) {
+			/* A failed lookup is not an undefined class. */
+			if (errno != EINVAL)
+				goto err2;
 			selinux_log(
 				SELINUX_INFO,
 				"SELinux: Class %s not defined in policy.\n",

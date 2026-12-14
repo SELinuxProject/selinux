@@ -58,6 +58,13 @@ int selinux_check_access(const char *scon, const char *tcon, const char *class,
 	selinux_string_to_class_perm(class, perm, &sclass, &av);
 	if (sclass == 0) {
 		rc = errno;
+		if (rc != EINVAL) {
+			/* The lookup failed; the class is not unknown. */
+			avc_log(SELINUX_ERROR, "Cannot look up class %s: %m",
+				class);
+			errno = rc;
+			return -1;
+		}
 		avc_log(SELINUX_ERROR, "Unknown class %s", class);
 
 		if (allow_unknown())
@@ -92,6 +99,11 @@ static int selinux_check_passwd_access_internal(access_vector_t requested)
 
 		passwd_class = string_to_security_class("passwd");
 		if (passwd_class == 0) {
+			/* Only EINVAL means the policy lacks the class. */
+			if (errno != EINVAL) {
+				freecon(user_context);
+				return -1;
+			}
 			if (security_deny_unknown() == 0)
 				status = 0;
 		} else {

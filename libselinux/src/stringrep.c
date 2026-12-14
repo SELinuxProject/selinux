@@ -54,122 +54,162 @@ get_class_cache_entry_value(security_class_t c)
 
 static struct discover_class_node *discover_class(const char *s)
 {
-	int fd, ret;
+	int fd, ret, saved_errno;
+	const int entry_errno = errno;
 	char path[PATH_MAX];
 	char buf[20];
-	DIR *dir;
+	DIR *dir = NULL;
 	struct dirent *dentry;
 	size_t i;
 
 	struct discover_class_node *node;
 
+	/*
+	 * On failure errno is EINVAL only if the loaded policy does not
+	 * define the class. Any other value means that the lookup itself
+	 * failed, and callers must not treat the class as unknown.
+	 */
 	if (!selinux_mnt) {
-		errno = ENOENT;
+		errno = EINVAL;
 		return NULL;
 	}
 
-	if (strchr(s, '/') != NULL)
+	if (strchr(s, '/') != NULL) {
+		errno = EINVAL;
 		return NULL;
+	}
 
 	/* allocate a node */
-	node = malloc(sizeof(struct discover_class_node));
+	node = calloc(1, sizeof(struct discover_class_node));
 	if (node == NULL)
 		return NULL;
 
 	/* allocate array for perms */
 	node->perms = calloc(MAXVECTORS, sizeof(char *));
 	if (node->perms == NULL)
-		goto err1;
+		goto err;
 
 	/* load up the name */
 	node->name = strdup(s);
 	if (node->name == NULL)
-		goto err2;
+		goto err;
 
 	/* load up class index */
 	ret = snprintf(path, sizeof path, "%s/class/%s/index", selinux_mnt, s);
-	if (ret < 0 || (size_t)ret >= sizeof path)
-		goto err3;
+	if (ret < 0 || (size_t)ret >= sizeof path) {
+		errno = ENAMETOOLONG;
+		goto err;
+	}
 
 	fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		goto err3;
+	if (fd < 0) {
+		/* selinuxfs has no entry: the policy lacks the class */
+		if (errno == ENOENT)
+			errno = EINVAL;
+		goto err;
+	}
 
 	memset(buf, 0, sizeof(buf));
 	ret = read(fd, buf, sizeof(buf) - 1);
-	close(fd);
 	if (ret < 0)
-		goto err3;
+		goto err_close;
+	close(fd);
 
-	if (sscanf(buf, "%hu", &node->value) != 1)
-		goto err3;
+	if (sscanf(buf, "%hu", &node->value) != 1) {
+		errno = EIO;
+		goto err;
+	}
 
 	/* load up permission indices */
 	ret = snprintf(path, sizeof path, "%s/class/%s/perms", selinux_mnt, s);
-	if (ret < 0 || (size_t)ret >= sizeof path)
-		goto err3;
+	if (ret < 0 || (size_t)ret >= sizeof path) {
+		errno = ENAMETOOLONG;
+		goto err;
+	}
 
 	dir = opendir(path);
 	if (dir == NULL)
-		goto err3;
+		goto err;
 
-	dentry = readdir(dir);
-	while (dentry != NULL) {
+	for (;;) {
 		unsigned int value;
 		struct stat m;
 
+		/* NULL with errno unchanged is the end of the directory */
+		errno = 0;
+		dentry = readdir(dir);
+		if (dentry == NULL) {
+			/* a short list would make defined permissions unknown */
+			if (errno)
+				goto err;
+			break;
+		}
+
 		ret = snprintf(path, sizeof path, "%s/class/%s/perms/%s",
 			       selinux_mnt, s, dentry->d_name);
-		if (ret < 0 || (size_t)ret >= sizeof path)
-			goto err4;
+		if (ret < 0 || (size_t)ret >= sizeof path) {
+			errno = ENAMETOOLONG;
+			goto err;
+		}
 
 		fd = open(path, O_RDONLY | O_CLOEXEC);
 		if (fd < 0)
-			goto err4;
+			goto err;
 
-		if (fstat(fd, &m) < 0) {
-			close(fd);
-			goto err4;
-		}
+		if (fstat(fd, &m) < 0)
+			goto err_close;
 
 		if (m.st_mode & S_IFDIR) {
 			close(fd);
-			dentry = readdir(dir);
 			continue;
 		}
 
 		memset(buf, 0, sizeof(buf));
 		ret = read(fd, buf, sizeof(buf) - 1);
-		close(fd);
 		if (ret < 0)
-			goto err4;
+			goto err_close;
+		close(fd);
 
-		if (sscanf(buf, "%u", &value) != 1)
-			goto err4;
+		if (sscanf(buf, "%u", &value) != 1) {
+			errno = EIO;
+			goto err;
+		}
 
-		if (value == 0 || value > MAXVECTORS)
-			goto err4;
+		if (value == 0 || value > MAXVECTORS) {
+			errno = EIO;
+			goto err;
+		}
 
 		node->perms[value - 1] = strdup(dentry->d_name);
 		if (node->perms[value - 1] == NULL)
-			goto err4;
-
-		dentry = readdir(dir);
+			goto err;
 	}
 	closedir(dir);
 
+	/* the loop above clears errno, which a success must not do */
+	errno = entry_errno;
 	return node;
 
-err4:
-	closedir(dir);
-	for (i = 0; i < MAXVECTORS; i++)
-		free(node->perms[i]);
-err3:
+err_close:
+	saved_errno = errno;
+	close(fd);
+	errno = saved_errno;
+err:
+	/*
+	 * Callers tell an undefined class (EINVAL) from a failed lookup by
+	 * errno, so keep the cleanup from changing it.
+	 */
+	saved_errno = errno;
+	if (dir)
+		closedir(dir);
+	if (node->perms) {
+		for (i = 0; i < MAXVECTORS; i++)
+			free(node->perms[i]);
+		free(node->perms);
+	}
 	free(node->name);
-err2:
-	free(node->perms);
-err1:
 	free(node);
+	errno = saved_errno;
 	return NULL;
 }
 
@@ -220,10 +260,8 @@ security_class_t string_to_security_class(const char *s)
 
 	/* Discover outside of lock; reads selinuxfs */
 	node = discover_class(s);
-	if (node == NULL) {
-		errno = EINVAL;
+	if (node == NULL)
 		return 0;
-	}
 	value = node->value;
 
 	/*
