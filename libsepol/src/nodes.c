@@ -184,6 +184,7 @@ int sepol_node_exists(sepol_handle_t *handle, const sepol_policydb_t *p,
 
 	int proto;
 	const char *addr, *mask;
+	char addr_str[INET6_ADDRSTRLEN], mask_str[INET6_ADDRSTRLEN];
 	sepol_node_key_unpack(key, &addr, &mask, &proto);
 
 	switch (proto) {
@@ -224,8 +225,9 @@ int sepol_node_exists(sepol_handle_t *handle, const sepol_policydb_t *p,
 	return STATUS_SUCCESS;
 
 err:
-	ERR(handle, "could not check if node %s/%s (%s) exists", addr, mask,
-	    sepol_node_get_proto_str(proto));
+	node_key_to_str(key, addr_str, mask_str);
+	ERR(handle, "could not check if node %s/%s (%s) exists", addr_str,
+	    mask_str, sepol_node_get_proto_str(proto));
 	return STATUS_ERR;
 }
 
@@ -238,6 +240,7 @@ int sepol_node_query(sepol_handle_t *handle, const sepol_policydb_t *p,
 
 	int proto;
 	const char *addr, *mask;
+	char addr_str[INET6_ADDRSTRLEN], mask_str[INET6_ADDRSTRLEN];
 	sepol_node_key_unpack(key, &addr, &mask, &proto);
 
 	switch (proto) {
@@ -283,7 +286,8 @@ int sepol_node_query(sepol_handle_t *handle, const sepol_policydb_t *p,
 	return STATUS_SUCCESS;
 
 err:
-	ERR(handle, "could not query node %s/%s (%s)", addr, mask,
+	node_key_to_str(key, addr_str, mask_str);
+	ERR(handle, "could not query node %s/%s (%s)", addr_str, mask_str,
 	    sepol_node_get_proto_str(proto));
 	return STATUS_ERR;
 }
@@ -297,6 +301,7 @@ int sepol_node_modify(sepol_handle_t *handle, sepol_policydb_t *p,
 
 	int proto;
 	const char *addr, *mask;
+	char addr_str[INET6_ADDRSTRLEN], mask_str[INET6_ADDRSTRLEN];
 
 	sepol_node_key_unpack(key, &addr, &mask, &proto);
 
@@ -324,7 +329,8 @@ int sepol_node_modify(sepol_handle_t *handle, sepol_policydb_t *p,
 	return STATUS_SUCCESS;
 
 err:
-	ERR(handle, "could not load node %s/%s (%s)", addr, mask,
+	node_key_to_str(key, addr_str, mask_str);
+	ERR(handle, "could not load node %s/%s (%s)", addr_str, mask_str,
 	    sepol_node_get_proto_str(proto));
 	if (node != NULL) {
 		context_destroy(&node->context[0]);

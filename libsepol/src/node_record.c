@@ -249,6 +249,35 @@ err:
 	return STATUS_ERR;
 }
 
+static void node_bytes_to_str(const char *bytes, int proto, char *str)
+{
+	int af;
+
+	switch (proto) {
+	case SEPOL_PROTO_IP4:
+		af = AF_INET;
+		break;
+	case SEPOL_PROTO_IP6:
+		af = AF_INET6;
+		break;
+	default:
+		af = AF_UNSPEC;
+		break;
+	}
+
+	if (af == AF_UNSPEC || !bytes ||
+	    !inet_ntop(af, bytes, str, INET6_ADDRSTRLEN))
+		strcpy(str, "<unknown>");
+}
+
+void node_key_to_str(const sepol_node_key_t *key,
+		     char addr_str[INET6_ADDRSTRLEN],
+		     char mask_str[INET6_ADDRSTRLEN])
+{
+	node_bytes_to_str(key->addr, key->proto, addr_str);
+	node_bytes_to_str(key->mask, key->proto, mask_str);
+}
+
 void sepol_node_key_unpack(const sepol_node_key_t *key, const char **addr,
 			   const char **mask, int *proto)
 {
