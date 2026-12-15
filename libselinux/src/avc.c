@@ -259,7 +259,9 @@ err_locks:
 
 int avc_open(const struct selinux_opt *opts, unsigned nopts)
 {
-	avc_setenforce = 0;
+	/* A running AVC keeps its mode unless the options change it. */
+	if (!avc_running)
+		avc_setenforce = 0;
 
 	while (nopts) {
 		nopts--;

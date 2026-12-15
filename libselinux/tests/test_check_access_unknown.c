@@ -136,6 +136,27 @@ static void fixed_permissive(void)
 	expect_unknown(1);
 }
 
+/* Opening a running AVC again changes the mode only if asked to. */
+static void open_again(void)
+{
+	set_mode(1);
+	open_avc(NULL);
+	assert(avc_open(NULL, 0) == 0);
+	set_mode(0);
+	set_mode(1);
+	expect_unknown(1);
+	open_avc("1");
+	set_mode(0);
+	expect_unknown(0);
+
+	/* A new AVC follows the system mode again. */
+	avc_destroy();
+	assert(avc_open(NULL, 0) == 0);
+	expect_unknown(1);
+	set_mode(1);
+	expect_unknown(0);
+}
+
 /* Without a status page the mode must not depend on notifications. */
 static void lost_notification(void)
 {
@@ -191,6 +212,7 @@ int main(void)
 	run(follows_system_mode);
 	run(fixed_enforcing);
 	run(fixed_permissive);
+	run(open_again);
 	run(lost_notification);
 
 	assert(nftw(root, rm, 8, FTW_DEPTH | FTW_PHYS) == 0);
