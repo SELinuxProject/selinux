@@ -105,7 +105,7 @@ err:
 int mls_compute_context_len(const policydb_t *policydb,
 			    const context_struct_t *context)
 {
-	unsigned int i, l, len, range;
+	unsigned int i, l, len, range, prev = 0;
 	ebitmap_node_t *cnode;
 
 	if (!policydb->mls)
@@ -117,27 +117,29 @@ int mls_compute_context_len(const policydb_t *policydb,
 		len += strlen(policydb->p_sens_val_to_name
 				      [context->range.level[l].sens - 1]);
 
-		ebitmap_for_each_bit(&context->range.level[l].cat, cnode, i) {
-			if (ebitmap_node_get_bit(cnode, i)) {
-				if (range) {
-					range++;
-					continue;
-				}
-
-				len += strlen(policydb->p_cat_val_to_name[i]) +
-				       1;
+		/*
+		 * Must count what mls_sid_to_context() writes: a run
+		 * continues only with the next category, as a gap of a
+		 * whole ebitmap node has no clear bit to visit.
+		 */
+		ebitmap_for_each_positive_bit(&context->range.level[l].cat,
+					      cnode, i) {
+			if (range && i == prev + 1) {
 				range++;
-			} else {
-				if (range > 1)
-					len += strlen(policydb->p_cat_val_to_name
-							      [i - 1]) +
-					       1;
-				range = 0;
+				prev = i;
+				continue;
 			}
+			/* End of the previous run */
+			if (range > 1)
+				len += strlen(policydb->p_cat_val_to_name[prev]) +
+				       1;
+			len += strlen(policydb->p_cat_val_to_name[i]) + 1;
+			range = 1;
+			prev = i;
 		}
 		/* Handle case where last category is the end of range */
 		if (range > 1)
-			len += strlen(policydb->p_cat_val_to_name[i - 1]) + 1;
+			len += strlen(policydb->p_cat_val_to_name[prev]) + 1;
 
 		if (l == 0) {
 			if (mls_level_eq(&context->range.level[0],
@@ -160,7 +162,7 @@ void mls_sid_to_context(const policydb_t *policydb,
 			const context_struct_t *context, char **scontext)
 {
 	char *scontextp;
-	unsigned int i, l, range, wrote_sep;
+	unsigned int i, l, range, wrote_sep, prev = 0;
 	ebitmap_node_t *cnode;
 
 	if (!policydb->mls)
@@ -179,50 +181,40 @@ void mls_sid_to_context(const policydb_t *policydb,
 						    1]);
 		scontextp += strlen(policydb->p_sens_val_to_name
 					    [context->range.level[l].sens - 1]);
-		/* categories */
-		ebitmap_for_each_bit(&context->range.level[l].cat, cnode, i) {
-			if (ebitmap_node_get_bit(cnode, i)) {
-				if (range) {
-					range++;
-					continue;
-				}
-
-				if (!wrote_sep) {
-					*scontextp++ = ':';
-					wrote_sep = 1;
-				} else
-					*scontextp++ = ',';
-				strcpy(scontextp,
-				       policydb->p_cat_val_to_name[i]);
-				scontextp +=
-					strlen(policydb->p_cat_val_to_name[i]);
+		/*
+		 * categories: a run continues only with the next category,
+		 * as a gap of a whole ebitmap node has no clear bit to visit.
+		 */
+		ebitmap_for_each_positive_bit(&context->range.level[l].cat,
+					      cnode, i) {
+			if (range && i == prev + 1) {
 				range++;
-			} else {
-				if (range > 1) {
-					if (range > 2)
-						*scontextp++ = '.';
-					else
-						*scontextp++ = ',';
-
-					strcpy(scontextp,
-					       policydb->p_cat_val_to_name[i -
-									   1]);
-					scontextp += strlen(
-						policydb->p_cat_val_to_name[i -
-									    1]);
-				}
-				range = 0;
+				prev = i;
+				continue;
 			}
+			/* End of the previous run */
+			if (range > 1) {
+				*scontextp++ = (range > 2) ? '.' : ',';
+				strcpy(scontextp,
+				       policydb->p_cat_val_to_name[prev]);
+				scontextp += strlen(
+					policydb->p_cat_val_to_name[prev]);
+			}
+			if (!wrote_sep) {
+				*scontextp++ = ':';
+				wrote_sep = 1;
+			} else
+				*scontextp++ = ',';
+			strcpy(scontextp, policydb->p_cat_val_to_name[i]);
+			scontextp += strlen(policydb->p_cat_val_to_name[i]);
+			range = 1;
+			prev = i;
 		}
 		/* Handle case where last category is the end of range */
 		if (range > 1) {
-			if (range > 2)
-				*scontextp++ = '.';
-			else
-				*scontextp++ = ',';
-
-			strcpy(scontextp, policydb->p_cat_val_to_name[i - 1]);
-			scontextp += strlen(policydb->p_cat_val_to_name[i - 1]);
+			*scontextp++ = (range > 2) ? '.' : ',';
+			strcpy(scontextp, policydb->p_cat_val_to_name[prev]);
+			scontextp += strlen(policydb->p_cat_val_to_name[prev]);
 		}
 
 		if (l == 0) {
