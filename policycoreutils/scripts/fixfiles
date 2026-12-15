@@ -36,34 +36,48 @@ function useseclabel {
 }
 
 #
-# Get all mount points that support labeling.  Use the 'seclabel' field if it
-# is available.  Else fall back to known fs types which likely support xattrs
-# and we know were not context mounted.
+# Set DECODED_NAME to a name from /proc/self/mounts, where the kernel writes
+# blanks, newlines and backslashes as octal escapes.  The backslash comes
+# last, so that its result is not taken for the start of another escape.
 #
-get_all_labeled_mounts() {
-FS="`cat /proc/self/mounts | sort | uniq | awk '{print $2}'`"
-for i in $FS; do
-	if [ `useseclabel` -ge 0 ]
-	then
-		grep -F " $i " /proc/self/mounts | awk '{print $4}' | grep -E --silent '(^|,)seclabel(,|$)' && echo $i
+decode_mount_name() {
+    DECODED_NAME=${1//\\040/ }
+    DECODED_NAME=${DECODED_NAME//\\011/$'\t'}
+    DECODED_NAME=${DECODED_NAME//\\012/$'\n'}
+    DECODED_NAME=${DECODED_NAME//\\134/\\}
+}
+
+#
+# Set the arrays FILESYSTEMSRW and FILESYSTEMSRO to the mount points that
+# support labeling.  Use the 'seclabel' field if it is available.  Else fall
+# back to known fs types which likely support xattrs and we know were not
+# context mounted.  Always expand the arrays quoted: the names may contain
+# blanks and globbing characters.
+#
+get_labeled_mounts() {
+    local dev dir type opts rest seclabel lastrw= lastro=
+    FILESYSTEMSRW=()
+    FILESYSTEMSRO=()
+    seclabel=$(useseclabel)
+    # Sorted by mount point, so that repeated ones are next to each other.
+    # Not with <(...), which needs /dev/fd: a chroot may lack it.
+    while read -r dev dir type opts rest; do
+	if [ "$seclabel" -ge 0 ]; then
+	    [[ ,$opts, == *,seclabel,* ]] || continue
 	else
-		grep -F " $i " /proc/self/mounts | grep -v "context=" | grep -E --silent '(ext[234]| ext4dev | gfs2 | xfs | jfs | btrfs )' && echo $i
+	    [[ $opts != *context=* ]] || continue
+	    [[ $type =~ ^(ext[234]|ext4dev|gfs2|xfs|jfs|btrfs)$ ]] || continue
 	fi
-done
-}
-
-get_rw_labeled_mounts() {
-FS=`get_all_labeled_mounts | sort | uniq`
-for i in $FS; do
-	grep -F " $i " /proc/self/mounts | awk '{print $4}' | grep -E --silent '(^|,)rw(,|$)' && echo $i
-done
-}
-
-get_ro_labeled_mounts() {
-FS=`get_all_labeled_mounts | sort | uniq`
-for i in $FS; do
-	grep -F " $i " /proc/self/mounts | awk '{print $4}' | grep -E --silent '(^|,)ro(,|$)' && echo $i
-done
+	decode_mount_name "$dir"
+	if [[ ,$opts, == *,rw,* && $dir != "$lastrw" ]]; then
+	    FILESYSTEMSRW+=("$DECODED_NAME")
+	    lastrw=$dir
+	fi
+	if [[ ,$opts, == *,ro,* && $dir != "$lastro" ]]; then
+	    FILESYSTEMSRO+=("$DECODED_NAME")
+	    lastro=$dir
+	fi
+    done <<< "$(LC_ALL=C sort -k2,2 /proc/self/mounts)"
 }
 
 SELINUX_CONFDIRS="/etc/selinux /usr/lib/selinux"
@@ -77,11 +91,18 @@ selinux_resolve() {
     return 1
 }
 
+#
+# Set the array EXCLUDE_PATHS to the directories listed in
+# fixfiles_exclude_dirs.  Always expand it quoted: the names may contain
+# blanks and globbing characters.  The names are canonical, so that they can
+# be compared with the mount points and the ones setfiles, restorecon and find
+# walk, also below the temporary root of -M.
+#
 exclude_dirs_from_relabelling() {
     local f i p
     EXCLUDE_PATHS=()
-    exclude_from_relabelling=
     f=$(selinux_resolve fixfiles_exclude_dirs) || return 0
+    # read drops the blanks around a name.  They are hardly ever intended.
     while read -r i || [ -n "$i" ]
     do
 	# skip blank line and comment
@@ -91,19 +112,22 @@ exclude_dirs_from_relabelling() {
 	[[ "${i}" =~ ^[[:blank:]]*# ]] && continue
 	[[ ! "${i}" =~ ^/.* ]] && continue
 	[[ ! -d "${i}" ]] && continue
-	# Legacy callers expand this string unquoted. Keep the file's
-	# spelling, including a trailing slash, so private[1]/ does not
-	# match the sibling file private1.
-	exclude_from_relabelling="$exclude_from_relabelling -e $i"
-	# The array is quoted. Drop every trailing slash, but leave "/"
-	# alone. One slash would turn /// into // and private// into private/.
-	p=$i
-	while [[ $p != / && $p == */ ]]; do
-		p=${p%/}
-	done
+	# $(...) drops newlines at the end of a name.  Keep them with a slash
+	# behind the one that realpath prints.
+	p=$(realpath -- "$i" && echo /) && p=${p%$'\n/'} || p=$i
 	EXCLUDE_PATHS+=("$p")
     done < "$f"
-    echo "$exclude_from_relabelling"
+}
+
+#
+# Set the array EXCLUDE_ARGS to the options that exclude EXCLUDE_PATHS.
+#
+set_exclude_args() {
+    local e
+    EXCLUDE_ARGS=()
+    for e in "${EXCLUDE_PATHS[@]}"; do
+	EXCLUDE_ARGS+=(-e "$e")
+    done
 }
 
 #
@@ -121,8 +145,7 @@ RESTORE_MODE=""
 BIND_MOUNT_FILESYSTEMS=""
 SETFILES=/sbin/setfiles
 RESTORECON=/sbin/restorecon
-FILESYSTEMSRW=`get_rw_labeled_mounts`
-FILESYSTEMSRO=`get_ro_labeled_mounts`
+get_labeled_mounts
 SELINUXTYPE="targeted"
 SELINUXCONFIG=$(selinux_resolve config)
 if [ -n "$SELINUXCONFIG" ]; then
@@ -137,19 +160,10 @@ fi
 # Log all Read Only file systems
 #
 LogReadOnly() {
-if [ ! -z "$FILESYSTEMSRO" ]; then
+if [ "${#FILESYSTEMSRO[@]}" -gt 0 ]; then
     echo "Warning: Skipping the following R/O filesystems:"
-    echo "$FILESYSTEMSRO"
+    printf '%s\n' "${FILESYSTEMSRO[@]}"
 fi
-}
-
-#
-# Log directories excluded from relabelling by configuration file
-#
-LogExcluded() {
-for i in ${EXCLUDEDIRS//-e / }; do
-    echo "skipping the directory $i"
-done
 }
 
 #
@@ -163,43 +177,41 @@ LogExcludedPaths() {
 }
 
 #
-# Drop mount points that are excluded, or that sit under an excluded
-# directory, from the list printed and passed to setfiles.  -e is still
-# passed so the same paths are skipped if reached from a parent mount.
+# Set the array FILESYSTEMS_TO_RELABEL to the mount points to print and pass
+# to setfiles: those that are not excluded and do not sit under an excluded
+# directory.  -e is still passed so the same paths are skipped if reached
+# from a parent mount.
 #
 filesystems_to_relabel() {
-    local m e skip result
-    result=
-    for m in ${FILESYSTEMSRW}; do
-        skip=
-        for e in ${EXCLUDEDIRS//-e /}; do
-            e="${e%/}"
-            [ -z "$e" ] && e=/
+    local m e
+    FILESYSTEMS_TO_RELABEL=()
+    for m in "${FILESYSTEMSRW[@]}"; do
+        for e in "${EXCLUDE_PATHS[@]}"; do
+            # An excluded / only covers the root mount
             case "$m" in
             "$e"|"$e"/*)
-                skip=1
-                break
+                continue 2
                 ;;
             esac
         done
-        [ -n "$skip" ] && continue
-        result="${result} ${m}"
+        FILESYSTEMS_TO_RELABEL+=("$m")
     done
-    echo "${result# }"
 }
 
 #
-# Escape find -path metacharacters so the exclude entry stays a literal path.
+# Set ESCAPED_NAME to a name with the pattern metacharacters escaped, so that
+# it stays a literal path for find -path and for setfiles, which expands its
+# arguments with glob(3).
 #
-escape_find_path() {
-	local p=$1
-	p=${p//\\/\\\\}
-	p=${p//\*/\\*}
-	p=${p//\?/\\?}
-	p=${p//\[/\\[}
-	p=${p//\]/\\]}
-	printf '%s' "$p"
+escape_pattern() {
+	ESCAPED_NAME=${1//\\/\\\\}
+	ESCAPED_NAME=${ESCAPED_NAME//\*/\\*}
+	ESCAPED_NAME=${ESCAPED_NAME//\?/\\?}
+	ESCAPED_NAME=${ESCAPED_NAME//\[/\\[}
+	ESCAPED_NAME=${ESCAPED_NAME//\]/\\]}
+	ESCAPED_NAME=${ESCAPED_NAME//\{/\\\{}
 }
+export -f escape_pattern
 
 #
 # True when this mount root is an exclude entry, or is already inside one.
@@ -221,15 +233,16 @@ newer() {
     DATE=$1
     shift
     LogReadOnly
-    local -a prune=() exclude_args=()
+    local -a prune=()
     local e m rc=0 status
     for e in "${EXCLUDE_PATHS[@]}"; do
-	prune+=(-path "$(escape_find_path "$e")" -prune -o)
-	exclude_args+=(-e "$e")
+	escape_pattern "$e"
+	prune+=(-path "$ESCAPED_NAME" -prune -o)
     done
-    for m in ${FILESYSTEMSRW}; do
+    set_exclude_args
+    for m in "${FILESYSTEMSRW[@]}"; do
 	mount_excluded "$m" && continue
-	find "$m" -mount \( "${prune[@]}" -newermt "$DATE" -print0 \) 2>/dev/null | ${RESTORECON} ${FORCEFLAG} ${DIGESTFLAG} ${VERBOSE} ${THREADS} "${exclude_args[@]}" "$@" -i -0 -f -
+	find "$m" -mount \( "${prune[@]}" -newermt "$DATE" -print0 \) 2>/dev/null | ${RESTORECON} ${FORCEFLAG} ${DIGESTFLAG} ${VERBOSE} ${THREADS} "${EXCLUDE_ARGS[@]}" "$@" -i -0 -f -
 	# Without pipefail this is restorecon's status. Keep the last
 	# failure so a later mount cannot reset it.
 	status=$?
@@ -243,11 +256,12 @@ newer() {
 # run restorecon on all files affected by the differences.
 #
 diff_filecontext() {
-EXCLUDEDIRS="`exclude_dirs_from_relabelling`"
+exclude_dirs_from_relabelling
 for i in /sys /proc /mnt /var/tmp /var/lib/BackupPC /home /root /tmp; do
-    [ -e $i ]  && EXCLUDEDIRS="${EXCLUDEDIRS} -e $i";
+    [ -e $i ]  && EXCLUDE_PATHS+=("$i")
 done
-LogExcluded
+LogExcludedPaths
+set_exclude_args
 
 if [ -f ${PREFC} -a -x /usr/bin/diff ]; then
 	TEMPFILE=`mktemp`
@@ -278,7 +292,7 @@ if [ -f ${PREFC} -a -x /usr/bin/diff ]; then
 		  esac;
 	       fi;
 	    done |
-	${RESTORECON} ${VERBOSE} ${EXCLUDEDIRS} ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} $* -i -R -f -;
+	${RESTORECON} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -i -R -f -;
 	rm -f ${TEMPFILE} ${PREFCTEMPFILE}
 fi
 }
@@ -297,11 +311,13 @@ umount_TMP_MOUNT() {
 	exit 130
 }
 
+# The arguments are passed on to setfiles.
 fix_labels_on_mountpoint() {
 	test -z ${TMP_MOUNT+x} && echo "Unable to find temporary directory!" && exit 1
 	mkdir -p "${TMP_MOUNT}${m}" || exit 1
 	mount --bind "${m}" "${TMP_MOUNT}${m}" || exit 1
-	${SETFILES} ${VERBOSE} ${EXCLUDEDIRS} ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} $* -q ${FC} -r "${TMP_MOUNT}" "${TMP_MOUNT}${m}"
+	escape_pattern "$m"
+	${SETFILES} ${VERBOSE} ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -q ${FC} -r "${TMP_MOUNT}" "${TMP_MOUNT}${ESCAPED_NAME}"
 	umount "${TMP_MOUNT}${m}" || exit 1
 	rm -rf "${TMP_MOUNT}" || echo "Error cleaning up."
 }
@@ -317,7 +333,7 @@ shift
 
 # [-B | -N time ]
 if [ -n "$BOOTTIME" ]; then
-	exclude_dirs_from_relabelling >/dev/null
+	exclude_dirs_from_relabelling
 	LogExcludedPaths
 	newer "$BOOTTIME" "$@"
 	return
@@ -325,46 +341,52 @@ fi
 
 # -C PREVIOUS_FILECONTEXT
 if [ "$RESTORE_MODE" == PREFC ]; then
-	diff_filecontext $*
+	diff_filecontext "$@"
 	return
 fi
 
 [ -x /usr/sbin/genhomedircon ] && /usr/sbin/genhomedircon
 
-EXCLUDEDIRS="`exclude_dirs_from_relabelling`"
-LogExcluded
+exclude_dirs_from_relabelling
+LogExcludedPaths
+set_exclude_args
 
 case "$RESTORE_MODE" in
     RPMFILES)
 	for i in `echo "$RPMFILES" | sed 's/,/ /g'`; do
-	    rpmlist $i | ${RESTORECON} ${VERBOSE} ${EXCLUDEDIRS} ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} $* -i -R -f -
+	    rpmlist $i | ${RESTORECON} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -i -R -f -
 	done
     ;;
     FILEPATH)
-	${RESTORECON} ${VERBOSE} ${EXCLUDEDIRS} ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} $* -R -- "$FILEPATH"
+	${RESTORECON} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -R -- "$FILEPATH"
     ;;
     *)
-	if [ -n "${FILESYSTEMSRW}" ]; then
+	if [ "${#FILESYSTEMSRW[@]}" -gt 0 ]; then
 	    LogReadOnly
-	    FILESYSTEMS_TO_RELABEL="`filesystems_to_relabel`"
-            if [ -z "${FILESYSTEMS_TO_RELABEL}" ]; then
+	    filesystems_to_relabel
+            if [ "${#FILESYSTEMS_TO_RELABEL[@]}" -eq 0 ]; then
                echo >&2 "fixfiles: No suitable file systems found"
             else
-            echo "${OPTION}ing `echo ${FILESYSTEMS_TO_RELABEL}`"
+            echo "${OPTION}ing ${FILESYSTEMS_TO_RELABEL[*]}"
 
 	    if [ -z "$BIND_MOUNT_FILESYSTEMS" ]; then
-	        ${SETFILES} ${VERBOSE} ${EXCLUDEDIRS} ${FORCEFLAG} ${DIGESTFLAG} $* -q ${THREADS} ${FC} ${FILESYSTEMS_TO_RELABEL}
+	        local -a mounts=()
+	        for m in "${FILESYSTEMS_TO_RELABEL[@]}"; do
+	            escape_pattern "$m"
+	            mounts+=("$ESCAPED_NAME")
+	        done
+	        ${SETFILES} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} "$@" -q ${THREADS} ${FC} "${mounts[@]}"
 	    else
 	        # we bind mount so we can fix the labels of files that have already been
 	        # mounted over
-	        for m in `echo $FILESYSTEMS_TO_RELABEL`; do
+	        for m in "${FILESYSTEMS_TO_RELABEL[@]}"; do
 	            TMP_MOUNT="$(mktemp -p /run -d fixfiles.XXXXXXXXXX)"
-	            export SETFILES VERBOSE EXCLUDEDIRS FORCEFLAG DIGESTFLAG THREADS FC TMP_MOUNT m
+	            export SETFILES VERBOSE FORCEFLAG DIGESTFLAG THREADS FC TMP_MOUNT m
 	            if type unshare &> /dev/null; then
-	                unshare -m bash -c "fix_labels_on_mountpoint $*" || exit $?
+	                unshare -m bash -c 'fix_labels_on_mountpoint "$@"' bash "${EXCLUDE_ARGS[@]}" "$@" || exit $?
 	            else
 	                trap umount_TMP_MOUNT EXIT
-	                fix_labels_on_mountpoint $*
+	                fix_labels_on_mountpoint "${EXCLUDE_ARGS[@]}" "$@"
 	                trap EXIT
 	            fi
 	        done;

@@ -12,4 +12,5 @@ all install relabel clean:
 	done
 
 test:
+	bash ./tests/test_fixfiles_exclude.sh
 	sh ./tests/test_fixfiles_onboot.sh

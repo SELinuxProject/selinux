@@ -40,7 +40,11 @@ jfs and btrfs file systems as long as they do not have a security context mount
 option.  You can use the \-R flag to use rpmpackages as an alternative.
 The file /etc/selinux/fixfiles_exclude_dirs (or
 /usr/lib/selinux/fixfiles_exclude_dirs if that does not exist) can
-contain a list of directories excluded from relabeling.
+contain a list of directories excluded from relabeling, one absolute
+pathname per line.  Blanks at the start and at the end of a line are
+ignored; add a slash after a name that does end with a blank.  Apart from
+that, the names are taken literally.  If a name leads through symbolic links,
+the directory that it leads to is excluded.
 .P
 .B fixfiles onboot
 will setup the machine to relabel on the next reboot.
