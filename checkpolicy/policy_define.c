@@ -1740,12 +1740,14 @@ oom:
 
 static void check_type_set(const type_set_t *set, uint32_t rule_flags)
 {
-	if (rule_flags & (RULE_SELF | RULE_NOTSELF))
+	if (rule_flags & RULE_SELF)
 		return;
 
 	if (ebitmap_is_empty(&set->types) && !ebitmap_is_empty(&set->negset) &&
 	    !(set->flags & TYPE_STAR)) {
-		if (set->flags & TYPE_COMP) {
+		if (rule_flags & RULE_NOTSELF) {
+			yywarn("type set has no positive types and matches all types except self, other exclusions are ignored");
+		} else if (set->flags & TYPE_COMP) {
 			yywarn("complemented type set has no positive types and matches all types");
 		} else {
 			yywarn("type set has no positive types and evaluates to the empty set");

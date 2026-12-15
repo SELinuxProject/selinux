@@ -9,6 +9,7 @@ trap 'rm -rf "$OUTDIR"' EXIT HUP INT TERM
 
 WARN_EMPTY="type set has no positive types and evaluates to the empty set"
 WARN_COMP="complemented type set has no positive types and matches all types"
+WARN_NOTSELF="type set has no positive types and matches all types except self, other exclusions are ignored"
 PASS=0
 
 write_conf() {
@@ -202,6 +203,14 @@ expect_conf_warn "neverallow complemented" 0 \
 	"neverallow ~{ -TYPE1 } self:CLASS1 ioctl;" "$WARN_COMP"
 expect_conf_warn "neverallowxperm source" 0 \
 	"neverallowxperm { -TYPE1 } self:CLASS1 ioctl 0x1;" "$WARN_EMPTY"
+expect_conf_warn "neverallow target -self with negset" 0 \
+	"neverallow TYPE1 { -self -TYPE2 }:CLASS1 ioctl;" "$WARN_NOTSELF"
+expect_conf_warn "neverallow target complemented self with negset" 0 \
+	"neverallow TYPE1 ~{ self -TYPE2 }:CLASS1 ioctl;" "$WARN_NOTSELF"
+expect_conf_warn "neverallowxperm target -self with negset" 0 \
+	"neverallowxperm TYPE1 { -self -TYPE2 }:CLASS1 ioctl 0x1;" "$WARN_NOTSELF"
+expect_conf_warn "neverallowxperm target complemented self with negset" 0 \
+	"neverallowxperm TYPE1 ~{ self -TYPE2 }:CLASS1 ioctl 0x1;" "$WARN_NOTSELF"
 expect_conf_warn "type_transition source" 0 \
 	"type_transition { -TYPE1 } TYPE2:CLASS1 TYPE1;" "$WARN_EMPTY"
 expect_conf_warn "filename type_transition source" 0 \
@@ -233,6 +242,8 @@ expect_conf_clean "neverallow -self" 0 \
 	"neverallow TYPE1 { -self }:CLASS1 ioctl;"
 expect_conf_clean "neverallow ~self" 0 \
 	"neverallow TYPE1 ~self:CLASS1 ioctl;"
+expect_conf_clean "neverallow attr -self with negset" 0 \
+	"neverallow TYPE1 { ATTR1 -self -TYPE2 }:CLASS1 ioctl;"
 expect_conf_clean "allow target self with negset" 0 \
 	"allow TYPE1 { self -TYPE2 }:CLASS1 PERM1;"
 expect_conf_clean "allow target negset with self" 0 \
@@ -241,14 +252,6 @@ expect_conf_clean "allowxperm target self with negset" 0 \
 	"allowxperm TYPE1 { self -TYPE2 }:CLASS1 ioctl 0x1;"
 expect_conf_clean "neverallow target self with negset" 0 \
 	"neverallow TYPE1 { self -TYPE2 }:CLASS1 ioctl;"
-expect_conf_clean "neverallow target -self with negset" 0 \
-	"neverallow TYPE1 { -self -TYPE2 }:CLASS1 ioctl;"
-expect_conf_clean "neverallow target complemented self with negset" 0 \
-	"neverallow TYPE1 ~{ self -TYPE2 }:CLASS1 ioctl;"
-expect_conf_clean "neverallowxperm target -self with negset" 0 \
-	"neverallowxperm TYPE1 { -self -TYPE2 }:CLASS1 ioctl 0x1;"
-expect_conf_clean "neverallowxperm target complemented self with negset" 0 \
-	"neverallowxperm TYPE1 ~{ self -TYPE2 }:CLASS1 ioctl 0x1;"
 expect_conf_clean "type_transition target self with negset" 0 \
 	"type_transition TYPE1 { self -TYPE2 }:CLASS1 TYPE1;"
 expect_conf_clean "filename type_transition target self with negset" 0 \
