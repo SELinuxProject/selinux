@@ -1,0 +1,368 @@
+/* SPDX-License-Identifier: CC0-1.0 */
+#define _GNU_SOURCE
+#undef NDEBUG
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdio_ext.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <selinux/label.h>
+#include <selinux/selinux.h>
+
+/*
+ * The .homedirs, .local, .subs and .subs_dist files that selabel_open()
+ * looks for by itself are optional: one that cannot be opened or read is
+ * reported and ignored.  A malformed or invalid entry in one of them is an
+ * error, and so is any failure of a file given with SELABEL_OPT_PATH.
+ *
+ * With SELABEL_OPT_DIGEST, which the default handle of selinux_restorecon()
+ * sets, each file is read a second time, which can fail after it was parsed.
+ */
+
+#define BASE "system_u:object_r:base_t:s0"
+#define LOCAL "system_u:object_r:local_t:s0"
+#define INVALID "system_u:object_r:invalid_t:s0"
+
+static int mmap_error;
+static unsigned int faults, warnings;
+static const char *compiler;
+
+void *__real_mmap(void *addr, size_t len, int prot, int flags, int fd,
+		  off_t offset);
+void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd,
+		  off_t offset);
+void *__wrap_mmap64(void *addr, size_t len, int prot, int flags, int fd,
+		    off_t offset);
+
+void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd,
+		  off_t offset)
+{
+	if (mmap_error) {
+		faults++;
+		errno = mmap_error;
+		return MAP_FAILED;
+	}
+	return __real_mmap(addr, len, prot, flags, fd, offset);
+}
+
+void *__wrap_mmap64(void *addr, size_t len, int prot, int flags, int fd,
+		    off_t offset)
+{
+	return __wrap_mmap(addr, len, prot, flags, fd, offset);
+}
+
+static enum { REREAD_OK, REREAD_FAILS, REREAD_SHORT } reread;
+static const char *reread_path;
+static size_t oom_size;
+static bool overflow;
+
+size_t __real_fread(void *ptr, size_t size, size_t n, FILE *fp);
+size_t __wrap_fread(void *ptr, size_t size, size_t n, FILE *fp);
+size_t __wrap___fread_chk(void *ptr, size_t len, size_t size, size_t n,
+			  FILE *fp);
+void *__real_realloc(void *ptr, size_t size);
+void *__wrap_realloc(void *ptr, size_t size);
+
+/* Only digest_add_specfile() reads items of one byte. */
+size_t __wrap_fread(void *ptr, size_t size, size_t n, FILE *fp)
+{
+	struct stat file, stream;
+	int fd;
+
+	if (reread != REREAD_OK && size == 1 && stat(reread_path, &file) == 0 &&
+	    fstat(fileno(fp), &stream) == 0 && file.st_dev == stream.st_dev &&
+	    file.st_ino == stream.st_ino) {
+		faults++;
+		__fpurge(fp);
+		if (reread == REREAD_SHORT) {
+			/* End of file is not an error, and sets no errno. */
+			assert(fseek(fp, 0, SEEK_END) == 0);
+			errno = 0;
+		} else {
+			fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+			assert(fd >= 0 && dup2(fd, fileno(fp)) >= 0);
+			assert(close(fd) == 0);
+		}
+	}
+	return __real_fread(ptr, size, n, fp);
+}
+
+size_t __wrap___fread_chk(void *ptr, size_t len, size_t size, size_t n,
+			  FILE *fp)
+{
+	(void)len;
+	return __wrap_fread(ptr, size, n, fp);
+}
+
+struct selabel_digest;
+int __real_digest_add_specfile(struct selabel_digest *digest, FILE *fp,
+			       const char *from_addr, size_t buf_len,
+			       const char *path);
+int __wrap_digest_add_specfile(struct selabel_digest *digest, FILE *fp,
+			       const char *from_addr, size_t buf_len,
+			       const char *path);
+
+int __wrap_digest_add_specfile(struct selabel_digest *digest, FILE *fp,
+			       const char *from_addr, size_t buf_len,
+			       const char *path)
+{
+	if (overflow && !strcmp(path, reread_path)) {
+		faults++;
+		errno = EOVERFLOW;
+		return -1;
+	}
+	return __real_digest_add_specfile(digest, fp, from_addr, buf_len, path);
+}
+
+void *__wrap_realloc(void *ptr, size_t size)
+{
+	if (oom_size && size == oom_size) {
+		faults++;
+		errno = ENOMEM;
+		return NULL;
+	}
+	return __real_realloc(ptr, size);
+}
+
+static const char *stat_path;
+static int stat_error;
+
+/* stat(2) may be redirected, depending on the size of off_t and time_t. */
+#define WRAP_STAT(name)                                       \
+	int __real_##name(const char *path, struct stat *sb); \
+	int __wrap_##name(const char *path, struct stat *sb); \
+	int __wrap_##name(const char *path, struct stat *sb)  \
+	{                                                     \
+		if (stat_error && !strcmp(path, stat_path)) { \
+			faults++;                             \
+			errno = stat_error;                   \
+			return -1;                            \
+		}                                             \
+		return __real_##name(path, sb);               \
+	}
+WRAP_STAT(stat)
+#ifdef __GLIBC__
+WRAP_STAT(stat64)
+#if defined(__USE_TIME64_REDIRECTS) ||                        \
+	(defined(__USE_TIME_BITS64) && defined(__TIMESIZE) && \
+	 __TIMESIZE == 32)
+WRAP_STAT(__stat64_time64)
+#endif
+#endif
+
+static int validate(char **context)
+{
+	if (strcmp(*context, INVALID) != 0)
+		return 0;
+	errno = EINVAL;
+	return -1;
+}
+
+static int __attribute__((format(printf, 2, 3)))
+log_callback(int type, const char *fmt, ...)
+{
+	(void)fmt;
+	if (type == SELINUX_WARNING)
+		warnings++;
+	return 0;
+}
+
+static void put(const char *path, const char *text)
+{
+	FILE *fp = fopen(path, "we");
+
+	assert(fp && fputs(text, fp) >= 0 && fclose(fp) == 0);
+}
+
+/* Replace path by path.bin. */
+static void compile(const char *path)
+{
+	pid_t pid = fork();
+	int status;
+
+	assert(pid >= 0);
+	if (!pid) {
+		execl(compiler, compiler, path, (char *)NULL);
+		_exit(127);
+	}
+	assert(waitpid(pid, &status, 0) == pid);
+	assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	assert(unlink(path) == 0);
+}
+
+enum problem {
+	NONE,
+	MODE, /* no permission to open the file */
+	STAT, /* the file cannot be looked up */
+	STAT_OOM, /* ... because memory ran out */
+	STAT_BIN, /* ... but there is a .bin */
+	MAP, /* a .bin that cannot be mapped */
+	MAP_OOM, /* ... because memory ran out */
+	MALFORMED,
+	BAD_CONTEXT,
+	REREAD, /* a read error when the file is read for the digest */
+	REREAD_TRUNCATED, /* ... or it has become shorter */
+	REREAD_OOM, /* ... or there is no memory for that */
+	REREAD_OVERFLOW, /* ... or there is too much to digest */
+};
+
+/*
+ * Open fc, with a problem in the file fc.suffix. That file is given with
+ * SELABEL_OPT_PATH as well if explicit.
+ */
+static void run_case(const char *suffix, enum problem problem, bool explicit,
+		     bool validating, int expected_errno)
+{
+	char dir[] = "/tmp/optional-files-XXXXXX";
+	char fc[64], file[96], bin[112];
+	const char *const base = "/probe\t" BASE "\n/other\t" LOCAL "\n";
+	const bool subs = !strncmp(suffix, "subs", 4);
+	const bool digest = problem >= REREAD;
+	bool ignored = problem == MODE || problem == STAT || problem == MAP ||
+		       problem == REREAD || problem == REREAD_TRUNCATED;
+	unsigned char *digest_value;
+	size_t digest_len, files;
+	char **names;
+	struct selinux_opt opts[] = {
+		{ SELABEL_OPT_PATH, fc },
+		{ SELABEL_OPT_PATH, explicit ? file : NULL },
+		{ SELABEL_OPT_VALIDATE, validating ? "1" : NULL },
+		{ SELABEL_OPT_DIGEST, digest ? "1" : NULL },
+	};
+	struct selabel_handle *handle;
+	char *context = NULL;
+	const char *text;
+
+	assert(mkdtemp(dir));
+	assert(snprintf(fc, sizeof(fc), "%s/fc", dir) > 0);
+	assert(snprintf(file, sizeof(file), "%s.%s", fc, suffix) > 0);
+	assert(snprintf(bin, sizeof(bin), "%s.bin", file) > 0);
+	put(fc, base);
+
+	if (subs)
+		text = problem == MALFORMED ? "/probe /other\n/a*b /c\n" :
+					      "/probe /other\n";
+	else if (problem == MALFORMED)
+		text = "/probe\t" LOCAL "\n/malformed\n";
+	else if (problem == BAD_CONTEXT)
+		text = "/probe\t" LOCAL "\n/x\t" INVALID "\n";
+	else
+		text = "/probe\t" LOCAL "\n";
+	put(file, text);
+	if (problem == MODE)
+		assert(chmod(file, 0) == 0);
+	if (problem == MAP || problem == MAP_OOM) {
+		compile(file);
+		mmap_error = problem == MAP ? EACCES : ENOMEM;
+	}
+
+	if (problem == STAT_BIN)
+		compile(file);
+	stat_path = file;
+	if (problem == STAT || problem == STAT_BIN)
+		stat_error = EIO;
+	if (problem == STAT_OOM)
+		stat_error = ENOMEM;
+
+	reread_path = file;
+	if (problem == REREAD)
+		reread = REREAD_FAILS;
+	if (problem == REREAD_TRUNCATED)
+		reread = REREAD_SHORT;
+	/* The substitutions are added to the digest first, the others last. */
+	if (problem == REREAD_OOM)
+		oom_size = strlen(text) + (subs ? 0 : strlen(base));
+	overflow = problem == REREAD_OVERFLOW;
+
+	faults = warnings = 0;
+	errno = 0;
+	handle = selabel_open(SELABEL_CTX_FILE, opts, 4);
+	assert((!mmap_error && !stat_error && !digest) || faults > 0);
+	mmap_error = stat_error = 0;
+	reread = REREAD_OK;
+	oom_size = 0;
+	overflow = false;
+	if (expected_errno) {
+		assert(!handle && errno == expected_errno);
+	} else {
+		assert(handle);
+		assert(warnings == (ignored ? 1 : 0));
+		assert(selabel_lookup_raw(handle, &context, "/probe",
+					  S_IFREG) == 0);
+		assert(!strcmp(context, ignored ? BASE : LOCAL));
+		freecon(context);
+		/* A file that is ignored is not in the digest either. */
+		if (digest) {
+			assert(selabel_digest(handle, &digest_value,
+					      &digest_len, &names,
+					      &files) == 0);
+			assert(files == 1 && !strcmp(names[0], fc));
+		}
+		selabel_close(handle);
+	}
+
+	assert(unlink(file) == 0 || errno == ENOENT);
+	assert(unlink(bin) == 0 || errno == ENOENT);
+	assert(unlink(fc) == 0 && rmdir(dir) == 0);
+}
+
+int main(int argc, char **argv)
+{
+	static const char *const suffixes[] = { "homedirs", "local", "subs",
+						"subs_dist" };
+	unsigned int cases = 0;
+
+	assert(argc == 2);
+	compiler = argv[1];
+	/* The permission cases need a caller that permissions apply to. */
+	if (geteuid() == 0)
+		assert(setuid(65534) == 0);
+	selinux_set_callback(SELINUX_CB_LOG, (union selinux_callback){
+						     .func_log = log_callback,
+					     });
+	selinux_set_callback(SELINUX_CB_VALIDATE,
+			     (union selinux_callback){
+				     .func_validate = validate,
+			     });
+
+	for (unsigned int v = 0; v < 2; v++) {
+		for (unsigned int i = 0; i < 4; i++) {
+			run_case(suffixes[i], NONE, false, v, 0);
+			run_case(suffixes[i], MODE, false, v, 0);
+			run_case(suffixes[i], MALFORMED, false, v, EINVAL);
+			run_case(suffixes[i], REREAD, false, v, 0);
+			run_case(suffixes[i], REREAD_OOM, false, v, ENOMEM);
+			run_case(suffixes[i], REREAD_TRUNCATED, false, v, 0);
+			run_case(suffixes[i], REREAD_OVERFLOW, false, v,
+				 EOVERFLOW);
+			cases += 7;
+			/* There is no .bin for the substitutions. */
+			if (i >= 2)
+				continue;
+			run_case(suffixes[i], MAP, false, v, 0);
+			run_case(suffixes[i], MAP_OOM, false, v, ENOMEM);
+			run_case(suffixes[i], STAT, false, v, 0);
+			run_case(suffixes[i], STAT_OOM, false, v, ENOMEM);
+			run_case(suffixes[i], STAT_BIN, false, v, 0);
+			run_case(suffixes[i], STAT, true, v, EIO);
+			run_case(suffixes[i], MODE, true, v, EACCES);
+			run_case(suffixes[i], MAP, true, v, EACCES);
+			cases += 8;
+		}
+	}
+	/* Only a handle that validates its entries looks at the contexts. */
+	run_case("homedirs", BAD_CONTEXT, false, true, EINVAL);
+	run_case("local", BAD_CONTEXT, false, true, EINVAL);
+	run_case("local", BAD_CONTEXT, false, false, 0);
+	cases += 3;
+
+	printf("Optional label files: %u cases passed.\n", cases);
+	return 0;
+}

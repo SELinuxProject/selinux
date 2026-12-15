@@ -23,6 +23,7 @@ test-restorecon-digest
 /test-precompiled-regex-anchoring
 /test-context-level
 /test-label-fallback
+/test-optional-files
 /test-avc-stale-locks
 /test-check-access-unknown
 /test-class-lookup-failure

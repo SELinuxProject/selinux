@@ -212,6 +212,35 @@ static int nodups_spec_node(const struct selabel_handle *rec,
 	return rc;
 }
 
+/* Results of processing a file_contexts file, see process_file() */
+enum file_result {
+	/* The file could not be opened or read. */
+	FILE_UNREADABLE = -2,
+	/* The file is malformed or invalid, or memory ran out. */
+	FILE_ERROR = -1,
+	FILE_OK = 0,
+	FILE_MISSING = 1,
+};
+
+/*
+ * The result for a file that cannot be opened or read, from errno. It does not
+ * depend on ferror(3): glibc 2.43 and later set the error indicator as well if
+ * getline(3) runs out of memory.
+ */
+static int read_failure(void)
+{
+	return errno == ENOMEM ? FILE_ERROR : FILE_UNREADABLE;
+}
+
+/*
+ * The result if digest_add_specfile() fails, from errno. Unless memory ran out
+ * or the digest input is too large, the file could not be read again in full.
+ */
+static int digest_failure(void)
+{
+	return errno == EOVERFLOW ? FILE_ERROR : read_failure();
+}
+
 FUZZ_EXTERN int process_text_file(FILE *fp, const char *prefix,
 				  struct selabel_handle *rec, const char *path,
 				  uint8_t inputno)
@@ -913,7 +942,7 @@ FUZZ_EXTERN int load_mmap(FILE *fp, const size_t len,
 	struct saved_data *data = rec->data;
 	struct spec_node *root = NULL;
 	struct context_array ctx_array = {};
-	int rc;
+	int rc, status = FILE_ERROR;
 	char *addr = NULL, *str_buf = NULL;
 	struct mmap_area *mmap_area = NULL;
 	uint64_t data_u64, num_specs;
@@ -926,8 +955,10 @@ FUZZ_EXTERN int load_mmap(FILE *fp, const size_t len,
 		goto err;
 
 	addr = mmap(NULL, len, PROT_READ, MAP_PRIVATE, fileno(fp), 0);
-	if (addr == MAP_FAILED)
+	if (addr == MAP_FAILED) {
+		status = read_failure();
 		goto err;
+	}
 
 	rc = madvise(addr, len, MADV_WILLNEED);
 	if (rc == -1)
@@ -1121,7 +1152,7 @@ err:
 		munmap(addr, len);
 	if (errno == 0)
 		errno = EINVAL;
-	return -1;
+	return status;
 }
 
 struct file_details {
@@ -1198,7 +1229,7 @@ static FILE *open_file(const char *path, const char *suffix, char *save_path,
 	int rc;
 	char stack_path[len];
 	struct file_details *found = NULL;
-	bool unreadable = false;
+	int error = ENOENT;
 
 	/*
 	 * Rolling append of suffix. Try to open with path.suffix then the
@@ -1224,14 +1255,20 @@ static FILE *open_file(const char *path, const char *suffix, char *save_path,
 
 		rc = stat(path, &fdetails[i].sb);
 		if (rc) {
-			unreadable |= errno == EACCES;
+			/*
+			 * Remember why a file that may exist cannot be used,
+			 * above all that memory ran out.
+			 */
+			if (error == ENOENT || errno == ENOMEM)
+				error = errno;
 			continue;
 		}
 
 		/* Choose by mtime only among siblings this caller can read. */
 		if (faccessat(AT_FDCWD, path, R_OK, AT_EACCESS) < 0 &&
 		    errno == EACCES) {
-			unreadable = true;
+			if (error == ENOENT)
+				error = EACCES;
 			continue;
 		}
 
@@ -1262,7 +1299,7 @@ static FILE *open_file(const char *path, const char *suffix, char *save_path,
 	}
 
 	if (!found) {
-		errno = unreadable ? EACCES : ENOENT;
+		errno = error;
 		return NULL;
 	}
 
@@ -1346,6 +1383,11 @@ static int publish_staged(struct saved_data *data, struct saved_data *staged)
 	return rc;
 }
 
+/*
+ * Load path.suffix or its .bin. Returns a file_result, with errno set unless
+ * it is FILE_OK. An error in the content of either file takes precedence over
+ * the other one being missing or unreadable.
+ */
 static int process_file(const char *path, const char *suffix,
 			struct selabel_handle *rec, const char *prefix,
 			struct selabel_digest *digest, uint8_t inputno)
@@ -1356,33 +1398,41 @@ static int process_file(const char *path, const char *suffix,
 	FILE *fp = NULL;
 	char found_path[PATH_MAX];
 	struct saved_data *data = rec->data;
+	int result = FILE_OK, error = 0;
 
 	/*
 	 * On the first pass open the newest modified file. If it fails to
 	 * process, then the second pass shall open the oldest file. If both
-	 * passes fail, then it's a fatal error. Each pass loads into an empty
+	 * passes fail, then so does the file. Each pass loads into an empty
 	 * tree of its own, so that a file that fails to process leaves no
 	 * entries behind.
 	 */
 	for (i = 0; i < 2; i++) {
 		struct saved_data staged = {};
 
+		errno = 0;
 		fp = open_file(path, suffix, found_path, sizeof(found_path),
 			       &sb, i > 0);
-		if (fp == NULL)
-			return -1;
-
-		rc = fcontext_is_binary(fp);
-		if (rc < 0) {
-			fclose_errno_safe(fp);
-			return -1;
+		if (fp == NULL) {
+			if (errno == ENOENT)
+				rc = FILE_MISSING;
+			else
+				rc = read_failure();
+			goto failed;
 		}
 
 		staged.root = calloc(1, sizeof(*staged.root));
 		if (!staged.root) {
-			fclose_errno_safe(fp);
-			return -1;
+			rc = FILE_ERROR;
+			goto failed;
 		}
+
+		rc = fcontext_is_binary(fp);
+		if (rc < 0) {
+			rc = read_failure();
+			goto failed;
+		}
+
 		rec->data = &staged;
 
 		if (rc == 2) {
@@ -1391,6 +1441,7 @@ static int process_file(const char *path, const char *suffix,
 				"%s:  Old compiled fcontext format, skipping\n",
 				found_path);
 			errno = EINVAL;
+			rc = FILE_ERROR;
 		} else if (rc == 1) {
 			rc = load_mmap(fp, sb.st_size, rec, found_path,
 				       inputno);
@@ -1401,18 +1452,34 @@ static int process_file(const char *path, const char *suffix,
 
 		rec->data = data;
 
-		if (!rc)
-			rc = digest_add_specfile(digest, fp, NULL, sb.st_size,
-						 found_path);
+		if (rc) {
+			if (ferror(fp))
+				rc = read_failure();
+			goto failed;
+		}
 
-		fclose_errno_safe(fp);
+		/* This reads the file again if a digest is wanted. */
+		rc = digest_add_specfile(digest, fp, NULL, sb.st_size,
+					 found_path);
+		if (!rc) {
+			fclose_errno_safe(fp);
+			return publish_staged(data, &staged) ? FILE_ERROR :
+							       FILE_OK;
+		}
 
-		if (!rc)
-			return publish_staged(data, &staged);
-
+		rc = digest_failure();
+failed:
+		if (result == FILE_OK || rc == FILE_ERROR) {
+			result = rc;
+			error = errno;
+		}
+		if (fp)
+			fclose_errno_safe(fp);
 		discard_staged(&staged);
 	}
-	return -1;
+
+	errno = error ? error : EINVAL;
+	return result;
 }
 
 static void selabel_subs_fini(struct selabel_sub *subs, uint32_t num)
@@ -1515,8 +1582,17 @@ static int selabel_subs_init(const char *path, struct selabel_digest *digest,
 
 	cfg = fopen(path, "re");
 	if (!cfg) {
-		/* If the file does not exist, it is not fatal */
-		return (errno == ENOENT) ? 0 : -1;
+		/*
+		 * The file is optional: it is not fatal if it does not exist
+		 * or cannot be opened.
+		 */
+		if (errno == ENOMEM)
+			return -1;
+		if (errno != ENOENT)
+			selinux_log(SELINUX_WARNING,
+				    "%s:  cannot be read, ignoring it:  %m\n",
+				    path);
+		return 0;
 	}
 
 	while (fgets_unlocked(buf, sizeof(buf), cfg)) {
@@ -1611,12 +1687,19 @@ static int selabel_subs_init(const char *path, struct selabel_digest *digest,
 		dst_cpy = NULL;
 	}
 
-	rc = fstat(fileno(cfg), &sb);
-	if (rc < 0)
-		goto err;
+	/* Do not use a part of the substitutions. */
+	if (ferror(cfg))
+		goto unreadable;
 
-	if (digest_add_specfile(digest, cfg, NULL, sb.st_size, path) < 0)
-		goto err;
+	if (fstat(fileno(cfg), &sb) < 0)
+		goto unreadable;
+
+	/* This reads the file again if a digest is wanted. */
+	if (digest_add_specfile(digest, cfg, NULL, sb.st_size, path) < 0) {
+		if (digest_failure() == FILE_ERROR)
+			goto err;
+		goto unreadable;
+	}
 
 	/* LIFO order for backward compatibility */
 	for (uint32_t i = 0; i < tmp_num / 2; i++) {
@@ -1635,7 +1718,16 @@ static int selabel_subs_init(const char *path, struct selabel_digest *digest,
 
 	return 0;
 
+unreadable:
+	if (read_failure() == FILE_UNREADABLE) {
+		selinux_log(SELINUX_WARNING,
+			    "%s:  cannot be read, ignoring it:  %m\n", path);
+		rc = 0;
+		goto out;
+	}
 err:
+	rc = -1;
+out:
 	free(dst_cpy);
 	free(src_cpy);
 	for (uint32_t i = 0; i < tmp_num; i++) {
@@ -1644,7 +1736,7 @@ err:
 	}
 	free(tmp);
 	fclose_errno_safe(cfg);
-	return -1;
+	return rc;
 }
 #endif
 
@@ -1924,8 +2016,10 @@ static int init(struct selabel_handle *rec, const struct selinux_opt *opts,
 	for (i = 0; i < num_required_paths; i++) {
 		status = process_file(rec->spec_files[i], NULL, rec, prefix,
 				      rec->digest, i);
-		if (status)
+		if (status) {
+			status = -1;
 			goto finish;
+		}
 	}
 
 	/*
@@ -1943,10 +2037,15 @@ static int init(struct selabel_handle *rec, const struct selinux_opt *opts,
 	 * Process each optional input file.
 	 */
 	for (i = 0; i < num_optional_paths; i++) {
-		status = process_file(rec->spec_files[num_required_paths + i],
-				      NULL, rec, prefix, rec->digest,
+		const char *path = rec->spec_files[num_required_paths + i];
+
+		status = process_file(path, NULL, rec, prefix, rec->digest,
 				      num_required_paths + i);
-		if (status && errno != ENOENT)
+		if (status == FILE_UNREADABLE)
+			COMPAT_LOG(SELINUX_WARNING,
+				   "%s:  cannot be read, ignoring it:  %m\n",
+				   path);
+		else if (status == FILE_ERROR)
 			goto finish;
 	}
 

@@ -306,8 +306,12 @@ int digest_add_specfile(struct selabel_digest *digest, FILE *fp,
 			goto err;
 
 		if (fread(digest->hashbuf + digest->hashbuf_size, 1, buf_len,
-			  fp) != buf_len)
+			  fp) != buf_len) {
+			/* The file was truncated after buf_len was taken. */
+			if (!ferror(fp))
+				errno = EIO;
 			goto err;
+		}
 
 	} else if (from_addr)
 		memcpy(digest->hashbuf + digest->hashbuf_size, from_addr,
