@@ -34,6 +34,7 @@
 #include "test-cil-blockabstract.h"
 #include "test-cil.h"
 #include "test-permissive.h"
+#include "test-mls-cats.h"
 
 #include <CUnit/Basic.h>
 #include <CUnit/Console.h>
@@ -92,6 +93,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_blockabstract);
 	DECLARE_SUITE(cil);
 	DECLARE_SUITE(permissive);
+	DECLARE_SUITE(mls_cats);
 
 	if (verbose)
 		CU_basic_set_mode(CU_BRM_VERBOSE);

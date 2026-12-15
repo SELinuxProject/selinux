@@ -55,6 +55,7 @@
 #include "debug.h"
 #include "mls.h"
 #include "policydb_validate.h"
+#include "policydb_internal.h"
 
 #define POLICYDB_TARGET_SZ ARRAY_SIZE(policydb_target_strings)
 const char *const policydb_target_strings[] = { POLICYDB_STRING,
@@ -1748,7 +1749,7 @@ static int mls_read_semantic_range_helper(mls_semantic_range_t *r,
 	return rc;
 }
 
-static int mls_level_to_semantic(mls_level_t *l, mls_semantic_level_t *sl)
+int mls_level_to_semantic(mls_level_t *l, mls_semantic_level_t *sl)
 {
 	unsigned int i;
 	ebitmap_node_t *cnode;
@@ -1756,33 +1757,31 @@ static int mls_level_to_semantic(mls_level_t *l, mls_semantic_level_t *sl)
 
 	mls_semantic_level_init(sl);
 	sl->sens = l->sens;
-	ebitmap_for_each_bit(&l->cat, cnode, i) {
-		if (ebitmap_node_get_bit(cnode, i)) {
-			if (open_cat)
-				continue;
-			open_cat = (mls_semantic_cat_t *)malloc(
-				sizeof(mls_semantic_cat_t));
-			if (!open_cat)
-				return -1;
-
-			mls_semantic_cat_init(open_cat);
-			open_cat->low = i + 1;
-			open_cat->next = sl->cat;
-			sl->cat = open_cat;
-		} else {
-			if (!open_cat)
-				continue;
-			open_cat->high = i;
-			open_cat = NULL;
+	ebitmap_for_each_positive_bit(&l->cat, cnode, i) {
+		/*
+		 * Extend the open range only if this category is adjacent;
+		 * a gap of a whole ebitmap node has no clear bit to visit.
+		 */
+		if (open_cat && open_cat->high == i) {
+			open_cat->high = i + 1;
+			continue;
 		}
+		open_cat = (mls_semantic_cat_t *)malloc(
+			sizeof(mls_semantic_cat_t));
+		if (!open_cat)
+			return -1;
+
+		mls_semantic_cat_init(open_cat);
+		open_cat->low = i + 1;
+		open_cat->high = i + 1;
+		open_cat->next = sl->cat;
+		sl->cat = open_cat;
 	}
-	if (open_cat)
-		open_cat->high = i;
 
 	return 0;
 }
 
-static int mls_range_to_semantic(mls_range_t *r, mls_semantic_range_t *sr)
+int mls_range_to_semantic(mls_range_t *r, mls_semantic_range_t *sr)
 {
 	if (mls_level_to_semantic(&r->level[0], &sr->level[0]))
 		return -1;
