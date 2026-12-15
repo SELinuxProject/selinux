@@ -17,6 +17,7 @@
 #define TCON "system_u:object_r:etc_t:s0"
 
 int __wrap_is_selinux_enabled(void);
+int __wrap_getprevcon_raw(char **con);
 int __wrap_avc_netlink_open(int blocking);
 int __wrap_avc_netlink_check_nb(void);
 
@@ -26,6 +27,12 @@ static unsigned cases;
 int __wrap_is_selinux_enabled(void)
 {
 	return 1;
+}
+
+int __wrap_getprevcon_raw(char **con)
+{
+	*con = strdup(SCON);
+	return *con ? 0 : -1;
 }
 
 /* A netlink socket on which every notification is lost. */
@@ -173,6 +180,18 @@ static void lost_notification(void)
 	expect_unknown(0);
 }
 
+/* The policy has no passwd class. */
+static void passwd_access(void)
+{
+	set_mode(1);
+	assert(selinux_check_passwd_access(1) == -1);
+	set_mode(0);
+	assert(selinux_check_passwd_access(1) == 0);
+	set_mode(1);
+	set_deny_unknown(0);
+	assert(selinux_check_passwd_access(1) == 0);
+}
+
 static int rm(const char *path, const struct stat *sb, int flag,
 	      struct FTW *ftw)
 {
@@ -214,6 +233,7 @@ int main(void)
 	run(fixed_permissive);
 	run(open_again);
 	run(lost_notification);
+	run(passwd_access);
 
 	assert(nftw(root, rm, 8, FTW_DEPTH | FTW_PHYS) == 0);
 	printf("unknown classes and permissions: %u cases passed\n", cases);
