@@ -531,6 +531,18 @@ static int write_file(semanage_handle_t *sh, const char *filename,
 	return 0;
 }
 
+/*
+ * Empty the baseline that a commit without re-linking starts from, when the
+ * modules have no entries for it. An old one would bring back its entries.
+ */
+static int clear_linked_file(semanage_handle_t *sh,
+			     enum semanage_sandbox_defs file)
+{
+	const char *path = semanage_path(SEMANAGE_TMP, file);
+
+	return path ? write_file(sh, path, "", 0) : -1;
+}
+
 static int semanage_direct_update_user_extra(semanage_handle_t *sh,
 					     cil_db_t *cildb)
 {
@@ -578,6 +590,10 @@ static int semanage_direct_update_user_extra(semanage_handle_t *sh,
 		pusers_extra->dtable->drop_cache(pusers_extra->dbase);
 
 	} else {
+		retval = clear_linked_file(sh, SEMANAGE_USERS_EXTRA_LINKED);
+		if (retval < 0)
+			goto cleanup;
+
 		retval = pusers_extra->dtable->clear(sh, pusers_extra->dbase);
 	}
 
@@ -632,6 +648,10 @@ static int semanage_direct_update_seuser(semanage_handle_t *sh, cil_db_t *cildb)
 
 		pseusers->dtable->drop_cache(pseusers->dbase);
 	} else {
+		retval = clear_linked_file(sh, SEMANAGE_SEUSERS_LINKED);
+		if (retval < 0)
+			goto cleanup;
+
 		retval = pseusers->dtable->clear(sh, pseusers->dbase);
 	}
 
