@@ -21,3 +21,4 @@ test-restorecon-digest
 /test-regex-context-lifetime
 /test-context-level
 /test-avc-stale-locks
+/test-check-access-unknown
