@@ -20,5 +20,6 @@ test-restorecon-digest
 /test-descendant-oom
 /test-regex-context-lifetime
 /test-context-level
+/test-label-fallback
 /test-avc-stale-locks
 /test-check-access-unknown

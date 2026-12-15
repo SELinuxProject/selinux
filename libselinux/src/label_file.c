@@ -234,15 +234,13 @@ out:
 	return rc;
 }
 
-static int merge_mmap_spec_nodes(struct spec_node *restrict dest,
-				 struct spec_node *restrict source)
+static int merge_spec_nodes(struct spec_node *restrict dest,
+			    struct spec_node *restrict source)
 {
 	/* Nodes should have the same stem */
 	assert((dest->stem == NULL && source->stem == NULL) ||
 	       (dest->stem && source->stem && dest->stem_len &&
 		source->stem_len && strcmp(dest->stem, source->stem) == 0));
-	/* Source should be loaded from mmap, so we can assume its data is sorted */
-	assert(source->from_mmap);
 
 	/*
 	 * Merge literal specs
@@ -274,6 +272,8 @@ static int merge_mmap_spec_nodes(struct spec_node *restrict dest,
 			/* Cleanup moved source */
 			for (uint32_t i = 0; i < source->literal_specs_num;
 			     i++) {
+				source->literal_specs[i].regex_str = NULL;
+				source->literal_specs[i].literal_match = NULL;
 				source->literal_specs[i].lr.ctx_raw = NULL;
 				source->literal_specs[i].lr.ctx_trans = NULL;
 			}
@@ -318,6 +318,7 @@ static int merge_mmap_spec_nodes(struct spec_node *restrict dest,
 
 			/* Cleanup moved source */
 			for (uint32_t i = 0; i < source->regex_specs_num; i++) {
+				source->regex_specs[i].regex_str = NULL;
 				source->regex_specs[i].lr.ctx_raw = NULL;
 				source->regex_specs[i].lr.ctx_trans = NULL;
 				source->regex_specs[i].regex = NULL;
@@ -355,9 +356,13 @@ static int merge_mmap_spec_nodes(struct spec_node *restrict dest,
 			if (!new_children)
 				return -1;
 
-			/* Since source is loaded from mmap its child nodes are sorted */
 			qsort(dest->children, dest->children_num,
 			      sizeof(struct spec_node), compare_spec_node);
+			/* The child nodes of a node loaded from mmap are sorted */
+			if (!source->from_mmap)
+				qsort(source->children, source->children_num,
+				      sizeof(struct spec_node),
+				      compare_spec_node);
 
 			for (iter_dest = 0, iter_source = 0,
 			    new_children_num = 0;
@@ -374,8 +379,8 @@ static int merge_mmap_spec_nodes(struct spec_node *restrict dest,
 				if (r == 0) {
 					int rc;
 
-					rc = merge_mmap_spec_nodes(
-						child_dest, child_source);
+					rc = merge_spec_nodes(child_dest,
+							      child_source);
 					if (rc) {
 						free(new_children);
 						return rc;
@@ -1088,7 +1093,7 @@ end_arch_check:
 		data->root = root;
 		root = NULL;
 	} else {
-		rc = merge_mmap_spec_nodes(data->root, root);
+		rc = merge_spec_nodes(data->root, root);
 		if (rc)
 			goto err;
 
@@ -1277,6 +1282,70 @@ static FILE *open_file(const char *path, const char *suffix, char *save_path,
 	return fp;
 }
 
+static void free_mmap_areas(struct mmap_area *area)
+{
+	while (area) {
+		struct mmap_area *next = area->next;
+
+		munmap(area->addr, area->len);
+		free(area);
+		area = next;
+	}
+}
+
+/* Free the entries of a file that have not been published. */
+static void discard_staged(struct saved_data *staged)
+{
+	int saved_errno = errno;
+
+	if (staged->root) {
+		free_spec_node(staged->root);
+		free(staged->root);
+	}
+	free_mmap_areas(staged->mmap_areas);
+	*staged = (struct saved_data){};
+	errno = saved_errno;
+}
+
+/*
+ * Move the entries of a completely loaded file into the handle. On failure
+ * some of them might have been moved, so the handle must not be used.
+ */
+static int publish_staged(struct saved_data *data, struct saved_data *staged)
+{
+	uint64_t num_specs;
+	struct mmap_area **tail;
+	int rc = 0;
+
+	if (__builtin_add_overflow(data->num_specs, staged->num_specs,
+				   &num_specs)) {
+		discard_staged(staged);
+		errno = EOVERFLOW;
+		return -1;
+	}
+
+	/* Entries of either tree may point into these from here on. */
+	for (tail = &staged->mmap_areas; *tail; tail = &(*tail)->next)
+		;
+	*tail = data->mmap_areas;
+	data->mmap_areas = staged->mmap_areas;
+	staged->mmap_areas = NULL;
+
+	if (data->num_specs == 0) {
+		struct spec_node *root = data->root;
+
+		data->root = staged->root;
+		staged->root = root;
+	} else {
+		rc = merge_spec_nodes(data->root, staged->root);
+	}
+	if (!rc)
+		data->num_specs = num_specs;
+
+	discard_staged(staged);
+	return rc;
+}
+
 static int process_file(const char *path, const char *suffix,
 			struct selabel_handle *rec, const char *prefix,
 			struct selabel_digest *digest, uint8_t inputno)
@@ -1286,13 +1355,18 @@ static int process_file(const char *path, const char *suffix,
 	struct stat sb;
 	FILE *fp = NULL;
 	char found_path[PATH_MAX];
+	struct saved_data *data = rec->data;
 
 	/*
 	 * On the first pass open the newest modified file. If it fails to
 	 * process, then the second pass shall open the oldest file. If both
-	 * passes fail, then it's a fatal error.
+	 * passes fail, then it's a fatal error. Each pass loads into an empty
+	 * tree of its own, so that a file that fails to process leaves no
+	 * entries behind.
 	 */
 	for (i = 0; i < 2; i++) {
+		struct saved_data staged = {};
+
 		fp = open_file(path, suffix, found_path, sizeof(found_path),
 			       &sb, i > 0);
 		if (fp == NULL)
@@ -1303,6 +1377,13 @@ static int process_file(const char *path, const char *suffix,
 			fclose_errno_safe(fp);
 			return -1;
 		}
+
+		staged.root = calloc(1, sizeof(*staged.root));
+		if (!staged.root) {
+			fclose_errno_safe(fp);
+			return -1;
+		}
+		rec->data = &staged;
 
 		if (rc == 2) {
 			COMPAT_LOG(
@@ -1318,6 +1399,8 @@ static int process_file(const char *path, const char *suffix,
 					       inputno);
 		}
 
+		rec->data = data;
+
 		if (!rc)
 			rc = digest_add_specfile(digest, fp, NULL, sb.st_size,
 						 found_path);
@@ -1325,7 +1408,9 @@ static int process_file(const char *path, const char *suffix,
 		fclose_errno_safe(fp);
 
 		if (!rc)
-			return 0;
+			return publish_staged(data, &staged);
+
+		discard_staged(&staged);
 	}
 	return -1;
 }
@@ -1886,7 +1971,6 @@ finish:
 static void closef(struct selabel_handle *rec)
 {
 	struct saved_data *data = (struct saved_data *)rec->data;
-	struct mmap_area *area, *last_area;
 
 	if (!data)
 		return;
@@ -1897,13 +1981,7 @@ static void closef(struct selabel_handle *rec)
 	free_spec_node(data->root);
 	free(data->root);
 
-	area = data->mmap_areas;
-	while (area) {
-		munmap(area->addr, area->len);
-		last_area = area;
-		area = area->next;
-		free(last_area);
-	}
+	free_mmap_areas(data->mmap_areas);
 	free(data);
 	rec->data = NULL;
 }

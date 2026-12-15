@@ -103,9 +103,10 @@ static void run_case(const char *compiler, bool regex, bool nested,
 	fail_at = persistent ? 2 : failure;
 	struct selinux_opt opt = { SELABEL_OPT_PATH, base };
 	struct selabel_handle *handle = selabel_open(SELABEL_CTX_FILE, &opt, 1);
-	assert(faults == (failure ? (persistent && !keep_text ? 2 : 1) : 0));
-	if (persistent && !keep_text)
-		assert(handle == NULL);
+	/* A merge that failed might have moved entries: no second attempt. */
+	assert(faults == (failure ? 1 : 0));
+	if (failure)
+		assert(handle == NULL && errno == ENOMEM);
 	else
 		check_handle(handle, prefix);
 	fail_at = 0;
