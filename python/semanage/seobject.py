@@ -533,27 +533,13 @@ class permissiveRecords(semanageRecords):
 
 class loginRecords(semanageRecords):
 
-    def __init__(self, args = None):
-        semanageRecords.__init__(self, args)
-        self.oldsename = None
-        self.oldserange = None
-        self.sename = None
-        self.serange = None
-
     def __add(self, name, sename, serange):
-        rec, self.oldsename, self.oldserange = selinux.getseuserbyname(name)
         if sename == "":
             sename = "user_u"
 
-        userrec = seluserRecords(self.args)
-        range, (rc, oldserole) = userrec.get(self.oldsename)
-        range, (rc, serole) = userrec.get(sename)
-
-        if is_mls_enabled == 1:
-            if serange != "":
-                serange = untranslate(serange)
-            else:
-                serange = range
+        # Without a range, libsemanage uses the range of the SELinux user
+        if is_mls_enabled == 1 and serange != "":
+            serange = untranslate(serange)
 
         (rc, k) = semanage_seuser_key_create(self.sh, name)
         if rc < 0:
@@ -621,22 +607,8 @@ class loginRecords(semanageRecords):
         return exists
 
     def __modify(self, name, sename="", serange=""):
-        rec, self.oldsename, self.oldserange = selinux.getseuserbyname(name)
         if sename == "" and serange == "":
             raise ValueError(_("Requires seuser or serange"))
-
-        userrec = seluserRecords(self.args)
-        range, (rc, oldserole) = userrec.get(self.oldsename)
-
-        if sename != "":
-            range, (rc, serole) = userrec.get(sename)
-        else:
-            serole = oldserole
-
-        if serange != "":
-            self.serange = serange
-        else:
-            self.serange = range
 
         (rc, k) = semanage_seuser_key_create(self.sh, name)
         if rc < 0:
@@ -652,16 +624,11 @@ class loginRecords(semanageRecords):
         if rc < 0:
             raise ValueError(_("Could not query seuser for %s") % name)
 
-        self.oldserange = semanage_seuser_get_mlsrange(u)
-        self.oldsename = semanage_seuser_get_sename(u)
         if (is_mls_enabled == 1) and (serange != ""):
             semanage_seuser_set_mlsrange(self.sh, u, untranslate(serange))
 
         if sename != "":
             semanage_seuser_set_sename(self.sh, u, sename)
-            self.sename = sename
-        else:
-            self.sename = self.oldsename
 
         rc = semanage_seuser_modify_local(self.sh, k, u)
         if rc < 0:
@@ -679,10 +646,6 @@ class loginRecords(semanageRecords):
             raise error
 
     def __delete(self, name):
-        rec, self.oldsename, self.oldserange = selinux.getseuserbyname(name)
-        userrec = seluserRecords(self.args)
-        range, (rc, oldserole) = userrec.get(self.oldsename)
-
         (rc, k) = semanage_seuser_key_create(self.sh, name)
         if rc < 0:
             raise ValueError(_("Could not create a key for %s") % name)
@@ -704,9 +667,6 @@ class loginRecords(semanageRecords):
             raise ValueError(_("Could not delete login mapping for %s") % name)
 
         semanage_seuser_key_free(k)
-
-        rec, self.sename, self.serange = selinux.getseuserbyname("__default__")
-        range, (rc, serole) = userrec.get(self.sename)
 
     def delete(self, name):
         try:
