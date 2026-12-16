@@ -48,6 +48,13 @@ include the following:
 .TP
 .B AVC_OPT_SETENFORCE
 This option forces the userspace AVC into enforcing mode if the option value is non-NULL; permissive mode otherwise.  The system enforcing mode will be ignored.
+
+If the option switches a userspace AVC that is already running to enforcing mode, the cache is flushed.  If a callback for
+.B AVC_CALLBACK_RESET
+fails then (see
+.BR avc_add_callback (3)),
+.BR avc_open ()
+fails as well, but the mode is enforcing nevertheless.  Until a flush succeeds, each further call that leaves the mode enforcing flushes the cache again and calls all callbacks for it.
 .
 .SH "KERNEL STATUS PAGE"
 Linux kernel version 2.6.37 supports the SELinux kernel status page, enabling userspace applications to

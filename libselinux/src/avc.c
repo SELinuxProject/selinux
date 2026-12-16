@@ -259,6 +259,9 @@ err_locks:
 
 int avc_open(const struct selinux_opt *opts, unsigned nopts)
 {
+	const int was_enforcing = avc_enforcing;
+	int rc, errsave;
+
 	/* A running AVC keeps its mode unless the options change it. */
 	if (!avc_running)
 		avc_setenforce = 0;
@@ -271,6 +274,22 @@ int avc_open(const struct selinux_opt *opts, unsigned nopts)
 			avc_enforcing = !!opts[nopts].value;
 			break;
 		}
+	}
+
+	/*
+	 * Permissive mode adds what it allows to the cached decisions. If a
+	 * callback for the reset fails, the mode is enforcing nevertheless:
+	 * do not report success before a reset has succeeded.
+	 */
+	if (avc_running && avc_enforcing &&
+	    (!was_enforcing || avc_reset_pending) &&
+	    (rc = avc_ss_reset(0)) < 0) {
+		errsave = errno;
+		avc_log(SELINUX_ERROR,
+			"%s:  cache reset returned %d (errno %d)\n", avc_prefix,
+			rc, errno);
+		errno = errsave;
+		return rc;
 	}
 
 	return avc_init_internal("avc", NULL, NULL, NULL, NULL);
@@ -569,6 +588,7 @@ int avc_reset(void)
 			}
 		}
 	}
+	avc_reset_pending = rc < 0;
 	errno = errsave;
 	return rc;
 }
@@ -611,6 +631,7 @@ void avc_destroy(void)
 	avc_lock = NULL;
 	avc_log_lock = NULL;
 	avc_free(avc_audit_buf);
+	avc_reset_pending = 0;
 	avc_running = 0;
 }
 

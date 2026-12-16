@@ -20,9 +20,13 @@ int __wrap_is_selinux_enabled(void);
 int __wrap_getprevcon_raw(char **con);
 int __wrap_avc_netlink_open(int blocking);
 int __wrap_avc_netlink_check_nb(void);
+int __wrap_security_compute_av_flags_raw(const char *scon, const char *tcon,
+					 security_class_t tclass,
+					 access_vector_t requested,
+					 struct av_decision *avd);
 
 static char root[] = "/tmp/check-access-unknown-XXXXXX";
-static unsigned cases;
+static unsigned cases, decisions;
 
 int __wrap_is_selinux_enabled(void)
 {
@@ -44,6 +48,23 @@ int __wrap_avc_netlink_open(int blocking)
 
 int __wrap_avc_netlink_check_nb(void)
 {
+	return 0;
+}
+
+/* The policy allows nothing. */
+int __wrap_security_compute_av_flags_raw(const char *scon, const char *tcon,
+					 security_class_t tclass,
+					 access_vector_t requested,
+					 struct av_decision *avd)
+{
+	(void)scon;
+	(void)tcon;
+	(void)tclass;
+	(void)requested;
+	memset(avd, 0, sizeof(*avd));
+	avd->decided = ~0U;
+	avd->auditdeny = ~0U;
+	decisions++;
 	return 0;
 }
 
@@ -164,6 +185,118 @@ static void open_again(void)
 	expect_unknown(0);
 }
 
+/* Check a known permission, which takes this many decisions in total. */
+static void expect_known(int allowed, unsigned total)
+{
+	errno = 0;
+	assert(selinux_check_access(SCON, TCON, "service", "start", NULL) ==
+	       (allowed ? 0 : -1));
+	assert(allowed || errno == EACCES);
+	assert(decisions == total);
+}
+
+/* What permissive mode allowed is not allowed once the mode is enforcing. */
+static void open_again_cached(void)
+{
+	set_mode(1);
+	open_avc(NULL);
+	expect_known(1, 1);
+	expect_known(1, 1);
+	/* The cache is only flushed if the mode becomes enforcing. */
+	assert(avc_open(NULL, 0) == 0);
+	expect_known(1, 1);
+	open_avc("1");
+	expect_known(0, 2);
+	open_avc("1");
+	expect_known(0, 2);
+	open_avc(NULL);
+	expect_known(1, 2);
+
+	/* Likewise if the permissive mode was the one of the system. */
+	avc_destroy();
+	set_mode(0);
+	assert(avc_open(NULL, 0) == 0);
+	expect_known(1, 3);
+	open_avc("1");
+	expect_known(0, 4);
+}
+
+static int callback_error;
+static unsigned callbacks;
+
+static int reset_callback(uint32_t event, security_id_t ssid,
+			  security_id_t tsid, security_class_t tclass,
+			  access_vector_t perms, access_vector_t *out_retained)
+{
+	(void)ssid;
+	(void)tsid;
+	(void)tclass;
+	(void)perms;
+	(void)out_retained;
+	assert(event == AVC_CALLBACK_RESET);
+	callbacks++;
+	errno = callback_error;
+	return callback_error ? -1 : 0;
+}
+
+static void add_reset_callback(void)
+{
+	assert(avc_add_callback(reset_callback, AVC_CALLBACK_RESET, SECSID_WILD,
+				SECSID_WILD, 0, 0) == 0);
+}
+
+/* Open a running AVC with nopts options, with this many callbacks in total. */
+static void expect_open(const char *enforcing, unsigned nopts, int error,
+			unsigned total)
+{
+	const struct selinux_opt opt = { AVC_OPT_SETENFORCE, enforcing };
+
+	errno = 0;
+	assert(avc_open(&opt, nopts) == (error ? -1 : 0));
+	assert(!error || errno == error);
+	assert(callbacks == total);
+}
+
+/* A reset for which a callback failed is repeated until it succeeds. */
+static void open_again_callback_fails(void)
+{
+	set_mode(1);
+	open_avc(NULL);
+	add_reset_callback();
+	expect_known(1, 1);
+
+	callback_error = EIO;
+	expect_open("1", 1, EIO, 1);
+	expect_open("1", 1, EIO, 2);
+	expect_open(NULL, 0, EIO, 3);
+	/* The mode is enforcing even so. */
+	expect_known(0, 2);
+	callback_error = 0;
+	expect_open("1", 1, 0, 4);
+	expect_open("1", 1, 0, 4);
+	expect_open(NULL, 0, 0, 4);
+
+	/* Permissive mode does not need the reset, but does not cancel it. */
+	expect_open(NULL, 1, 0, 4);
+	callback_error = EIO;
+	expect_open("1", 1, EIO, 5);
+	expect_open(NULL, 1, 0, 5);
+	expect_open("1", 1, EIO, 6);
+	callback_error = 0;
+	/* Any other reset that succeeds will do. */
+	assert(avc_reset() == 0 && callbacks == 7);
+	expect_open("1", 1, 0, 7);
+
+	/* A new AVC has no callbacks and nothing to repeat. */
+	expect_open(NULL, 1, 0, 7);
+	callback_error = EIO;
+	expect_open("1", 1, EIO, 8);
+	avc_destroy();
+	expect_open("1", 1, 0, 8);
+	add_reset_callback();
+	expect_open("1", 1, 0, 8);
+}
+
 /* Without a status page the mode must not depend on notifications. */
 static void lost_notification(void)
 {
@@ -232,6 +365,8 @@ int main(void)
 	run(fixed_enforcing);
 	run(fixed_permissive);
 	run(open_again);
+	run(open_again_cached);
+	run(open_again_callback_fails);
 	run(lost_notification);
 	run(passwd_access);
 

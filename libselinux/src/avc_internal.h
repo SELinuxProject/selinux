@@ -72,6 +72,8 @@ extern char avc_prefix[AVC_PREFIX_SIZE];
 extern int avc_running;
 extern int avc_enforcing;
 extern int avc_setenforce;
+/* a callback for the last cache reset failed */
+extern int avc_reset_pending;
 
 /* user-supplied callback interface for avc */
 static inline void *avc_malloc(size_t size)
