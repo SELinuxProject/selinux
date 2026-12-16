@@ -19,6 +19,8 @@ appended (where \fIusername\fR is a file representing the GNU/Linux user name). 
 Where \fI{SELINUXTYPE}\fR is the entry from the selinux configuration file \fIconfig\fR (see \fBselinux_config\fR(5)).
 .sp
 .BR getseuser "(3) reads this file to map services to an SELinux user. "
+If there is no file for the user, or it has no entry for the service and none for \fB*\fR, the mapping is taken from the \fIseusers\fR file (see \fBseusers\fR(5)).
+If the file exists but cannot be opened or read, \fBgetseuser\fR fails instead, unless the entry for the service was read before the error.
 .
 .SH "FILE FORMAT"
 Each line within the \fIusername\fR file is formatted as follows with each component separated by a colon:

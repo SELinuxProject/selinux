@@ -17,7 +17,8 @@
 /*
  * getseuserbyname() must not treat a failed user or group lookup as "not
  * a member": only an entry for the user itself may still decide the mapping.
- * Nor may it treat a seusers file that cannot be read as missing or complete.
+ * Nor may it treat a seusers file that cannot be read as missing or complete,
+ * or getseuser() a logins/<user> file.
  * The passwd and group databases are replaced by the fakes below, so the
  * test depends on no host account and changes no host configuration.
  */
@@ -66,6 +67,10 @@ enum fault {
 	FAULT_SEUSERS_CUT, /* reading seusers fails after the text cut */
 	FAULT_SEUSERS_OOM, /* the entry of carol cannot be copied */
 	FAULT_SEUSERS_REQUIRED, /* REQUIRESEUSERS=1, without seusers */
+	FAULT_LOGIN_OPEN, /* no descriptor is left to open the login file */
+	FAULT_LOGIN_PERM, /* the login file must not be read */
+	FAULT_LOGIN_CUT, /* reading the login file fails after the text cut */
+	FAULT_COPY_OOM, /* the string oom_text cannot be copied */
 };
 
 static enum fault fault;
@@ -73,11 +78,12 @@ static const char *fault_group;
 static unsigned int grnam_calls, fault_hits, cases;
 static int fail_malloc, fail_calloc;
 static unsigned int logged;
-static char seusers[256];
+static char seusers[256], login[300];
 /* Set by libselinux from REQUIRESEUSERS in the configuration. */
 extern int require_seusers;
 static const char *cut;
 static int oom_at; /* the copy to fail: line, name, SELinux user, level */
+static const char *oom_text; /* the copy to fail with FAULT_COPY_OOM */
 
 static int __attribute__((format(printf, 2, 3)))
 log_callback(int type, const char *fmt, ...)
@@ -271,8 +277,9 @@ static FILE *open_cut(const char *path, const char *mode)
 {
 	static bool done;
 
-	if (fault != FAULT_SEUSERS_CUT || strcmp(path, seusers) ||
-	    mode[0] != 'r')
+	if (mode[0] != 'r' ||
+	    !((fault == FAULT_SEUSERS_CUT && !strcmp(path, seusers)) ||
+	      (fault == FAULT_LOGIN_CUT && !strcmp(path, login))))
 		return NULL;
 	done = false;
 	return fopencookie(&done, "r",
@@ -283,6 +290,11 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 {
 	FILE *fp = open_cut(path, mode);
 
+	if (fault == FAULT_LOGIN_OPEN && !strcmp(path, login)) {
+		fault_hits++;
+		errno = EMFILE;
+		return NULL;
+	}
 	return fp ? fp : __real_fopen(path, mode);
 }
 
@@ -290,6 +302,11 @@ FILE *__wrap_fopen64(const char *path, const char *mode)
 {
 	FILE *fp = open_cut(path, mode);
 
+	if (fault == FAULT_LOGIN_OPEN && !strcmp(path, login)) {
+		fault_hits++;
+		errno = EMFILE;
+		return NULL;
+	}
 	return fp ? fp : __real_fopen64(path, mode);
 }
 
@@ -308,6 +325,11 @@ char *__wrap_strdup(const char *str)
 			errno = ENOMEM;
 			return NULL;
 		}
+	}
+	if (fault == FAULT_COPY_OOM && !strcmp(str, oom_text)) {
+		fault_hits++;
+		errno = ENOMEM;
+		return NULL;
 	}
 	return __real_strdup(str);
 }
@@ -349,6 +371,9 @@ static void run_case(int api, const char *name, enum fault how,
 	} else if (how == FAULT_SEUSERS_PERM) {
 		assert(chmod(seusers, 0) == 0);
 		fault_hits++;
+	} else if (how == FAULT_LOGIN_PERM) {
+		assert(chmod(login, 0) == 0);
+		fault_hits++;
 	}
 	errno = ERANGE;
 	if (api == 0)
@@ -360,6 +385,8 @@ static void run_case(int api, const char *name, enum fault how,
 		assert(setrlimit(RLIMIT_NOFILE, &limit) == 0);
 	else if (how == FAULT_SEUSERS_PERM)
 		assert(chmod(seusers, 0600) == 0);
+	else if (how == FAULT_LOGIN_PERM)
+		assert(chmod(login, 0600) == 0);
 	errno = saved_errno;
 	assert(!fail_malloc && !fail_calloc);
 	assert(grnam_calls == lookups);
@@ -381,6 +408,69 @@ static void run_case(int api, const char *name, enum fault how,
 		assert(r_seuser == sentinel && r_level == sentinel);
 	}
 	cases++;
+}
+
+/* getseuser() looks into logins/<user> before it looks into seusers. */
+static void login_cases(const char *root)
+{
+	/* The error is in the middle of the entry or before it was found. */
+	static const char *const cuts[] = {
+		"*:star_u:s0\nlogin:svc_u:s0-s0:c0",
+		"*:star_u:s0\nlogin:svc",
+		"*:star_u:s0\nlogin",
+		"*:star_u:s0\n",
+		"*:star_u",
+		"sshd:ssh_u:s0\n",
+	};
+	char dir[256];
+
+	assert(snprintf(dir, sizeof(dir), "%s/logins", root) > 0);
+	assert(snprintf(login, sizeof(login), "%s/carol", dir) > 0);
+	assert(mkdir(dir, 0700) == 0);
+	put_file(seusers, "__default__:default_u:s0\ncarol:carol_u:s0\n");
+
+	/* Without the file or an entry in it, seusers decides. */
+	run_case(1, "carol", FAULT_NONE, NULL, "carol_u", "s0", 0, 0);
+	put_file(login, "sshd:ssh_u:s0\n");
+	run_case(1, "carol", FAULT_NONE, NULL, "carol_u", "s0", 0, 0);
+
+	/* An empty name must not lead to the logins directory itself. */
+	run_case(1, "", FAULT_NONE, NULL, "default_u", "s0", 0, 0);
+
+	put_file(login, "*:star_u:s0\n");
+	run_case(1, "carol", FAULT_NONE, NULL, "star_u", "s0", 0, 0);
+	put_file(login, "login:svc_u\n*:star_u:s0\n");
+	run_case(1, "carol", FAULT_NONE, NULL, "svc_u", NULL, 0, 0);
+	put_file(login, "*:star_u:s0\nlogin:svc_u:s0-s0:c0.c9\n");
+	run_case(1, "carol", FAULT_NONE, NULL, "svc_u", "s0-s0:c0.c9", 0, 0);
+
+	run_case(1, "carol", FAULT_LOGIN_OPEN, NULL, NULL, NULL, EMFILE, 0);
+	/* Permissions do not stop root. */
+	if (geteuid() != 0)
+		run_case(1, "carol", FAULT_LOGIN_PERM, NULL, NULL, NULL, EACCES,
+			 0);
+
+	for (size_t i = 0; i < sizeof(cuts) / sizeof(cuts[0]); i++) {
+		cut = cuts[i];
+		run_case(1, "carol", FAULT_LOGIN_CUT, NULL, NULL, NULL, EIO, 0);
+	}
+	/* An entry for the service before the error is final. */
+	cut = "login:svc_u:s0\n*:st";
+	run_case(1, "carol", FAULT_LOGIN_CUT, NULL, "svc_u", "s0", 0, 0);
+
+	static const char *const copies[] = {
+		"*:star_u:s0\n",
+		"login:svc_u:s0-s0:c0.c9\n",
+		"svc_u",
+		"s0-s0:c0.c9",
+	};
+	for (size_t i = 0; i < sizeof(copies) / sizeof(copies[0]); i++) {
+		oom_text = copies[i];
+		run_case(1, "carol", FAULT_COPY_OOM, NULL, NULL, NULL, ENOMEM,
+			 0);
+	}
+
+	assert(unlink(login) == 0 && rmdir(dir) == 0 && unlink(seusers) == 0);
 }
 
 int main(void)
@@ -554,10 +644,15 @@ int main(void)
 		/* Without seusers the Linux user name is used. */
 		assert(unlink(seusers) == 0);
 		run_case(api, "alice", FAULT_NONE, NULL, "alice", NULL, 0, 0);
+		oom_text = "alice";
+		run_case(api, "alice", FAULT_COPY_OOM, NULL, NULL, NULL, ENOMEM,
+			 0);
 		/* ... unless the configuration requires seusers. */
 		run_case(api, "alice", FAULT_SEUSERS_REQUIRED, NULL, NULL, NULL,
 			 ENOENT, 0);
 	}
+
+	login_cases(root);
 
 	assert(rmdir(root) == 0);
 	printf("PASS %u seuser group lookup cases\n", cases);

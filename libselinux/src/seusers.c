@@ -382,9 +382,10 @@ nomatch:
 		return -1;
 
 	/* Fall back to the Linux username and no level. */
-	*r_seuser = strdup(name);
-	if (!(*r_seuser))
+	seuser = strdup(name);
+	if (!seuser)
 		return -1;
+	*r_seuser = seuser;
 	*r_level = NULL;
 	return 0;
 }
@@ -393,6 +394,8 @@ int getseuser(const char *username, const char *service, char **r_seuser,
 	      char **r_level)
 {
 	int ret = -1;
+	int saved_errno;
+	int found = 0;
 	int len = 0;
 	char *seuser = NULL;
 	char *level = NULL;
@@ -406,43 +409,57 @@ int getseuser(const char *username, const char *service, char **r_seuser,
 	 * Prevent path traversal via crafted username; no valid username
 	 * should be NULL, start with ".", or contain a '/'.
 	 */
-	if (!username || username[0] == '.' || strchr(username, '/'))
-		goto err;
+	if (!username || !username[0] || username[0] == '.' ||
+	    strchr(username, '/'))
+		goto seusers;
 
 	if (asprintf(&path, "%s/logins/%s", selinux_policy_root(), username) <
-	    0)
-		goto err;
+	    0) {
+		errno = ENOMEM;
+		return -1;
+	}
 	fp = selinux_policy_fopen(path, "re");
+	saved_errno = errno;
 	free(path);
-	if (fp == NULL)
-		goto err;
+	if (fp == NULL) {
+		/* Only a missing file means that there is no entry in it. */
+		if (saved_errno == ENOENT)
+			goto seusers;
+		errno = saved_errno;
+		return -1;
+	}
 	__fsetlocking(fp, FSETLOCKING_BYCALLER);
-	while (getline(&buffer, &size, fp) > 0) {
-		if (strncmp(buffer, "*:", 2) == 0) {
-			free(rec);
-			rec = strdup(buffer);
-			if (!rec)
-				goto err;
-			continue;
-		}
-		if (!service)
-			continue;
-		len = strlen(service);
-		if ((strncmp(buffer, service, len) == 0) &&
-		    (buffer[len] == ':')) {
-			free(rec);
-			rec = strdup(buffer);
-			if (!rec)
-				goto err;
+	while (!found && getline(&buffer, &size, fp) > 0) {
+		/* The line may be cut short, see getseuserbyname(). */
+		if (ferror(fp))
 			break;
+		if (strncmp(buffer, "*:", 2) != 0) {
+			if (!service)
+				continue;
+			len = strlen(service);
+			if (strncmp(buffer, service, len) != 0 ||
+			    buffer[len] != ':')
+				continue;
+			found = 1;
 		}
+		free(rec);
+		rec = strdup(buffer);
+		if (!rec)
+			goto out;
+	}
+
+	/* The entry for the service may be in the part that was not read. */
+	if (!found && (ferror(fp) || !feof(fp))) {
+		if (!errno)
+			errno = EIO;
+		goto out;
 	}
 
 	if (!rec)
-		goto err;
+		goto seusers;
 	seuser = strchr(rec, ':');
 	if (!seuser)
-		goto err;
+		goto seusers;
 
 	seuser++;
 	len = strlen(seuser);
@@ -456,27 +473,34 @@ int getseuser(const char *username, const char *service, char **r_seuser,
 		level++;
 	}
 	if (!*seuser)
-		goto err;
-	*r_seuser = strdup(seuser);
-	if (!*r_seuser)
-		goto err;
+		goto seusers;
+	seuser = strdup(seuser);
+	if (!seuser)
+		goto out;
 
 	if (level) {
-		*r_level = strdup(level);
-		if (!*r_level) {
-			free(*r_seuser);
-			goto err;
+		level = strdup(level);
+		if (!level) {
+			free(seuser);
+			goto out;
 		}
-	} else {
-		*r_level = NULL;
 	}
+	*r_seuser = seuser;
+	*r_level = level;
 	ret = 0;
 
-err:
+out:
+	saved_errno = errno;
+	free(buffer);
+	fclose(fp);
+	free(rec);
+	errno = saved_errno;
+	return ret;
+
+seusers:
 	free(buffer);
 	if (fp)
 		fclose(fp);
 	free(rec);
-
-	return (ret ? getseuserbyname(username, r_seuser, r_level) : ret);
+	return getseuserbyname(username, r_seuser, r_level);
 }
