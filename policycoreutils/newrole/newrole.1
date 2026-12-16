@@ -78,6 +78,29 @@ or
 .B --version
 shows the current version of newrole
 .SH CAVEATS
+If standard input is a terminal,
+.B newrole
+relabels it for the new context.
+With
+.BR \-l ,
+this is only done for terminals whose type is listed in
+.BR securetty_types (5);
+on any other terminal
+.B newrole
+exits with an error.
+The kernel does not control information flow between a pseudo-terminal and
+its master, so relabeling a pseudo-terminal to a different level allows an
+uncontrolled information flow between the two levels.
+If the system uses MLS and this flow is not acceptable, do not list
+pseudo-terminal types in that file.
+.PP
+This check only protects the relabeling of the terminal.
+It is not intended to restrict from where a user may change levels, and it
+does not apply if standard input is not a terminal, since no terminal is
+relabeled in that case.
+Whether the level change itself is allowed is determined by the SELinux
+policy.
+.PP
 If the caller has a controlling terminal, the new shell or command
 shares it.
 On systems that permit the
@@ -144,7 +167,7 @@ overrides the default configuration provided by the vendor in
 .I /etc/selinux/{SELINUXTYPE}/contexts/securetty_types
 .TP
 .I /usr/lib/selinux/{SELINUXTYPE}/contexts/securetty_types
-Contains securetty types authorized for level changes. The file in
+Contains the types of terminals that may be relabeled to a different level. The file in
 .B /etc
 overrides the default configuration provided by the vendor in
 .BR /usr/lib .
@@ -158,7 +181,8 @@ overrides the default configuration provided by the vendor in
 .BR /usr/lib .
 .br
 .SH SEE ALSO
-.BR runcon (1)
+.BR runcon (1),
+.BR securetty_types (5)
 .SH AUTHORS
 .nf
 Anthony Colatrella

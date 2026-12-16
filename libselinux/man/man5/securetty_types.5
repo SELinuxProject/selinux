@@ -18,7 +18,11 @@ Where \fI{SELINUXTYPE}\fR is the entry from the selinux configuration file \fIco
 .BR selinux_check_securetty_context "(3) reads this file to determine if a context is for a secure tty defined in the active policy. "
 .sp
 SELinux-aware applications such as
-.BR newrole "(1) use this information to check the status of a tty. "
+.BR newrole "(1) use this information to check whether a tty may be relabeled to a different level. "
+.sp
+The kernel does not control information flow between a pseudo-terminal and its master, so relabeling a pseudo-terminal to a different level allows an uncontrolled information flow between the two levels. If the system uses MLS and this flow is not acceptable, pseudo-terminal types should not be listed.
+.sp
+This file is not intended to restrict from where a user may change levels; that is determined by the SELinux policy.
 .
 .SH "FILE FORMAT"
 Each line in the file consists of the following entry:

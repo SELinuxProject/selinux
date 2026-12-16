@@ -950,6 +950,17 @@ static int parse_command_line_arguments(int argc, char **argv, char *ttyn,
 						  "specified\n"));
 				return -1;
 			}
+			/*
+			 * Only relabel a tty to a new level if its type is
+			 * listed in securetty_types.  The kernel does not
+			 * control information flow between a pty and its
+			 * master, so relabeling only the pty would allow an
+			 * uncontrolled flow between the two levels.  This
+			 * is not intended to restrict where newrole -l may be
+			 * run from: if ttyn is NULL, relabel_tty() relabels
+			 * nothing and there is nothing to check.  Policy
+			 * controls the level change itself.
+			 */
 			if (ttyn) {
 				if (fgetfilecon(STDIN_FILENO, &tty_con) >= 0) {
 					if (selinux_check_securetty_context(
