@@ -32,7 +32,6 @@ typedef struct dbase_policydb dbase_t;
 #include "user_internal.h"
 #include "debug.h"
 #include "database_policydb.h"
-#include "semanage_store.h"
 
 /* USER BASE record: POLICYDB extension: method table */
 static const record_policydb_table_t SEMANAGE_USER_BASE_POLICYDB_RTABLE = {
@@ -46,11 +45,12 @@ static const record_policydb_table_t SEMANAGE_USER_BASE_POLICYDB_RTABLE = {
 };
 
 int user_base_policydb_dbase_init(semanage_handle_t *handle,
+				  enum semanage_sandbox_defs file,
 				  dbase_config_t *dconfig)
 {
-	if (dbase_policydb_init(
-		    handle, SEMANAGE_STORE_KERNEL, &SEMANAGE_USER_BASE_RTABLE,
-		    &SEMANAGE_USER_BASE_POLICYDB_RTABLE, &dconfig->dbase) < 0)
+	if (dbase_policydb_init(handle, file, &SEMANAGE_USER_BASE_RTABLE,
+				&SEMANAGE_USER_BASE_POLICYDB_RTABLE,
+				&dconfig->dbase) < 0)
 		return STATUS_ERR;
 
 	dconfig->dtable = &SEMANAGE_POLICYDB_DTABLE;

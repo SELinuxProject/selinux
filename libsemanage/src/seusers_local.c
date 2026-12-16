@@ -10,15 +10,102 @@ typedef struct semanage_seuser record_t;
 #include <sepol/context.h>
 #include <libaudit.h>
 #include <errno.h>
+#include <stdbool.h>
+#include <unistd.h>
 #include "user_internal.h"
 #include "seuser_internal.h"
 #include "handle.h"
+#include "semanage_store.h"
 #include "database.h"
 #include "debug.h"
 #include "string.h"
 #include <stdlib.h>
 
-static char *semanage_user_roles(semanage_handle_t *handle, const char *sename)
+/* Is there a linked policy for the kernel policy in use? A store that has not
+ * been rebuilt since libsemanage 2.7 has none. Do not go on to the next store
+ * then: its linked policy belongs to another kernel policy. If this cannot be
+ * determined, assume that there is one, so that reading it reports the error.
+ */
+static bool have_linked_policy(semanage_handle_t *handle)
+{
+	const char *path;
+	unsigned int i;
+
+	for (i = 0; (path = semanage_policydb_path(handle->is_in_transaction,
+						   SEMANAGE_LINKED, i));
+	     i++) {
+		if (access(path, F_OK) == 0 || errno != ENOENT)
+			return true;
+		path = semanage_policydb_path(handle->is_in_transaction,
+					      SEMANAGE_STORE_KERNEL, i);
+		if (access(path, F_OK) == 0 || errno != ENOENT)
+			return false;
+	}
+	return false;
+}
+
+/* Look up a user in the linked policy, which has no local modifications.
+ * The record has the default prefix: that is not in the policy.
+ * Returns 1 if the user was found, 0 if it does not exist, < 0 on error. */
+static int query_linked_user(semanage_handle_t *handle,
+			     const semanage_user_key_t *key,
+			     semanage_user_t **user)
+{
+	dbase_config_t *dconfig = semanage_user_base_dbase_linked(handle);
+	semanage_user_base_t *base = NULL;
+	int exists, rc;
+
+	if (dbase_exists(handle, dconfig, (const record_key_t *)key, &exists) <
+	    0)
+		return -1;
+	if (!exists)
+		return 0;
+
+	if (dbase_query(handle, dconfig, (const record_key_t *)key,
+			(record_t **)&base) < 0)
+		return -1;
+	rc = semanage_user_join(handle, base, NULL, user);
+	semanage_user_base_free(base);
+	return rc < 0 ? -1 : 1;
+}
+
+/* Look up the user of a new login mapping. The local record comes first: it
+ * overrides the policy, and only there is a user found that was added or
+ * modified earlier in the same transaction.
+ * Without one, the user may have had a local record that the transaction
+ * deleted. The kernel policy still includes it, so use the linked policy if
+ * there is one.
+ * Returns 1 if the user was found, 0 if it does not exist, < 0 on error. */
+static int query_new_user(semanage_handle_t *handle,
+			  const semanage_user_key_t *key,
+			  semanage_user_t **user)
+{
+	dbase_config_t *local = semanage_user_dbase_local(handle);
+	int exists, rc;
+
+	if (semanage_user_exists_local(handle, key, &exists) < 0)
+		return -1;
+	if (exists) {
+		rc = semanage_user_query_local(handle, key, user);
+		return rc < 0 ? -1 : 1;
+	}
+
+	if (local->dtable->is_modified(local->dbase) &&
+	    have_linked_policy(handle))
+		return query_linked_user(handle, key, user);
+
+	if (semanage_user_exists(handle, key, &exists) < 0)
+		return -1;
+	if (exists) {
+		rc = semanage_user_query(handle, key, user);
+		return rc < 0 ? -1 : 1;
+	}
+
+	return 0;
+}
+
+static char *semanage_user_roles(semanage_handle_t *handle, const char *sename,
+				 bool new_user)
 {
 	char *roles = NULL;
 	unsigned int num_roles;
@@ -27,8 +114,13 @@ static char *semanage_user_roles(semanage_handle_t *handle, const char *sename)
 	const char **roles_arr;
 	semanage_user_key_t *key = NULL;
 	semanage_user_t *user;
+	bool found;
 	if (semanage_user_key_create(handle, sename, &key) >= 0) {
-		if (semanage_user_query(handle, key, &user) >= 0) {
+		if (new_user)
+			found = query_new_user(handle, key, &user) > 0;
+		else
+			found = semanage_user_query(handle, key, &user) >= 0;
+		if (found) {
 			if (semanage_user_get_roles(handle, user, &roles_arr,
 						    &num_roles) >= 0) {
 				for (i = 0; i < num_roles; i++) {
@@ -77,13 +169,13 @@ static int semanage_seuser_audit(semanage_handle_t *handle,
 		name = semanage_seuser_get_name(previous);
 		psename = semanage_seuser_get_sename(previous);
 		pmls = semanage_seuser_get_mlsrange(previous);
-		proles = semanage_user_roles(handle, psename);
+		proles = semanage_user_roles(handle, psename, false);
 	}
 	if (seuser) {
 		name = semanage_seuser_get_name(seuser);
 		sename = semanage_seuser_get_sename(seuser);
 		mls = semanage_seuser_get_mlsrange(seuser);
-		roles = semanage_user_roles(handle, sename);
+		roles = semanage_user_roles(handle, sename, true);
 	}
 	if (audit_type != AUDIT_ROLE_REMOVE) {
 		if (sename && (!psename || strcmp(psename, sename) != 0)) {
@@ -154,14 +246,24 @@ int semanage_seuser_modify_local(semanage_handle_t *handle,
 		if (rc < 0)
 			goto err;
 
-		rc = semanage_user_query(handle, ukey, &u);
+		rc = query_new_user(handle, ukey, &u);
 		semanage_user_key_free(ukey);
-		if (rc >= 0) {
-			mls_range = semanage_user_get_mlsrange(u);
+		if (rc == 0) {
+			ERR(handle,
+			    "selinux user %s does not exist, could not get "
+			    "its MLS range",
+			    sename);
+			errno = EINVAL;
+			rc = -1;
+		}
+		if (rc < 0)
+			goto err;
+
+		mls_range = semanage_user_get_mlsrange(u);
+		if (mls_range)
 			rc = semanage_seuser_set_mlsrange(handle, new,
 							  mls_range);
-			semanage_user_free(u);
-		}
+		semanage_user_free(u);
 		if (rc < 0)
 			goto err;
 	}

@@ -7,6 +7,7 @@
 #include <semanage/users_policy.h>
 #include "database.h"
 #include "handle.h"
+#include "semanage_store.h"
 
 /* USER record: method table */
 extern const record_table_t SEMANAGE_USER_RTABLE;
@@ -35,6 +36,7 @@ extern void user_extra_file_dbase_release(dbase_config_t *dconfig);
 
 /* USER BASE record, POLICYDB backend */
 extern int user_base_policydb_dbase_init(semanage_handle_t *handle,
+					 enum semanage_sandbox_defs file,
 					 dbase_config_t *dconfig);
 
 extern void user_base_policydb_dbase_release(dbase_config_t *dconfig);

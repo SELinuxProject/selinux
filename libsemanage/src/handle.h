@@ -83,7 +83,7 @@ struct semanage_handle {
 	const struct semanage_policy_table *funcs;
 
 	/* Object databases */
-#define DBASE_COUNT 24
+#define DBASE_COUNT 25
 
 /* Local modifications */
 #define DBASE_LOCAL_USERS_BASE 0
@@ -114,6 +114,9 @@ struct semanage_handle {
 
 /* Active kernel policy */
 #define DBASE_ACTIVE_BOOLEANS 23
+
+/* Linked policy, without local modifications */
+#define DBASE_LINKED_USERS_BASE 24
 	dbase_config_t dbase[DBASE_COUNT];
 };
 
@@ -189,6 +192,12 @@ static inline dbase_config_t *
 semanage_user_base_dbase_policy(semanage_handle_t *handle)
 {
 	return &handle->dbase[DBASE_POLICY_USERS_BASE];
+}
+
+static inline dbase_config_t *
+semanage_user_base_dbase_linked(semanage_handle_t *handle)
+{
+	return &handle->dbase[DBASE_LINKED_USERS_BASE];
 }
 
 static inline dbase_config_t *
