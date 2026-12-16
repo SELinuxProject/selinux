@@ -1395,8 +1395,8 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 
 	int do_rebuild, do_write_kernel, do_install;
 	int fcontexts_modified, ports_modified, seusers_modified,
-		disable_dontaudit, preserve_tunables, ibpkeys_modified,
-		ibendports_modified;
+		users_modified, disable_dontaudit, preserve_tunables,
+		ibpkeys_modified, ibendports_modified;
 	dbase_config_t *users = semanage_user_dbase_local(sh);
 	dbase_config_t *users_base = semanage_user_base_dbase_local(sh);
 	dbase_config_t *pusers = semanage_user_dbase_policy(sh);
@@ -1425,11 +1425,12 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 	ibendports_modified =
 		ibendports->dtable->is_modified(ibendports->dbase);
 	seusers_modified = seusers->dtable->is_modified(seusers->dbase);
+	users_modified = users->dtable->is_modified(users->dbase);
 	fcontexts_modified = fcontexts->dtable->is_modified(fcontexts->dbase);
 
 	/* Before we do anything else, flush the join to its component parts.
 	 * This *does not* flush to disk automatically */
-	if (users->dtable->is_modified(users->dbase)) {
+	if (users_modified) {
 		retval = users->dtable->flush(sh, users->dbase);
 		if (retval < 0)
 			goto cleanup;
@@ -1786,8 +1787,9 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 			goto cleanup;
 	}
 
-	/* Validate local seusers against policy */
-	if (do_rebuild || seusers_modified) {
+	/* Validate local seusers against policy. A mapping can also become
+	 * invalid because its user was modified. */
+	if (do_rebuild || seusers_modified || users_modified) {
 		retval = semanage_seuser_validate_local(sh, out);
 		if (retval < 0)
 			goto cleanup;

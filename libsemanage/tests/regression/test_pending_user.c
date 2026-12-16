@@ -182,10 +182,8 @@ static void test_commit(void)
 	end(sh);
 	check_login("third", "first_u", "s0-s0:c0");
 
-	/* A range that the modified user no longer allows. Only a rebuild
-	 * validates mappings that did not change. */
+	/* A range that the modified user no longer allows */
 	sh = begin();
-	semanage_set_rebuild(sh, 1);
 	set_user(sh, "first_u", "s0", 1);
 	assert(semanage_commit(sh) < 0);
 	end(sh);
