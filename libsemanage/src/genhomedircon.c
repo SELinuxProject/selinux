@@ -1850,10 +1850,13 @@ int semanage_genhomedircon(semanage_handle_t *sh, sepol_policydb_t *policydb,
 
 	s.fallback->name = strdup(FALLBACK_NAME);
 	s.fallback->name_re = strdup(FALLBACK_NAME);
+	s.fallback->uid = strdup(FALLBACK_UIDGID);
+	s.fallback->gid = strdup(FALLBACK_UIDGID);
 	s.fallback->sename = strdup(FALLBACK_SENAME);
 	s.fallback->prefix = strdup(FALLBACK_PREFIX);
 	s.fallback->level = strdup(FALLBACK_LEVEL);
 	if (s.fallback->name == NULL || s.fallback->name_re == NULL ||
+	    s.fallback->uid == NULL || s.fallback->gid == NULL ||
 	    s.fallback->sename == NULL || s.fallback->prefix == NULL ||
 	    s.fallback->level == NULL) {
 		retval = STATUS_ERR;
