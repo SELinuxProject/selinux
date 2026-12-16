@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sched.h>
+#include <stdbool.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -44,6 +45,8 @@ static uint32_t last_policyload;
  * be fixed, and it says nothing about the system before there is an AVC.
  */
 static uint32_t last_enforcing;
+/* SELINUX_CB_SETENFORCE has not been told about the last mode change yet */
+static bool setenforce_pending;
 
 static uint32_t fallback_sequence;
 static int fallback_enforcing;
@@ -156,17 +159,17 @@ int selinux_status_updated(void)
 
 	if (last_enforcing != enforcing) {
 		last_enforcing = enforcing;
+		setenforce_pending = true;
 		if (avc_process_setenforce(enforcing) < 0) {
 			__pthread_mutex_unlock(&status_lock);
 			return -1;
 		}
+		setenforce_pending = false;
 	} else if (!avc_setenforce && avc_enforcing != (int)enforcing) {
 		/* The AVC was opened while the mode was a different one. */
 		avc_enforcing = enforcing;
-		if (avc_enforcing && avc_ss_reset(0) < 0) {
-			__pthread_mutex_unlock(&status_lock);
-			return -1;
-		}
+		if (enforcing)
+			avc_reset_pending = 1;
 	}
 	if (last_policyload != policyload) {
 		if (avc_process_policyload(policyload) < 0) {
@@ -175,6 +178,20 @@ int selinux_status_updated(void)
 		}
 		last_policyload = policyload;
 	}
+
+	/*
+	 * If a callback for a setenforce event has failed, the mode is already
+	 * set, so the event is not processed again above. Finish it here before
+	 * acknowledging it: repeat the reset until it succeeds, unless one for
+	 * a policy load has, and then do the same with the notification.
+	 */
+	if ((enforcing && !avc_setenforce && avc_reset_pending &&
+	     avc_ss_reset(0) < 0) ||
+	    (setenforce_pending && selinux_netlink_setenforce(enforcing) < 0)) {
+		__pthread_mutex_unlock(&status_lock);
+		return -1;
+	}
+	setenforce_pending = false;
 	last_seqno = curr_seqno;
 
 	__pthread_mutex_unlock(&status_lock);
@@ -377,6 +394,7 @@ int selinux_status_open(int fallback)
 	 * is processed rather than taken as the starting point.
 	 */
 	last_seqno = seqno;
+	setenforce_pending = false;
 
 	/* No need to use avc threads if the kernel status page is available */
 	avc_using_threads = 0;

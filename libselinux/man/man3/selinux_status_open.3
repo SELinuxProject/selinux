@@ -109,7 +109,17 @@ callbacks (see
 .BR selinux_set_callback(3))
 and any registered
 .B AVC_CALLBACK_RESET
-callbacks are invoked exactly once.
+callbacks are invoked exactly once if they succeed.
+If one of them fails,
+.BR selinux_status_updated ()
+returns \-1, and further calls repeat what has failed until it succeeds.  This
+can include callbacks that have succeeded: all
+.B AVC_CALLBACK_RESET
+callbacks are invoked again if one of them, or
+.B SELINUX_CB_POLICYLOAD
+for the same event, has failed.  A change of the mode is in effect
+nevertheless.  The netlink fallback ignores errors of the callbacks and does
+not repeat them.
 .BR selinux_status_open ()
 and
 .BR selinux_status_close ()

@@ -298,12 +298,14 @@ static void open_again_callback_fails(void)
 	expect_open("1", 1, 0, 8);
 }
 
+static int setenforce_error;
 static unsigned modes[2];
 
 static int setenforce_callback(int enforcing)
 {
 	modes[enforcing]++;
-	return 0;
+	errno = setenforce_error;
+	return setenforce_error ? -1 : 0;
 }
 
 /* Expect this result, and this many calls of each callback in total. */
@@ -362,6 +364,128 @@ static void setenforce_without_avc(void)
 	set_mode(1);
 	expect_updated(1, 0, 1, 1, 2);
 	expect_known(0, 1);
+}
+
+static void start_permissive(void)
+{
+	selinux_set_callback(SELINUX_CB_SETENFORCE,
+			     (union selinux_callback){
+				     .func_setenforce = setenforce_callback });
+	set_mode(0);
+	assert(avc_open(NULL, 0) == 0);
+	add_reset_callback();
+	expect_known(1, 1);
+}
+
+/* A callback that fails for the reset is called again until it succeeds. */
+static void setenforce_reset_fails(void)
+{
+	start_permissive();
+
+	/* Without a failure there is one call of each. */
+	set_mode(1);
+	expect_updated(1, 0, 1, 0, 1);
+	expect_updated(0, 0, 1, 0, 1);
+	set_mode(0);
+	expect_updated(1, 0, 1, 1, 1);
+
+	/* The mode change is only reported after the reset has succeeded. */
+	callback_error = EIO;
+	set_mode(1);
+	expect_updated(-1, EIO, 2, 1, 1);
+	expect_updated(-1, EIO, 3, 1, 1);
+	/* Checks go on with the new mode, and repeat the reset as well. */
+	expect_known(0, 2);
+	assert(callbacks > 3 && modes[1] == 1);
+	callback_error = 0;
+	callbacks = 0;
+	expect_updated(1, 0, 1, 1, 2);
+	expect_updated(0, 0, 1, 1, 2);
+	expect_known(0, 3);
+
+	/* Permissive mode does not need the reset. */
+	set_mode(0);
+	expect_updated(1, 0, 1, 2, 2);
+	callback_error = EIO;
+	set_mode(1);
+	expect_updated(-1, EIO, 2, 2, 2);
+	set_mode(0);
+	expect_updated(1, 0, 2, 3, 2);
+
+	/* With a policy load there is one reset for both. */
+	set_mode(1);
+	expect_updated(-1, EIO, 3, 3, 2);
+	callback_error = 0;
+	policyloads++;
+	set_mode(1);
+	expect_updated(1, 0, 4, 3, 3);
+	expect_updated(0, 0, 4, 3, 3);
+
+	/* avc_open() may have repeated the reset, but not the notification. */
+	set_mode(0);
+	expect_updated(1, 0, 4, 4, 3);
+	callback_error = EIO;
+	set_mode(1);
+	expect_updated(-1, EIO, 5, 4, 3);
+	callback_error = 0;
+	expect_open(NULL, 0, 0, 6);
+	expect_updated(1, 0, 6, 4, 4);
+	expect_updated(0, 0, 6, 4, 4);
+}
+
+/* A notification that fails is repeated, without another reset. */
+static void setenforce_notification_fails(void)
+{
+	start_permissive();
+
+	setenforce_error = EPERM;
+	set_mode(1);
+	expect_updated(-1, EPERM, 1, 0, 1);
+	expect_updated(-1, EPERM, 1, 0, 2);
+	setenforce_error = 0;
+	expect_updated(1, 0, 1, 0, 3);
+	expect_updated(0, 0, 1, 0, 3);
+
+	/* Permissive mode is reported in the same way. */
+	setenforce_error = EPERM;
+	set_mode(0);
+	expect_updated(-1, EPERM, 1, 1, 3);
+	setenforce_error = 0;
+	expect_updated(1, 0, 1, 2, 3);
+
+	/* A policy load resets the cache, but does not replace it. */
+	setenforce_error = EPERM;
+	set_mode(1);
+	expect_updated(-1, EPERM, 2, 2, 4);
+	policyloads++;
+	set_mode(1);
+	expect_updated(-1, EPERM, 3, 2, 5);
+	setenforce_error = 0;
+	expect_updated(1, 0, 3, 2, 6);
+
+	/* Both fail: the reset has to succeed first. */
+	set_mode(0);
+	expect_updated(1, 0, 3, 3, 6);
+	callback_error = EIO;
+	setenforce_error = EPERM;
+	set_mode(1);
+	expect_updated(-1, EIO, 4, 3, 6);
+	callback_error = 0;
+	expect_updated(-1, EPERM, 5, 3, 7);
+	setenforce_error = 0;
+	expect_updated(1, 0, 5, 3, 8);
+	expect_updated(0, 0, 5, 3, 8);
+
+	/* A new AVC has nothing to repeat. */
+	setenforce_error = EPERM;
+	set_mode(0);
+	expect_updated(-1, EPERM, 5, 4, 8);
+	avc_destroy();
+	setenforce_error = 0;
+	assert(avc_open(NULL, 0) == 0);
+	policyloads++;
+	set_mode(0);
+	expect_updated(1, 0, 5, 4, 8);
 }
 
 /* Without a status page the mode must not depend on notifications. */
@@ -436,6 +560,8 @@ int main(void)
 	run(open_again_callback_fails);
 	run(setenforce_fixed_mode);
 	run(setenforce_without_avc);
+	run(setenforce_reset_fails);
+	run(setenforce_notification_fails);
 	run(lost_notification);
 	run(passwd_access);
 
