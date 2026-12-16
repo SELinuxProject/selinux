@@ -10,3 +10,4 @@ test-read-lock-release
 /test-stale-linked
 test-genhomedircon-user-home
 test-genhomedircon-default-root
+/test-pending-user
