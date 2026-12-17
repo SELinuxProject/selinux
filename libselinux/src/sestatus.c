@@ -39,6 +39,11 @@ static struct selinux_status_t *selinux_status = NULL;
 static pthread_mutex_t status_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t last_seqno;
 static uint32_t last_policyload;
+/*
+ * The mode last seen on the status page. avc_enforcing is not the same: it can
+ * be fixed, and it says nothing about the system before there is an AVC.
+ */
+static uint32_t last_enforcing;
 
 static uint32_t fallback_sequence;
 static int fallback_enforcing;
@@ -149,8 +154,16 @@ int selinux_status_updated(void)
 		curr_seqno = read_sequence(selinux_status);
 	} while (tmp_seqno != curr_seqno);
 
-	if (avc_enforcing != (int)enforcing) {
+	if (last_enforcing != enforcing) {
+		last_enforcing = enforcing;
 		if (avc_process_setenforce(enforcing) < 0) {
+			__pthread_mutex_unlock(&status_lock);
+			return -1;
+		}
+	} else if (!avc_setenforce && avc_enforcing != (int)enforcing) {
+		/* The AVC was opened while the mode was a different one. */
+		avc_enforcing = enforcing;
+		if (avc_enforcing && avc_ss_reset(0) < 0) {
 			__pthread_mutex_unlock(&status_lock);
 			return -1;
 		}
@@ -353,6 +366,7 @@ int selinux_status_open(int fallback)
 	do {
 		seqno = read_sequence(selinux_status);
 
+		last_enforcing = selinux_status->enforcing;
 		last_policyload = selinux_status->policyload;
 
 	} while (seqno != read_sequence(selinux_status));

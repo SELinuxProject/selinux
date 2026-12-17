@@ -27,6 +27,7 @@ int __wrap_security_compute_av_flags_raw(const char *scon, const char *tcon,
 
 static char root[] = "/tmp/check-access-unknown-XXXXXX";
 static unsigned cases, decisions;
+static uint32_t policyloads = 1;
 
 int __wrap_is_selinux_enabled(void)
 {
@@ -96,8 +97,8 @@ static void put(const char *name, const void *data, size_t len)
 static void set_mode(int enforcing)
 {
 	static uint32_t sequence;
-	const uint32_t page[5] = { 1, sequence += 2, (uint32_t)enforcing, 1,
-				   1 };
+	const uint32_t page[5] = { 1, sequence += 2, (uint32_t)enforcing,
+				   policyloads, 1 };
 
 	put("enforce", enforcing ? "1" : "0", 1);
 	put("status", page, sizeof(page));
@@ -297,6 +298,72 @@ static void open_again_callback_fails(void)
 	expect_open("1", 1, 0, 8);
 }
 
+static unsigned modes[2];
+
+static int setenforce_callback(int enforcing)
+{
+	modes[enforcing]++;
+	return 0;
+}
+
+/* Expect this result, and this many calls of each callback in total. */
+static void expect_updated(int rc, int error, unsigned resets,
+			   unsigned permissive, unsigned enforcing)
+{
+	errno = 0;
+	assert(selinux_status_updated() == rc);
+	assert(rc >= 0 || errno == error);
+	assert(callbacks == resets);
+	assert(modes[0] == permissive && modes[1] == enforcing);
+}
+
+/* With a fixed mode the AVC does not follow the system, but reports it. */
+static void setenforce_fixed_mode(void)
+{
+	selinux_set_callback(SELINUX_CB_SETENFORCE,
+			     (union selinux_callback){
+				     .func_setenforce = setenforce_callback });
+	set_mode(1);
+	open_avc("1");
+	add_reset_callback();
+
+	set_mode(0);
+	expect_updated(1, 0, 0, 1, 0);
+	policyloads++;
+	set_mode(0);
+	expect_updated(1, 0, 1, 1, 0);
+	set_mode(1);
+	expect_updated(1, 0, 1, 1, 1);
+	expect_updated(0, 0, 1, 1, 1);
+}
+
+/* The status page can be used without an AVC. */
+static void setenforce_without_avc(void)
+{
+	selinux_set_callback(SELINUX_CB_SETENFORCE,
+			     (union selinux_callback){
+				     .func_setenforce = setenforce_callback });
+	set_mode(0);
+	assert(selinux_status_open(0) == 0);
+	set_mode(1);
+	expect_updated(1, 0, 0, 0, 1);
+	set_mode(0);
+	expect_updated(1, 0, 0, 1, 1);
+	policyloads++;
+	set_mode(0);
+	expect_updated(1, 0, 0, 1, 1);
+
+	/* An AVC opened before a change is reported follows the system. */
+	set_mode(1);
+	expect_updated(1, 0, 0, 1, 2);
+	set_mode(0);
+	assert(avc_open(NULL, 0) == 0);
+	add_reset_callback();
+	set_mode(1);
+	expect_updated(1, 0, 1, 1, 2);
+	expect_known(0, 1);
+}
+
 /* Without a status page the mode must not depend on notifications. */
 static void lost_notification(void)
 {
@@ -367,6 +434,8 @@ int main(void)
 	run(open_again);
 	run(open_again_cached);
 	run(open_again_callback_fails);
+	run(setenforce_fixed_mode);
+	run(setenforce_without_avc);
 	run(lost_notification);
 	run(passwd_access);
 
