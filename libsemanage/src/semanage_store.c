@@ -543,6 +543,30 @@ const char *semanage_ro_active_path(unsigned int idx,
 }
 
 /*
+ * The @idx-th path (0-based) at which to look for a binary policy, in order
+ * of precedence: the sandbox in a transaction, ACTIVE, and ACTIVE in each
+ * read-only fallback root. Go on to the next one only if this one does not
+ * exist (ENOENT): any other error must not select the policy of another store.
+ * Returns NULL if there are no more.
+ */
+const char *semanage_policydb_path(int in_transaction,
+				   enum semanage_sandbox_defs file,
+				   unsigned int idx)
+{
+	if (in_transaction) {
+		if (idx == 0)
+			return semanage_path(SEMANAGE_TMP, file);
+		/* Without fallback roots the sandbox is complete. */
+		if (semanage_n_ro_roots == 0)
+			return NULL;
+		idx--;
+	}
+	if (idx == 0)
+		return semanage_path(SEMANAGE_ACTIVE, file);
+	return semanage_ro_active_path(idx - 1, file);
+}
+
+/*
  * First-existing of the writable ACTIVE path and each RO ACTIVE path,
  * for read-side lookups. TMP also falls back for local record files;
  * generated policy files and PREVIOUS never fall back. An existing empty

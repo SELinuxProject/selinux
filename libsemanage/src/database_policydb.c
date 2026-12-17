@@ -24,8 +24,8 @@ typedef struct dbase_policydb dbase_t;
 
 /* POLICYDB dbase */
 struct dbase_policydb {
-	/* Backing path for read-only[0] and transaction[1] */
-	const char *path[2];
+	/* Backing file in the store */
+	enum semanage_sandbox_defs file;
 
 	/* Base record table */
 	const record_table_t *rtable;
@@ -89,7 +89,7 @@ static int dbase_policydb_cache(semanage_handle_t *handle,
 	sepol_policydb_t *policydb = NULL;
 	sepol_policy_file_t *pf = NULL;
 	const char *fname = NULL;
-	unsigned int i, nroots;
+	unsigned int i;
 
 	/* Check if cache is needed */
 	if (dbase->attached)
@@ -105,17 +105,14 @@ static int dbase_policydb_cache(semanage_handle_t *handle,
 
 	/* Try opening file
 	 * ENOENT is not fatal - we just create an empty policydb */
-	nroots = semanage_ro_root_count();
-	fname = dbase->path[handle->is_in_transaction];
-	fp = fopen(fname, "rbe");
-	if (!fp && errno == ENOENT && nroots && handle->is_in_transaction) {
-		fname = dbase->path[0];
+	i = 0;
+	do {
+		fname = semanage_policydb_path(handle->is_in_transaction,
+					       dbase->file, i++);
+		if (!fname)
+			break;
 		fp = fopen(fname, "rbe");
-	}
-	for (i = 0; !fp && errno == ENOENT && i < nroots; i++) {
-		fname = semanage_ro_active_path(i, SEMANAGE_STORE_KERNEL);
-		fp = fopen(fname, "rbe");
-	}
+	} while (!fp && errno == ENOENT);
 	if (fp == NULL && errno != ENOENT) {
 		ERR(handle, "could not open %s for reading", fname);
 		goto err;
@@ -177,8 +174,9 @@ static int dbase_policydb_is_modified(dbase_policydb_t *dbase)
 	return dbase->modified;
 }
 
-int dbase_policydb_init(semanage_handle_t *handle, const char *path_ro,
-			const char *path_rw, const record_table_t *rtable,
+int dbase_policydb_init(semanage_handle_t *handle,
+			enum semanage_sandbox_defs file,
+			const record_table_t *rtable,
 			const record_policydb_table_t *rptable,
 			dbase_policydb_t **dbase)
 {
@@ -188,8 +186,7 @@ int dbase_policydb_init(semanage_handle_t *handle, const char *path_ro,
 	if (!tmp_dbase)
 		goto omem;
 
-	tmp_dbase->path[0] = path_ro;
-	tmp_dbase->path[1] = path_rw;
+	tmp_dbase->file = file;
 	tmp_dbase->rtable = rtable;
 	tmp_dbase->rptable = rptable;
 	tmp_dbase->policydb = NULL;

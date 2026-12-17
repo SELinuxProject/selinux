@@ -104,6 +104,9 @@ extern const char *semanage_path(enum semanage_store_defs store,
 extern unsigned int semanage_ro_root_count(void);
 extern const char *semanage_ro_active_path(unsigned int idx,
 					   enum semanage_sandbox_defs file);
+extern const char *semanage_policydb_path(int in_transaction,
+					  enum semanage_sandbox_defs file,
+					  unsigned int idx);
 extern const char *semanage_path_read(enum semanage_store_defs store,
 				      enum semanage_sandbox_defs file);
 

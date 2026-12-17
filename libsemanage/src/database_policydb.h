@@ -25,6 +25,7 @@
 #include <sepol/policydb.h>
 #include "database.h"
 #include "handle.h"
+#include "semanage_store.h"
 
 struct dbase_policydb;
 typedef struct dbase_policydb dbase_policydb_t;
@@ -83,8 +84,8 @@ typedef struct record_policydb_table {
 } record_policydb_table_t;
 
 /* Initialize database */
-extern int dbase_policydb_init(semanage_handle_t *handle, const char *path_ro,
-			       const char *path_rw,
+extern int dbase_policydb_init(semanage_handle_t *handle,
+			       enum semanage_sandbox_defs file,
 			       const record_table_t *rtable,
 			       const record_policydb_table_t *rptable,
 			       dbase_policydb_t **dbase);
