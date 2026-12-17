@@ -725,7 +725,10 @@ static int restorecon_sb(int fd, const char *pathname, const struct stat *sb,
 	}
 
 	if (rootpath) {
-		if (strncmp(rootpath, lookup_path, rootpathlen) != 0) {
+		/* The rootpath has to end where a pathname component ends. */
+		if (strncmp(rootpath, lookup_path, rootpathlen) != 0 ||
+		    (rootpathlen && lookup_path[rootpathlen] != '/' &&
+		     lookup_path[rootpathlen] != '\0')) {
 			selinux_log(SELINUX_ERROR,
 				    "%s is not located in alt_rootpath %s\n",
 				    lookup_path, rootpath);
