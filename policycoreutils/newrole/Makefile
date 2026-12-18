@@ -84,16 +84,19 @@ else
 endif
 endif
 
+tests/test_tty_label: tests/test_tty_label.c newrole.c $(EXTRA_OBJS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_OBJS) $(LDLIBS)
+
 tests/test_controlling_tty: tests/test_controlling_tty.c newrole.c $(EXTRA_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_OBJS) $(LDLIBS)
 
-TESTS = tests/test_controlling_tty
+TESTS = tests/test_tty_label tests/test_controlling_tty
 
 test: $(TESTS)
 	for t in $(TESTS) ; do ./$$t || exit 1 ; done
 
 clean:
-	rm -f newrole *.o tests/test_controlling_tty
+	rm -f newrole *.o tests/test_tty_label tests/test_controlling_tty
 
 relabel: install
 	/sbin/restorecon $(DESTDIR)$(BINDIR)/newrole
