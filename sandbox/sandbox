@@ -33,6 +33,7 @@ import re
 import subprocess
 import selinux
 import signal
+import termios
 from tempfile import mkdtemp
 import pwd
 import sepolicy
@@ -317,7 +318,34 @@ def open_nofollow(path, flags):
         os.close(dirfd)
 
 
-def savefile(new, orig, X_ind):
+def terminal_settings():
+    """Return the settings of the terminal on standard input, if it is one"""
+    try:
+        settings = termios.tcgetattr(0)
+    except (termios.error, OSError):
+        return None
+    try:
+        if os.tcgetpgrp(0) != os.getpgrp():
+            # A background job sees the settings of the shell's line editor
+            settings[0] |= termios.ICRNL
+            settings[3] |= termios.ICANON | termios.ECHO | termios.ISIG
+    except OSError:
+        pass
+    return settings
+
+
+def reset_terminal(settings):
+    """The sandboxed program had the terminal as well: put the settings
+    back and drop the input, which may hold an answer that it prepared"""
+    try:
+        termios.tcflow(0, termios.TCOON)
+        termios.tcsetattr(0, termios.TCSANOW, settings)
+        termios.tcflush(0, termios.TCIFLUSH)
+    except termios.error as e:
+        raise OSError(*e.args)
+
+
+def savefile(new, orig, X_ind, settings=None):
     copy = False
     if X_ind:
         import gi
@@ -334,6 +362,8 @@ def savefile(new, orig, X_ind):
         if rc == Gtk.ResponseType.YES:
             copy = True
     else:
+        if settings:
+            reset_terminal(settings)
         ans = input(_("Do you want to save changes to '%s' (y/N): ") % orig)
         if re.match(_("[yY]"), ans):
             copy = True
@@ -780,6 +810,8 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
         selinux.setfscreatecon(None)
 
     def __execute(self):
+        settings = None
+        ended = False
         try:
             cmds = [SEUNSHARE, "-Z", self.__execcon]
             if self.__options.usecaps:
@@ -817,7 +849,10 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                     cmds += ["--", SANDBOXSH, WN, self.__options.windowsize, dpi]
                 else:
                     cmds += ["--"] + self.__paths
-                return subprocess.Popen(cmds).wait()
+                settings = terminal_settings()
+                rc = subprocess.Popen(cmds).wait()
+                ended = True
+                return rc
 
             pid = os.fork()
             if pid == 0:
@@ -849,7 +884,11 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                     try:
                         st = os.fstat(fd)
                         if stat.S_ISREG(st.st_mode) and st.st_mtime > mtime:
-                            savefile(fd, i, self.__options.X_ind)
+                            if not ended and not self.__options.X_ind:
+                                # The program may still run, and could
+                                # answer on the terminal that it shares
+                                raise OSError(_("the sandbox was interrupted"))
+                            savefile(fd, i, self.__options.X_ind, settings)
                     finally:
                         os.close(fd)
                 except OSError as e:
