@@ -134,6 +134,17 @@ int main(void)
 		  "/root", NULL },
 		/* the substituted home is not an absolute path */
 		{ "/srv/alice", "", "/srv/alice relative\n", "", NULL },
+		/* UTF-8, and what libselinux does not load as such */
+		{ "/home/caf\xc3\xa9/alice", "", "", "",
+		  "/home/caf\xc3\xa9/alice" },
+		{ "/home/\xe2\x82\xac/\xf0\x9f\x8f\xa0", "", "", "",
+		  "/home/\xe2\x82\xac/\xf0\x9f\x8f\xa0" },
+		{ "/home/caf\xe9/alice", "", "", "", NULL },
+		{ "/home/alice\xc3", "", "", "", NULL },
+		{ "/home/\xc0\xaf/alice", "", "", "", NULL },
+		{ "/home/\xed\xa0\x80/alice", "", "", "", NULL },
+		{ "/home/\xf4\x90\x80\x80/alice", "", "", "", NULL },
+		{ "/home/\xe2\x82/alice", "", "", "", NULL },
 	};
 	const struct {
 		const char *home, *dist, *roots, *labeled;
@@ -235,6 +246,27 @@ int main(void)
 	for (unsigned i = 0; i < sizeof(rooted) / sizeof(rooted[0]); i++)
 		cases += check(&sh, user, rooted[i].home, "", rooted[i].dist,
 			       "", rooted[i].roots, rooted[i].labeled);
+
+	/*
+	 * A home directory whose expression is too long for libselinux
+	 * once its dots are escaped, and the longest one that is not.
+	 */
+	{
+		static char longhome[1100], escaped[2200];
+		const char *start = "/home/";
+		size_t dots = 1020;
+
+		strcpy(longhome, start);
+		memset(longhome + strlen(start), '.', dots + 1);
+		cases += check(&sh, user, longhome, "", "", "", "", NULL);
+
+		longhome[strlen(start) + dots] = '\0';
+		strcpy(escaped, start);
+		for (size_t i = 0; i < dots; i++)
+			strcat(escaped, "\\.");
+		assert(strlen(escaped) == 2046);
+		cases += check(&sh, user, longhome, "", "", "", "", escaped);
+	}
 
 	semanage_user_free(user);
 	sepol_handle_destroy(sh.sepolh);
