@@ -1123,6 +1123,7 @@ int main(int argc, char **argv)
 			exit(-1);
 		}
 		if (sandbox > 0) {
+			pid_t pid;
 			int st;
 
 			/*
@@ -1136,8 +1137,24 @@ int main(int argc, char **argv)
 			signal(SIGTERM, SIG_IGN);
 			signal(SIGQUIT, SIG_IGN);
 
-			if (waitpid(sandbox, &st, 0) < 0)
-				exit(-1);
+			/*
+			 * Only the exit of the sandbox ends the wait. Any
+			 * thread of the sandbox can make this process its
+			 * tracer with PTRACE_TRACEME: waitpid() then also
+			 * returns for the stops of that thread, and the exit
+			 * of the sandbox is not reported until the thread has
+			 * been reaped, so wait for any child. Nobody would
+			 * resume a stopped tracee, so kill the sandbox.
+			 */
+			do {
+				pid = waitpid(-1, &st, __WALL);
+				if (pid < 0 && errno == EINTR)
+					continue;
+				if (pid < 0)
+					exit(-1);
+				if (WIFSTOPPED(st))
+					kill(sandbox, SIGKILL);
+			} while (pid != sandbox || WIFSTOPPED(st));
 			status_to_retval(st, st);
 			exit(st);
 		}
