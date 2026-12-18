@@ -796,6 +796,21 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 	if (!ttyn)
 		return 0;
 
+	/*
+	 * The terminal is opened again below, with CAP_DAC_OVERRIDE in the
+	 * builds that keep it, and the new shell or command gets the new
+	 * descriptor. That must not be more than the caller has: a member
+	 * of the group tty can open the terminal of another user for
+	 * writing, but not for reading.
+	 */
+	rc = fcntl(STDIN_FILENO, F_GETFL);
+	if (rc < 0 || (rc & O_ACCMODE) != O_RDWR) {
+		fprintf(stderr,
+			_("Error!  %s is not open for reading and writing.\n"),
+			ttyn);
+		return -1;
+	}
+
 	/* Re-open TTY descriptor */
 	fd = open("/proc/self/fd/0", O_RDWR | O_NONBLOCK);
 	if (fd < 0) {

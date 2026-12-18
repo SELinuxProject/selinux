@@ -1,6 +1,7 @@
 load_policy/load_policy
 newrole/newrole
 newrole/tests/test_audit_context
+newrole/tests/test_tty_access
 newrole/tests/test_tty_label
 run_init/open_init_pty
 run_init/run_init
