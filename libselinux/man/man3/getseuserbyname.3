@@ -49,7 +49,12 @@ the function always fails.  If reading the file fails, the function fails
 unless the entry for the Linux user was read before the error.
 
 An entry for the Linux user itself takes precedence over the entries for
-groups, and these over the default entry.  If the file has an entry for a group
+groups, and these over the default entry.  A group entry is only selected by
+membership of the group and the default entry only when no other entry
+matches: a Linux username that is spelled like the name of one of these
+entries, such as
+.BR %staff " or " __default__ ,
+does not select it.  If the file has an entry for a group
 and the user or group database cannot be read, so that it is not known whether
 the user is a member, the function fails instead of using the default entry,
 unless there is an entry for the user itself or a group listed before matches.

@@ -33,6 +33,8 @@ Where:
 \fRThe  GNU/Linux user id, or if preceded by the percentage (\fB%\fR) symbol, then a GNU/Linux group id.
 .br
 An optional entry set to \fB__default__\fR can be provided as a fall back if required.
+.br
+A GNU/Linux user whose name begins with \fB%\fR or is \fB__default__\fR cannot have an entry of its own: these entries are never matched against the name of the user.
 .RE
 .I seuser_id
 .RS

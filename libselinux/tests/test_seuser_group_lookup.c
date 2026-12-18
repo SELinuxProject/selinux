@@ -124,10 +124,19 @@ int __wrap_getpwnam_r(const char *name, struct passwd *pwd, char *buf,
 		}
 		assert(buflen == 2 * first_buflen);
 	}
-	if (strcmp(name, "alice") && strcmp(name, "bob"))
-		return 0;
+	/*
+	 * %confined is not in the group confined. %staff and __default__ are,
+	 * as it is their primary group, and %staff is not in the group staff.
+	 */
 	memset(pwd, 0, sizeof(*pwd));
-	pwd->pw_gid = strcmp(name, "alice") ? GID_OTHER : GID_STAFF;
+	if (!strcmp(name, "alice"))
+		pwd->pw_gid = GID_STAFF;
+	else if (!strcmp(name, "bob") || !strcmp(name, "%confined"))
+		pwd->pw_gid = GID_OTHER;
+	else if (!strcmp(name, "%staff") || !strcmp(name, "__default__"))
+		pwd->pw_gid = GID_CONFINED;
+	else
+		return 0;
 	*result = pwd;
 	return 0;
 }
@@ -498,6 +507,31 @@ int main(void)
 			 "s0-s0:c0.c1023", 0, 1);
 		run_case(api, "alice", FAULT_GRNAM_RETRY, "confined", "group_u",
 			 "s0", 0, 2);
+
+		/*
+		 * A user whose name is spelled like a group entry is not a
+		 * member for that, and one named like the default entry is
+		 * still mapped by its group. It makes no difference whether
+		 * there is such a user.
+		 */
+		run_case(api, "%confined", FAULT_NONE, NULL, "default_u",
+			 "s0-s0:c0.c1023", 0, 1);
+		run_case(api, "__default__", FAULT_NONE, NULL, "group_u", "s0",
+			 0, 1);
+		run_case(api, "%other", FAULT_NONE, NULL, "default_u",
+			 "s0-s0:c0.c1023", 0, 1);
+		put_file(seusers, "%other:other_u:s0\n"
+				  "%staff:staff_u:s0\n"
+				  "%confined:group_u:s0\n"
+				  "__default__:default_u:s0\n");
+		run_case(api, "%other", FAULT_NONE, NULL, "default_u", "s0", 0,
+			 3);
+		run_case(api, "%staff", FAULT_NONE, NULL, "group_u", "s0", 0,
+			 3);
+		put_file(seusers, "%confined:group_u:s0\n");
+		run_case(api, "%confined", FAULT_NONE, NULL, "%confined", NULL,
+			 0, 1);
+		put_file(seusers, group_first);
 
 		/* Membership unknown: fail, whoever is asked about. */
 		run_case(api, "alice", FAULT_GRNAM, "confined", NULL, NULL,

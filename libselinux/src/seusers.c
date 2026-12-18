@@ -292,7 +292,10 @@ int getseuserbyname(const char *name, char **r_seuser, char **r_level)
 			break;
 		}
 
-		if (!strcmp(username, name))
+		/* Only an entry for a user is matched by name: a group entry
+		   is selected by membership, the default as the last resort. */
+		if (username[0] != '%' && strcmp(username, "__default__") &&
+		    !strcmp(username, name))
 			break;
 
 		/* Once a group lookup has failed, membership of the groups
