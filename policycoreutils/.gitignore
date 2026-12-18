@@ -1,5 +1,6 @@
 load_policy/load_policy
 newrole/newrole
+newrole/tests/test_controlling_tty
 run_init/open_init_pty
 run_init/run_init
 secon/secon

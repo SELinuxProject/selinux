@@ -60,6 +60,7 @@
 #include <stdlib.h> /* for malloc(), realloc(), free() */
 #include <pwd.h> /* for getpwuid() */
 #include <ctype.h>
+#include <sys/ioctl.h> /* for TIOCGWINSZ, TIOCNOTTY */
 #include <sys/types.h> /* to make getuid() and getpwuid() happy */
 #include <sys/wait.h> /* for wait() */
 #include <getopt.h> /* for getopt_long() form of getopt() */
@@ -720,8 +721,9 @@ static int send_audit_message(int success, const char *old_context,
 		rc = -1;
 		goto out;
 	}
+	/* Without a name, libaudit would look for a terminal itself. */
 	rc = audit_log_user_message(audit_fd, AUDIT_USER_ROLE_CHANGE, msg, NULL,
-				    NULL, ttyn, success);
+				    NULL, ttyn ? ttyn : "?", success);
 	if (rc <= 0) {
 		fprintf(stderr, _("Error sending audit message.\n"));
 		rc = -1;
@@ -957,9 +959,12 @@ static int parse_command_line_arguments(int argc, char **argv, char *ttyn,
 			 * master, so relabeling only the pty would allow an
 			 * uncontrolled flow between the two levels.  This
 			 * is not intended to restrict where newrole -l may be
-			 * run from: if ttyn is NULL, relabel_tty() relabels
-			 * nothing and there is nothing to check.  Policy
-			 * controls the level change itself.
+			 * run from: if ttyn is NULL, standard input is not a
+			 * terminal (get_tty_name()), relabel_tty() relabels
+			 * nothing, and the new process does not keep the
+			 * controlling terminal of the caller
+			 * (drop_controlling_tty()).
+			 * Policy controls the level change itself.
 			 */
 			if (ttyn) {
 				if (fgetfilecon(STDIN_FILENO, &tty_con) >= 0) {
@@ -1076,6 +1081,67 @@ err_free:
 	/* Don't free new_con, context_free(context) handles this */
 	context_free(context);
 	return -1;
+}
+
+/*
+ * Set *ttyn to the name of the terminal on standard input, or to NULL if
+ * standard input is not a terminal. Returns zero on success, non-zero if
+ * standard input is a terminal whose name cannot be told.
+ *
+ * Such a terminal could not be relabeled for the new context, nor checked
+ * for a change of level, and the new shell or command would have it all
+ * the same, also as its controlling terminal: see drop_controlling_tty().
+ *
+ * ttyname() and isatty() ask the line discipline of the terminal, which
+ * any process that has the terminal open can change: with one that answers
+ * nothing (N_NULL) both fail on a terminal as they do on a pipe, and the
+ * new shell or command only has to set the usual one again. The window
+ * size is kept by the terminal itself, whatever the line discipline; a
+ * terminal that has been hung up does not have it, nor anything else.
+ */
+static int get_tty_name(char **ttyn)
+{
+	struct winsize ws;
+
+	*ttyn = ttyname(STDIN_FILENO);
+	if (*ttyn && **ttyn != '\0')
+		return 0;
+
+	*ttyn = NULL;
+	if (isatty(STDIN_FILENO) || !ioctl(STDIN_FILENO, TIOCGWINSZ, &ws))
+		return -1;
+	return 0;
+}
+
+/*
+ * Give up the controlling terminal, for this process and for those that it
+ * starts. Returns zero on success, non-zero otherwise.
+ *
+ * The terminal of the caller is relabeled for the new context only if it is
+ * standard input. Otherwise the new shell or command has no business with
+ * it, but would still reach it as /dev/tty, whatever its label is, and
+ * could put input on it for the shell of the caller (TIOCSTI).
+ *
+ * A process that is not a session leader gives up the terminal for itself
+ * only and stays in its process group, so the signals of the terminal still
+ * reach it, and it cannot get the terminal back.
+ */
+static int drop_controlling_tty(void)
+{
+	int fd, rc;
+
+	fd = open("/dev/tty", O_RDONLY | O_NOCTTY | O_CLOEXEC);
+	if (fd < 0 && errno == ENXIO)
+		return 0; /* there is none */
+	if (fd >= 0) {
+		rc = ioctl(fd, TIOCNOTTY);
+		close(fd);
+		if (!rc)
+			return 0;
+	}
+
+	/* a session of its own has no controlling terminal either */
+	return setsid() < 0 ? -1 : 0;
 }
 
 /**
@@ -1212,8 +1278,12 @@ int main(int argc, char *argv[])
 		return -1;
 	}
 
-	ttyn = ttyname(STDIN_FILENO);
-	if (!ttyn || *ttyn == '\0') {
+	if (get_tty_name(&ttyn)) {
+		fprintf(stderr,
+			_("Error!  Could not retrieve the name of the terminal.\n"));
+		return -1;
+	}
+	if (!ttyn) {
 		fprintf(stderr,
 			_("Warning!  Could not retrieve tty information.\n"));
 	}
@@ -1394,6 +1464,10 @@ int main(int argc, char *argv[])
 			fprintf(stderr, _("Could not replace descriptors.\n"));
 			goto err_close_pam;
 		}
+	} else if (drop_controlling_tty()) {
+		fprintf(stderr,
+			_("Could not give up the controlling terminal.\n"));
+		goto err_close_pam;
 	}
 	/*
 	 * Step 5:  Execute a new shell with the new context in `new_context'. 

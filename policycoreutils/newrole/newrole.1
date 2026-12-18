@@ -101,24 +101,42 @@ relabeled in that case.
 Whether the level change itself is allowed is determined by the SELinux
 policy.
 .PP
-If the caller has a controlling terminal, the new shell or command
-shares it.
+If standard input is not a terminal, the new shell or command is started
+without a controlling terminal:
+.I /dev/tty
+is not available to it.
+.PP
+If standard input is a terminal, the new shell or command shares it with
+the caller as its controlling terminal.
+.B newrole
+fails if it cannot get the name of that terminal.
 On systems that permit the
 .B TIOCSTI
-ioctl, a program in the new context can leave input on that terminal
-for the caller's shell to read in its original context after
+ioctl, a program in the new context can put input on that terminal, which
+the caller's shell reads in its original context when
 .B newrole
-exits.
+is stopped or has exited.
+With
+.BR \-l ,
+this is a flow of information between the two levels that the policy does
+not control.
 .PP
 When running untrusted programs in the new context, use a dedicated
 terminal that no shell in the original context will read afterward,
 or configure SELinux policy to deny
 .B TIOCSTI
-to the new domain.
+to the new domain, both on its terminals and on
+.IR /dev/tty .
 Since Linux 6.2, setting
 .I dev.tty.legacy_tiocsti
 to 0 blocks this ioctl for processes without
-.BR CAP_SYS_ADMIN .
+.BR CAP_SYS_ADMIN ;
+the default of this setting is taken from the kernel configuration
+.RB ( CONFIG_LEGACY_TIOCSTI ),
+and permits the ioctl unless that was changed.
+On a virtual console, a process without
+.B CAP_SYS_ADMIN
+can also paste the selection as input before Linux 6.7.
 .SH EXAMPLE
 .br
 Changing role:
