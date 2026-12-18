@@ -1084,33 +1084,58 @@ err_free:
 }
 
 /*
- * Set *ttyn to the name of the terminal on standard input, or to NULL if
- * standard input is not a terminal. Returns zero on success, non-zero if
- * standard input is a terminal whose name cannot be told.
+ * Set *ttyn to the name of the terminal on standard input, in buf, or to
+ * NULL if standard input is not a terminal. Returns zero on success,
+ * non-zero if standard input is a terminal whose name cannot be told.
  *
  * Such a terminal could not be relabeled for the new context, nor checked
  * for a change of level, and the new shell or command would have it all
  * the same, also as its controlling terminal: see drop_controlling_tty().
  *
- * ttyname() and isatty() ask the line discipline of the terminal, which
+ * ttyname_r() and isatty() ask the line discipline of the terminal, which
  * any process that has the terminal open can change: with one that answers
  * nothing (N_NULL) both fail on a terminal as they do on a pipe, and the
  * new shell or command only has to set the usual one again. The window
  * size is kept by the terminal itself, whatever the line discipline; a
  * terminal that has been hung up does not have it, nor anything else.
+ *
+ * The name is kept in a buffer of newrole: a PAM module that calls
+ * ttyname() would replace what that function returns.
  */
-static int get_tty_name(char **ttyn)
+static int get_tty_name(char *buf, size_t size, char **ttyn)
 {
 	struct winsize ws;
 
-	*ttyn = ttyname(STDIN_FILENO);
-	if (*ttyn && **ttyn != '\0')
+	if (!ttyname_r(STDIN_FILENO, buf, size) && buf[0] != '\0') {
+		*ttyn = buf;
 		return 0;
+	}
 
 	*ttyn = NULL;
 	if (isatty(STDIN_FILENO) || !ioctl(STDIN_FILENO, TIOCGWINSZ, &ws))
 		return -1;
 	return 0;
+}
+
+/*
+ * Return whether the name is one that a terminal device has: a path in
+ * /dev, of letters, digits and "/", "-", "_" and ".", without "..".
+ *
+ * The name goes to PAM and into the audit record as it is. ttyname() also
+ * returns the name that the caller opened the terminal by, if that still
+ * leads to the terminal, and the caller can make that a name with spaces and
+ * with fields of an audit record in it.
+ */
+static int tty_name_ok(const char *name)
+{
+	if (strncmp(name, "/dev/", 5) != 0 || strstr(name, ".."))
+		return 0;
+
+	for (const char *p = name; *p; p++) {
+		if (!isalnum((unsigned char)*p) && !strchr("/-_.", *p))
+			return 0;
+	}
+	return 1;
 }
 
 /*
@@ -1205,6 +1230,7 @@ int main(int argc, char *argv[])
 
 	struct passwd pw; /* struct derived from passwd file line */
 	char *ttyn = NULL; /* tty path */
+	char ttyn_buf[256];
 
 	char **old_environ;
 	int preserve_environment;
@@ -1278,7 +1304,7 @@ int main(int argc, char *argv[])
 		return -1;
 	}
 
-	if (get_tty_name(&ttyn)) {
+	if (get_tty_name(ttyn_buf, sizeof(ttyn_buf), &ttyn)) {
 		fprintf(stderr,
 			_("Error!  Could not retrieve the name of the terminal.\n"));
 		return -1;
@@ -1286,6 +1312,10 @@ int main(int argc, char *argv[])
 	if (!ttyn) {
 		fprintf(stderr,
 			_("Warning!  Could not retrieve tty information.\n"));
+	} else if (!tty_name_ok(ttyn)) {
+		fprintf(stderr,
+			_("Error!  The name of the terminal is not that of a device in /dev.\n"));
+		return -1;
 	}
 
 	if (parse_command_line_arguments(argc, argv, ttyn, old_context,

@@ -10,6 +10,11 @@
  * neither relabeled nor given up. That includes one whose line discipline
  * has it look like no terminal.
  *
+ * The name of the terminal goes to PAM and into the audit record. The caller
+ * can open the terminal by a name of its choice, with spaces and with fields
+ * of an audit record in it, and ttyname() returns that name; newrole only
+ * takes the name of a device in /dev.
+ *
  * newrole.c is compiled into the test. A pseudoterminal is made the
  * controlling terminal of a session that the test starts, so neither
  * SELinux nor a privilege is needed.
@@ -30,25 +35,23 @@
 #define N_NULL 27
 #endif
 
-/* What ttyname() fails with, if anything, e.g. for a terminal of a devpts
+/* What ttyname_r() fails with, if anything, e.g. for a terminal of a devpts
  * that is not mounted here. */
 static int ttyname_errno;
 
-static char *test_ttyname(int fd)
+static int test_ttyname_r(int fd, char *buf, size_t size)
 {
-	if (ttyname_errno) {
-		errno = ttyname_errno;
-		return NULL;
-	}
-	return ttyname(fd);
+	if (ttyname_errno)
+		return ttyname_errno;
+	return ttyname_r(fd, buf, size);
 }
 
 /* main() of newrole.c is not used here */
 int newrole_main(int argc, char *argv[]);
 #define main newrole_main
-#define ttyname test_ttyname
+#define ttyname_r test_ttyname_r
 #include "../newrole.c"
-#undef ttyname
+#undef ttyname_r
 #undef main
 
 static int failures;
@@ -70,13 +73,31 @@ static int have_dev_tty(void)
 	return 1;
 }
 
+static void check_name(const char *name, int accepted)
+{
+	char what[256];
+	size_t n = 0;
+
+	n += snprintf(what, sizeof(what), "the name ");
+	for (const char *p = name; *p && n < sizeof(what) - 20; p++) {
+		if (*p > 0x20 && *p < 0x7f)
+			what[n++] = *p;
+		else
+			n += snprintf(what + n, sizeof(what) - n, "\\%03o",
+				      (unsigned char)*p);
+	}
+	snprintf(what + n, sizeof(what) - n, " is %s",
+		 accepted ? "taken" : "refused");
+	check(what, tty_name_ok(name) == accepted);
+}
+
 /* What the new shell or command is: a child of the process on the terminal. */
 __attribute__((noreturn)) static void command(const char *slave_name, int ready)
 {
 	pid_t session = getsid(0), group = getpgrp();
 	int fd;
 
-	char *name;
+	char buf[64], *name;
 	int fds[2], ldisc;
 
 	/* standard input: the terminal, then a pipe */
@@ -85,10 +106,30 @@ __attribute__((noreturn)) static void command(const char *slave_name, int ready)
 		_exit(2);
 	close(fd);
 	check("a terminal on standard input has its name",
-	      !get_tty_name(&name) && name && !strcmp(name, slave_name));
+	      !get_tty_name(buf, sizeof(buf), &name) && name &&
+		      !strcmp(name, slave_name));
 	ttyname_errno = ENODEV;
-	check("a terminal without a name is refused", get_tty_name(&name));
+	check("a terminal without a name is refused",
+	      get_tty_name(buf, sizeof(buf), &name));
 	ttyname_errno = 0;
+	check("a terminal with a name that is too long is refused",
+	      get_tty_name(buf, 4, &name));
+
+	check_name("/dev/pts/0", 1);
+	check_name("/dev/tty1", 1);
+	check_name("/dev/ttyS0", 1);
+	check_name("/dev/console", 1);
+	check_name("/dev/lxc/tty1", 1);
+	check_name("/dev/serial/by-id/usb-FTDI_FT232R-if00-port0", 1);
+	check_name(slave_name, 1);
+	check_name("/tmp/tmpdir/pts res=failed terminal=/1", 0);
+	check_name("/dev/shm/pts res=failed terminal=/1", 0);
+	check_name("/dev/shm/pts\x1d/1", 0);
+	check_name("/dev/pts/1\n", 0);
+	check_name("/dev/shm/a=b/1", 0);
+	check_name("/tmp/pts/1", 0);
+	check_name("/dev/../tmp/pts/1", 0);
+	check_name("pts/1", 0);
 
 	/*
 	 * Any process on the terminal can set a line discipline with which
@@ -103,22 +144,24 @@ __attribute__((noreturn)) static void command(const char *slave_name, int ready)
 		check("the terminal looks like none with N_NULL",
 		      !isatty(STDIN_FILENO) && !ttyname(STDIN_FILENO));
 		check("a terminal with N_NULL is refused",
-		      get_tty_name(&name) && !name);
+		      get_tty_name(buf, sizeof(buf), &name) && !name);
 		ldisc = N_TTY;
 		check("the terminal is one again with N_TTY",
 		      !ioctl(STDIN_FILENO, TIOCSETD, &ldisc) &&
 			      isatty(STDIN_FILENO));
-		check("and has its name", !get_tty_name(&name) && name &&
-						  !strcmp(name, slave_name));
+		check("and has its name",
+		      !get_tty_name(buf, sizeof(buf), &name) && name &&
+			      !strcmp(name, slave_name));
 	}
 
 	ttyname_errno = ENODEV;
 	if (dup2(fds[0], STDIN_FILENO) < 0)
 		_exit(2);
 	check("a pipe has no name and is not refused",
-	      !get_tty_name(&name) && !name);
+	      !get_tty_name(buf, sizeof(buf), &name) && !name);
 	ttyname_errno = 0;
-	check("nor without the failure", !get_tty_name(&name) && !name);
+	check("nor without the failure",
+	      !get_tty_name(buf, sizeof(buf), &name) && !name);
 	close(fds[0]);
 	close(fds[1]);
 
