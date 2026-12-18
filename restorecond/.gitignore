@@ -1,3 +1,4 @@
 restorecond
 tests/test_watch_dots
 tests/test_user_overflow
+tests/test_log_escape

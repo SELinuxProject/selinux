@@ -203,6 +203,42 @@ static int has_dot_component(const char *path)
 	return 0;
 }
 
+/*
+ * Return a copy of name with its control characters written as \ooo, as
+ * the messages of libselinux are written: the name of a file can hold a
+ * newline, and with it a line of the choosing of whoever made the file.
+ */
+static char *escape_name(const char *name)
+{
+	char *buf, *p;
+
+	buf = calloc(strlen(name) + 1, 4);
+	if (!buf)
+		exitApp("Out of Memory");
+
+	for (p = buf; *name; name++) {
+		unsigned char c = (unsigned char)*name;
+
+		if (c < 0x20 || c == 0x7f)
+			p += sprintf(p, "\\%03o", c);
+		else
+			*p++ = (char)c;
+	}
+	return buf;
+}
+
+/* Tell the user or the system log that path could not be dealt with. */
+static void report(const char *what, const char *path, const char *why)
+{
+	char *name = escape_name(path);
+
+	if (!run_as_user)
+		syslog(LOG_ERR, "%s (%s) %s\n", what, name, why);
+	else
+		fprintf(stderr, "%s (%s) %s\n", what, name, why);
+	free(name);
+}
+
 void watch_list_add(int fd, const char *path)
 {
 	char procfd[32];
@@ -227,14 +263,7 @@ void watch_list_add(int fd, const char *path)
 	 * maintains the account chooses it.
 	 */
 	if (strchr(path, '/') && has_dot_component(dir)) {
-		if (!run_as_user)
-			syslog(LOG_ERR,
-			       "Unable to watch (%s): . or .. in the path\n",
-			       path);
-		else
-			fprintf(stderr,
-				"Unable to watch (%s): . or .. in the path\n",
-				path);
+		report("Unable to watch", path, ". or .. in the path");
 		free(xb);
 		free(xd);
 		return;
@@ -268,13 +297,10 @@ void watch_list_add(int fd, const char *path)
 	}
 
 	if (ptr->wd == -1) {
+		const char *why = strerror(errno);
+
 		free(ptr);
-		if (!run_as_user)
-			syslog(LOG_ERR, "Unable to watch (%s) %s\n", path,
-			       strerror(errno));
-		else
-			fprintf(stderr, "Unable to watch (%s) %s\n", path,
-				strerror(errno));
+		report("Unable to watch", path, why);
 		goto end;
 	}
 
@@ -312,16 +338,9 @@ end:
 				continue;
 			if (selinux_restorecon(p, r_opts.restorecon_flags) <
 			    0) {
-				if (errno != ENOENT) {
-					if (!run_as_user)
-						syslog(LOG_ERR,
-						       "Unable to relabel (%s) %s\n",
-						       p, strerror(errno));
-					else
-						fprintf(stderr,
-							"Unable to relabel (%s) %s\n",
-							p, strerror(errno));
-				}
+				if (errno != ENOENT)
+					report("Unable to relabel", p,
+					       strerror(errno));
 			}
 		}
 		globfree(&globbuf);
@@ -343,8 +362,12 @@ int watch_list_find(int wd, const char *file)
 
 	ptr = firstDir;
 
-	if (debug_mode)
-		printf("%d: File=%s\n", wd, file);
+	if (debug_mode) {
+		char *name = escape_name(file);
+
+		printf("%d: File=%s\n", wd, name);
+		free(name);
+	}
 	while (ptr != NULL) {
 		if (ptr->wd == wd) {
 			int exact = 0;
@@ -357,19 +380,9 @@ int watch_list_find(int wd, const char *file)
 				if (selinux_restorecon(
 					    path, r_opts.restorecon_flags) <
 				    0) {
-					if (errno != ENOENT) {
-						if (!run_as_user)
-							syslog(LOG_ERR,
-							       "Unable to relabel (%s) %s\n",
-							       path,
-							       strerror(errno));
-						else
-							fprintf(stderr,
-								"Unable to relabel (%s) %s\n",
-								path,
-								strerror(
-									errno));
-					}
+					if (errno != ENOENT)
+						report("Unable to relabel",
+						       path, strerror(errno));
 				}
 
 				free(path);
