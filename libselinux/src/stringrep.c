@@ -7,6 +7,7 @@
 #include <limits.h>
 #include <unistd.h>
 #include <errno.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,14 +53,216 @@ get_class_cache_entry_value(security_class_t c)
 	return node;
 }
 
-static struct discover_class_node *discover_class(const char *s)
+/*
+ * A policy load builds the directories of all classes anew aside, exchanges
+ * the new "class" directory with the one in place, and then removes the old
+ * one with all that is below it, name by name. A lookup that goes on below
+ * the old directory finds some names and not others, long before the
+ * directories that it has open are removed themselves: a class or a
+ * permission that the old and the new policy both define can be missing.
+ *
+ * So what is found, and what is not found, below a "class" directory only
+ * counts if that directory was in place all the time. It is, if it is still
+ * in place afterwards: one that has been replaced does not come back. The
+ * new directory has the inode number of the old one, but the old one is no
+ * longer in the root directory of selinuxfs.
+ *
+ * Returns 1 if class_fd is in place, 0 if it has been replaced, and -1 if
+ * that cannot be told.
+ */
+static int class_dir_in_place(int class_fd, const struct stat *root)
 {
-	int fd, ret, saved_errno;
-	const int entry_errno = errno;
+	struct stat parent;
+
+	if (fstatat(class_fd, "..", &parent, 0) < 0) {
+		/* removed, so not in place */
+		return errno == ENOENT ? 0 : -1;
+	}
+
+	return parent.st_dev == root->st_dev && parent.st_ino == root->st_ino;
+}
+
+/*
+ * Read the value and the permissions of the class s into node, all from the
+ * "class" directory that is in place when the lookup starts.
+ *
+ * Returns 0 on success and -1 on failure with errno set: to EINVAL only if
+ * the loaded policy does not define the class, and to ESTALE if a policy
+ * load has replaced the directory meanwhile, in which case nothing that
+ * was read or not found there has a meaning, or has taken away a part of
+ * the class that was there.
+ */
+static int read_class(const char *s, struct discover_class_node *node)
+{
+	int root_fd, class_fd = -1, fd = -1, ret, saved_errno, rc = -1;
 	char path[PATH_MAX];
 	char buf[20];
 	DIR *dir = NULL;
 	struct dirent *dentry;
+	struct stat root;
+
+	/*
+	 * Names are looked up below these two directories, and nothing is
+	 * read from them: that takes search permission, as a lookup by
+	 * pathname does, not read permission. A kernel without O_PATH
+	 * ignores it; one that has it may not have fstat() for it yet.
+	 */
+	root_fd = open(selinux_mnt, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	if (root_fd < 0)
+		goto unknown;
+
+	if (fstatat(root_fd, ".", &root, 0) < 0) {
+		saved_errno = errno;
+		close(root_fd);
+		errno = saved_errno;
+		goto out;
+	}
+
+	class_fd = openat(root_fd, "class", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	saved_errno = errno;
+	close(root_fd);
+	errno = saved_errno;
+	if (class_fd < 0)
+		goto unknown;
+
+	/* load up class index */
+	ret = snprintf(path, sizeof path, "%s/index", s);
+	if (ret < 0 || (size_t)ret >= sizeof path) {
+		errno = ENAMETOOLONG;
+		goto out;
+	}
+
+	fd = openat(class_fd, path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		goto unknown;
+
+	memset(buf, 0, sizeof(buf));
+	ret = read(fd, buf, sizeof(buf) - 1);
+	if (ret < 0)
+		goto out;
+	close(fd);
+	fd = -1;
+
+	if (sscanf(buf, "%hu", &node->value) != 1) {
+		errno = EIO;
+		goto out;
+	}
+
+	/* load up permission indices */
+	ret = snprintf(path, sizeof path, "%s/perms", s);
+	if (ret < 0 || (size_t)ret >= sizeof path) {
+		errno = ENAMETOOLONG;
+		goto out;
+	}
+
+	fd = openat(class_fd, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0)
+		goto vanished;
+
+	dir = fdopendir(fd);
+	if (dir == NULL)
+		goto out;
+	/* closedir() closes it */
+	fd = -1;
+
+	for (;;) {
+		unsigned int value;
+		struct stat m;
+
+		/* NULL with errno unchanged is the end of the directory */
+		errno = 0;
+		dentry = readdir(dir);
+		if (dentry == NULL) {
+			/* a short list would make defined permissions unknown */
+			if (errno)
+				goto out;
+			break;
+		}
+
+		fd = openat(dirfd(dir), dentry->d_name, O_RDONLY | O_CLOEXEC);
+		if (fd < 0)
+			goto vanished;
+
+		if (fstat(fd, &m) < 0)
+			goto out;
+
+		if (m.st_mode & S_IFDIR) {
+			close(fd);
+			fd = -1;
+			continue;
+		}
+
+		memset(buf, 0, sizeof(buf));
+		ret = read(fd, buf, sizeof(buf) - 1);
+		if (ret < 0)
+			goto out;
+		close(fd);
+		fd = -1;
+
+		if (sscanf(buf, "%u", &value) != 1) {
+			errno = EIO;
+			goto out;
+		}
+
+		if (value == 0 || value > MAXVECTORS) {
+			errno = EIO;
+			goto out;
+		}
+
+		node->perms[value - 1] = strdup(dentry->d_name);
+		if (node->perms[value - 1] == NULL)
+			goto out;
+	}
+
+	rc = 0;
+	goto out;
+
+vanished:
+	/*
+	 * The class has an index, and its permissions, or one that was just
+	 * listed, are not there: only a policy load takes them away, also one
+	 * that leaves the directory in place, as before Linux 5.10.
+	 */
+	if (errno == ENOENT)
+		errno = ESTALE;
+	goto out;
+
+unknown:
+	/* selinuxfs has no entry: the policy lacks the class */
+	if (errno == ENOENT)
+		errno = EINVAL;
+out:
+	saved_errno = errno;
+	if (class_fd >= 0) {
+		/*
+		 * Neither the end of the permissions nor a failure, least of
+		 * all a missing entry, means what it says if a policy load has
+		 * replaced the directory. Nor if that cannot be ruled out.
+		 */
+		ret = class_dir_in_place(class_fd, &root);
+		if (ret < 0) {
+			/* callers take EINVAL for an undefined class */
+			saved_errno = errno == EINVAL ? ESTALE : errno;
+			rc = -1;
+		} else if (ret == 0) {
+			saved_errno = ESTALE;
+			rc = -1;
+		}
+		close(class_fd);
+	}
+	if (dir)
+		closedir(dir);
+	if (fd >= 0)
+		close(fd);
+	errno = saved_errno;
+	return rc;
+}
+
+static struct discover_class_node *discover_class(const char *s)
+{
+	int saved_errno;
+	unsigned int tries = 0;
+	const int entry_errno = errno;
 	size_t i;
 
 	struct discover_class_node *node;
@@ -94,114 +297,31 @@ static struct discover_class_node *discover_class(const char *s)
 	if (node->name == NULL)
 		goto err;
 
-	/* load up class index */
-	ret = snprintf(path, sizeof path, "%s/class/%s/index", selinux_mnt, s);
-	if (ret < 0 || (size_t)ret >= sizeof path) {
-		errno = ENAMETOOLONG;
-		goto err;
-	}
-
-	fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		/* selinuxfs has no entry: the policy lacks the class */
-		if (errno == ENOENT)
-			errno = EINVAL;
-		goto err;
-	}
-
-	memset(buf, 0, sizeof(buf));
-	ret = read(fd, buf, sizeof(buf) - 1);
-	if (ret < 0)
-		goto err_close;
-	close(fd);
-
-	if (sscanf(buf, "%hu", &node->value) != 1) {
-		errno = EIO;
-		goto err;
-	}
-
-	/* load up permission indices */
-	ret = snprintf(path, sizeof path, "%s/class/%s/perms", selinux_mnt, s);
-	if (ret < 0 || (size_t)ret >= sizeof path) {
-		errno = ENAMETOOLONG;
-		goto err;
-	}
-
-	dir = opendir(path);
-	if (dir == NULL)
-		goto err;
-
-	for (;;) {
-		unsigned int value;
-		struct stat m;
-
-		/* NULL with errno unchanged is the end of the directory */
-		errno = 0;
-		dentry = readdir(dir);
-		if (dentry == NULL) {
-			/* a short list would make defined permissions unknown */
-			if (errno)
-				goto err;
-			break;
-		}
-
-		ret = snprintf(path, sizeof path, "%s/class/%s/perms/%s",
-			       selinux_mnt, s, dentry->d_name);
-		if (ret < 0 || (size_t)ret >= sizeof path) {
-			errno = ENAMETOOLONG;
-			goto err;
-		}
-
-		fd = open(path, O_RDONLY | O_CLOEXEC);
-		if (fd < 0)
+	/*
+	 * Read the class again when a policy load has replaced the classes
+	 * during the read. A lookup that keeps being overtaken fails with
+	 * ESTALE: it has not found out whether the class is defined.
+	 */
+	while (read_class(s, node) < 0) {
+		if (errno != ESTALE || tries++ == 3)
 			goto err;
 
-		if (fstat(fd, &m) < 0)
-			goto err_close;
-
-		if (m.st_mode & S_IFDIR) {
-			close(fd);
-			continue;
+		for (i = 0; i < MAXVECTORS; i++) {
+			free(node->perms[i]);
+			node->perms[i] = NULL;
 		}
-
-		memset(buf, 0, sizeof(buf));
-		ret = read(fd, buf, sizeof(buf) - 1);
-		if (ret < 0)
-			goto err_close;
-		close(fd);
-
-		if (sscanf(buf, "%u", &value) != 1) {
-			errno = EIO;
-			goto err;
-		}
-
-		if (value == 0 || value > MAXVECTORS) {
-			errno = EIO;
-			goto err;
-		}
-
-		node->perms[value - 1] = strdup(dentry->d_name);
-		if (node->perms[value - 1] == NULL)
-			goto err;
 	}
-	closedir(dir);
 
-	/* the loop above clears errno, which a success must not do */
+	/* reading the directory clears errno, which a success must not do */
 	errno = entry_errno;
 	return node;
 
-err_close:
-	saved_errno = errno;
-	close(fd);
-	errno = saved_errno;
 err:
 	/*
 	 * Callers tell an undefined class (EINVAL) from a failed lookup by
 	 * errno, so keep the cleanup from changing it.
 	 */
 	saved_errno = errno;
-	if (dir)
-		closedir(dir);
 	if (node->perms) {
 		for (i = 0; i < MAXVECTORS; i++)
 			free(node->perms[i]);
