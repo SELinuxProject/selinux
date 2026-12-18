@@ -10,6 +10,20 @@ seunshare \- Run cmd with alternate homedir, tmpdir and/or SELinux context
 Run the
 .I executable
 within the specified context, using custom home directory and /tmp directory. The seunshare command unshares from the default namespace, then mounts the specified homedir and tmpdir over the default homedir and /tmp. Finally it tells the kernel to execute the application under the specified SELinux context.
+.PP
+The
+.I executable
+runs in a new PID namespace, in a session of its own. The first process of
+the namespace is a process of
+.B seunshare
+that waits for the
+.IR executable :
+when the
+.I executable
+exits, every process that is left in the namespace is killed.
+.B seunshare
+passes SIGINT on to the process group of the
+.IR executable .
 
 .TP
 \fB\-h homedir\fR

@@ -15,6 +15,7 @@
 #include <sys/xattr.h>
 #include <syslog.h>
 #include <sys/mount.h>
+#include <sys/mman.h>
 #ifdef __NR_openat2
 #include <linux/openat2.h>
 #endif
@@ -62,6 +63,7 @@
 #endif
 
 #define DEFAULT_PATH "/usr/bin:/bin"
+#define SANDBOX_STACK_SIZE (1024 * 1024)
 #define USAGE_STRING \
 	_("USAGE: seunshare [ -v ] [ -C ] [ -k ] [ -t tmpdir ] [ -h homedir ] \
 [ -r runuserdir ] [ -P pipewiresocket ] [ -W waylandsocket ] [ -Z CONTEXT ] -- executable [args] ")
@@ -893,6 +895,41 @@ good:
 	return tmpdir;
 }
 
+/**
+ * As the init of the PID namespace, wait until the command is gone and
+ * return its exit status. The exit of this process then has the kernel kill
+ * what the command has left behind.
+ *
+ * Only the exit of the command ends the wait. Any thread of the command can
+ * make this process its tracer with PTRACE_TRACEME: waitpid() then also
+ * returns for the stops of that thread, and the exit of the command is not
+ * reported until the thread has been reaped, so wait for any child.
+ */
+static int wait_for_command(pid_t cmd)
+{
+	pid_t pid;
+	int status;
+
+	for (;;) {
+		/* this reaps the orphans of the namespace as well */
+		pid = waitpid(-1, &status, __WALL);
+		if (pid < 0 && errno == EINTR)
+			continue;
+		if (pid < 0)
+			return -1;
+		/*
+		 * Nobody would resume a stopped tracee, so end the sandbox
+		 * as a SIGKILL would.
+		 */
+		if (WIFSTOPPED(status))
+			return 128 + SIGKILL;
+		if (pid == cmd)
+			break;
+	}
+	status_to_retval(status, status);
+	return status;
+}
+
 /* What the sandbox takes over from main(). */
 struct sandbox_args {
 	uid_t uid;
@@ -911,8 +948,13 @@ struct sandbox_args {
 };
 
 /**
- * Set up the namespace of the sandbox and run the command in it. This does
- * not return.
+ * Set up the sandbox, run the command in it and stay as the init of the PID
+ * namespace until the command is gone. This is the start function of clone()
+ * and does not return.
+ *
+ * The command is not the init itself: an init is spared the signals which it
+ * does not handle, has to reap the orphans of its namespace, and can only be
+ * ended by a signal that the policy allows seunshare for its domain.
  */
 static int sandbox_init(void *arg)
 {
@@ -940,6 +982,24 @@ static int sandbox_init(void *arg)
 	int fd_runuserdir_s = -1, fd_runtime_dir = -1;
 	int fd_tmpdir_r = -1, fd_tmp = -1, fd_var_tmp = -1;
 	struct stat sb;
+	pid_t cmd_pid = -1;
+
+	/*
+	 * PID 1 of the new namespace. The handler of seunshare is not for
+	 * this process nor for the command. It handles no signal, so that
+	 * nothing in the namespace can end it.
+	 */
+	signal(SIGINT, SIG_DFL);
+
+	/*
+	 * Take a new session, so that the terminal signals seunshare alone
+	 * and its kill(-child, ...) addresses this process group, which the
+	 * command and its well-behaved descendants stay in.
+	 */
+	if (setsid() == (pid_t)-1) {
+		perror(_("setsid"));
+		goto childerr;
+	}
 
 	if (unshare(CLONE_NEWNS) < 0) {
 		perror(_("Failed to unshare"));
@@ -1161,24 +1221,38 @@ static int sandbox_init(void *arg)
 		goto childerr;
 	}
 
-	/* selinux context */
-	if (execcon) {
-		/* try dyntransition, since no_new_privs can interfere
-		 * with setexeccon */
-		if (setcon(execcon) != 0) {
-			/* failed; fall back to setexeccon */
-			if (setexeccon(execcon) != 0) {
-				fprintf(stderr,
-					_("Could not set exec context to %s. %s\n"),
-					execcon, strerror(errno));
-				goto childerr;
-			}
-		}
+	/*
+	 * Only the command takes the context of the sandbox. This process
+	 * keeps that of seunshare, which may therefore signal it whatever
+	 * the policy says about the domain of the sandbox.
+	 */
+	fflush(NULL);
+	cmd_pid = fork();
+	if (cmd_pid == -1) {
+		perror(_("Unable to fork"));
+		goto childerr;
 	}
 
-	execv(cmd[0], cmd);
-	fprintf(stderr, _("Failed to execute command %s: %s\n"), cmd[0],
-		strerror(errno));
+	if (cmd_pid == 0) {
+		/* selinux context */
+		if (execcon) {
+			/* try dyntransition, since no_new_privs can interfere
+			 * with setexeccon */
+			if (setcon(execcon) != 0) {
+				/* failed; fall back to setexeccon */
+				if (setexeccon(execcon) != 0) {
+					fprintf(stderr,
+						_("Could not set exec context to %s. %s\n"),
+						execcon, strerror(errno));
+					goto childerr;
+				}
+			}
+		}
+
+		execv(cmd[0], cmd);
+		fprintf(stderr, _("Failed to execute command %s: %s\n"), cmd[0],
+			strerror(errno));
+	}
 childerr:
 	if (fd_homedir_s >= 0)
 		close(fd_homedir_s);
@@ -1199,6 +1273,8 @@ childerr:
 	free(LANG);
 	free(RUNTIME_DIR);
 	free(XDG_SESSION_TYPE);
+	if (cmd_pid > 0)
+		exit(wait_for_command(cmd_pid));
 	exit(-1);
 }
 
@@ -1226,6 +1302,7 @@ int main(int argc, char **argv)
 	int fd;
 	int fd_tmpdir_s = -1;
 	struct sandbox_args args;
+	char *stack;
 
 	const struct option long_options[] = {
 		{ "homedir", 1, NULL, 'h' },	  { "tmpdir", 1, NULL, 't' },
@@ -1406,85 +1483,41 @@ int main(int argc, char **argv)
 	args.execcon = execcon;
 	args.cmd = argv + optind;
 
-	/* spawn child process */
-	child = fork();
+	/*
+	 * Start the sandbox in a PID namespace of its own. Its init waits
+	 * for the command and exits with its status. The kernel then
+	 * SIGKILLs every other process of the namespace regardless of
+	 * process group, and does so before the exit is reported here.
+	 */
+	stack = mmap(NULL, 2 * SANDBOX_STACK_SIZE, PROT_READ | PROT_WRITE,
+		     MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+	if (stack == MAP_FAILED) {
+		perror(_("Unable to allocate the stack of the sandbox"));
+		goto err;
+	}
+	/* The middle is right for either direction of stack growth. */
+	child = clone(sandbox_init, stack + SANDBOX_STACK_SIZE,
+		      CLONE_NEWPID | SIGCHLD, &args);
 	if (child == -1) {
-		perror(_("Unable to fork"));
+		perror(_("Failed to create PID namespace"));
+		munmap(stack, 2 * SANDBOX_STACK_SIZE);
 		goto err;
 	}
+	/* The sandbox runs on a copy of it. */
+	munmap(stack, 2 * SANDBOX_STACK_SIZE);
 
-	if (child == 0) {
-		pid_t sandbox;
-
+	if (drop_caps() == -1) {
 		/*
-		 * Put the sandbox in its own PID namespace so that when its
-		 * init (the sandboxed command) exits, the kernel SIGKILLs
-		 * every remaining descendant regardless of process group,
-		 * and does so before the parent's waitpid() can return.
-		 *
-		 * unshare(CLONE_NEWPID) affects subsequent children only,
-		 * so fork once more; this intermediate process is what the
-		 * parent waits on and just relays the sandbox exit status.
-		 * Take a new session first so the parent's kill(-child, ...)
-		 * addresses this process group, which the sandbox and its
-		 * well-behaved descendants stay in.
+		 * The sandbox is running, and the caller is told that it
+		 * failed: do not leave it behind. With its init the kernel
+		 * kills everything in the namespace. If it cannot be ended,
+		 * still do not return before it is gone.
 		 */
-		if (setsid() == (pid_t)-1) {
-			perror(_("setsid"));
-			exit(-1);
-		}
-		if (unshare(CLONE_NEWPID) < 0) {
-			perror(_("Failed to create PID namespace"));
-			exit(-1);
-		}
-		sandbox = fork();
-		if (sandbox == -1) {
-			perror(_("Unable to fork"));
-			exit(-1);
-		}
-		if (sandbox > 0) {
-			pid_t pid;
-			int st;
-
-			/*
-			 * Ignore forwarded signals so this process outlives
-			 * the sandbox and the PID namespace guarantee holds;
-			 * the process-group signal reaches the sandbox
-			 * directly.
-			 */
-			signal(SIGINT, SIG_IGN);
-			signal(SIGHUP, SIG_IGN);
-			signal(SIGTERM, SIG_IGN);
-			signal(SIGQUIT, SIG_IGN);
-
-			/*
-			 * Only the exit of the sandbox ends the wait. Any
-			 * thread of the sandbox can make this process its
-			 * tracer with PTRACE_TRACEME: waitpid() then also
-			 * returns for the stops of that thread, and the exit
-			 * of the sandbox is not reported until the thread has
-			 * been reaped, so wait for any child. Nobody would
-			 * resume a stopped tracee, so kill the sandbox.
-			 */
-			do {
-				pid = waitpid(-1, &st, __WALL);
-				if (pid < 0 && errno == EINTR)
-					continue;
-				if (pid < 0)
-					exit(-1);
-				if (WIFSTOPPED(st))
-					kill(sandbox, SIGKILL);
-			} while (pid != sandbox || WIFSTOPPED(st));
-			status_to_retval(st, st);
-			exit(st);
-		}
-
-		/* PID 1 in the new namespace from here on. */
-		exit(sandbox_init(&args));
-	}
-
-	if (drop_caps() == -1)
+		if (kill(child, SIGKILL) < 0)
+			perror(_("Failed to end the sandbox"));
+		(void)wait_for_sandbox();
 		goto err;
+	}
 
 	status = wait_for_sandbox();
 
@@ -1495,8 +1528,13 @@ int main(int argc, char **argv)
 
 	if (tmpdir_r)
 		cleanup_tmpdir(tmpdir_r, fd_tmpdir_s, pwd, 1);
+	goto out;
 
 err:
+	/* No command has run to its end: there is nothing to copy back. */
+	if (tmpdir_r)
+		cleanup_tmpdir(tmpdir_r, fd_tmpdir_s, pwd, 0);
+out:
 	if (fd_tmpdir_s >= 0)
 		close(fd_tmpdir_s);
 	free(tmpdir_r);
