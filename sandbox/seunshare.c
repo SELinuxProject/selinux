@@ -240,6 +240,53 @@ static int spawn_command(char **cmd, uid_t uid, int cwd_fd)
 	return status;
 }
 
+static int rsynccmd(const char *src, const char *dst, char ***cmd);
+
+/*
+ * Copy what is in the directory src_fd, which is src, to dst with rsync.
+ *
+ * The directory is read by the process that becomes rsync, once it has
+ * dropped all privileges and is in that directory. With CAP_SYS_PTRACE, a
+ * directory like /proc/PID/map_files lists for seunshare what it does not
+ * list for the caller, and each name is an argument of a command that the
+ * caller can read.
+ */
+static int copy_in(int src_fd, const char *src, const char *dst, uid_t uid)
+{
+	char **cmd = NULL;
+	int childpid;
+	int status = -1;
+
+	childpid = fork();
+	if (childpid == -1) {
+		perror(_("Unable to fork"));
+		return status;
+	}
+
+	if (childpid == 0) {
+		if (drop_privs(uid) != 0)
+			exit(-1);
+
+		if (fchdir(src_fd) < 0) {
+			perror(_("Unable to change working directory"));
+			exit(-1);
+		}
+
+		if (rsynccmd(src, dst, &cmd) < 0)
+			exit(-1);
+
+		if (verbose > 1)
+			printf("spawn_command: %s\n", cmd[0]);
+
+		status = execv(cmd[0], cmd);
+		exit(status);
+	}
+
+	waitpid(childpid, &status, 0);
+	status_to_retval(status, status);
+	return status;
+}
+
 /**
  * Check file/directory ownership, struct stat * must be passed to the
  * functions.
@@ -543,31 +590,22 @@ static void free_args(char **args)
  * that it still is the directory that was validated, and list the files
  * using that fd.
  */
-static int rsynccmd(const char *src, struct stat *src_st, const char *dst,
-		    char ***cmd)
+/*
+ * Build the rsync command that copies what is in the current directory,
+ * which is src, to dst. The names are relative to the current directory:
+ * rsync is to copy from the directory that was checked, and not from what
+ * the name of that directory leads to by the time rsync looks it up.
+ */
+static int rsynccmd(const char *src, const char *dst, char ***cmd)
 {
 	char **args;
 	struct dirent *entry;
-	struct stat sb;
 	DIR *dir;
-	int fd;
 	size_t capacity, index;
 
-	fd = pin_dir(src, &sb);
-	if (fd < 0)
-		return -1;
-
-	if (sb.st_dev != src_st->st_dev || sb.st_ino != src_st->st_ino) {
-		fprintf(stderr, _("%s was replaced by a different directory\n"),
-			src);
-		close(fd);
-		return -1;
-	}
-
-	dir = fdopendir(fd);
+	dir = opendir(".");
 	if (!dir) {
 		fprintf(stderr, _("Failed to open %s: %m\n"), src);
-		close(fd);
 		return -1;
 	}
 
@@ -615,7 +653,7 @@ static int rsynccmd(const char *src, struct stat *src_st, const char *dst,
 			args = resized;
 			*cmd = resized;
 		}
-		if (asprintf(&args[index], "%s/%s", src, entry->d_name) == -1) {
+		if (asprintf(&args[index], "./%s", entry->d_name) == -1) {
 			args[index] = NULL;
 			goto err;
 		}
@@ -890,12 +928,11 @@ err:
  * of the tmpdir then does not decide who reaches it.  That directory is
  * returned pinned as @parent_fd, for cleanup_tmpdir().
  */
-static char *create_tmpdir(const char *src, struct stat *src_st,
+static char *create_tmpdir(const char *src, int src_fd, struct stat *src_st,
 			   struct stat *out_st, int *parent_fd,
 			   struct passwd *pwd, const char *execcon)
 {
 	char *parent = NULL, *tmpdir = NULL;
-	char **cmd = NULL;
 	int fd_p = -1, fd_t = -1, fd_s = -1;
 	struct stat tmp_st;
 	char *con = NULL;
@@ -1025,18 +1062,7 @@ static char *create_tmpdir(const char *src, struct stat *src_st,
 		}
 	}
 
-	if (setfsuid_checked(0, pwd->pw_uid) < 0)
-		goto err;
-
-	if (rsynccmd(src, src_st, tmpdir, &cmd) < 0) {
-		goto err;
-	}
-
-	/* ok to not reach this if there is an error */
-	if (setfsuid_checked(pwd->pw_uid, 0) < 0)
-		goto err;
-
-	if (spawn_command(cmd, pwd->pw_uid, -1) != 0) {
+	if (copy_in(src_fd, src, tmpdir, pwd->pw_uid) != 0) {
 		fprintf(stderr,
 			_("Failed to populate runtime temporary directory\n"));
 		cleanup_tmpdir(tmpdir, fd_p, -1, pwd, 0);
@@ -1070,7 +1096,6 @@ good:
 		close(fd_t);
 	if (fd_s >= 0)
 		close(fd_s);
-	free_args(cmd);
 	freecon(con);
 	con = NULL;
 	return tmpdir;
@@ -1664,8 +1689,9 @@ int main(int argc, char **argv)
 
 	/* create runtime tmpdir */
 	if (tmpdir_s) {
-		tmpdir_r = create_tmpdir(tmpdir_s, &st_tmpdir_s, &st_tmpdir_r,
-					 &fd_tmpdir_p, pwd, execcon);
+		tmpdir_r = create_tmpdir(tmpdir_s, fd_tmpdir_s, &st_tmpdir_s,
+					 &st_tmpdir_r, &fd_tmpdir_p, pwd,
+					 execcon);
 		if (!tmpdir_r) {
 			fprintf(stderr,
 				_("Failed to create runtime temporary directory\n"));
