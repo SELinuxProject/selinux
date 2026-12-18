@@ -42,6 +42,50 @@ static void load(semanage_handle_t *sh, const char *text,
 	assert(fclose(fp) == 0);
 }
 
+/*
+ * Check which home the HOME_DIR templates are written for: "labeled", or
+ * none if that is NULL and the user has to be skipped.
+ */
+static unsigned check(semanage_handle_t *sh, semanage_user_t *user,
+		      const char *passwd_home, const char *local,
+		      const char *dist, const char *ignored,
+		      const char *labeled)
+{
+	/* an explicit login mapping and a %group one */
+	const char *logins[] = { "alice", "%staff" };
+	genhomedircon_settings_t s = { .usepasswd = 1, .h_semanage = sh };
+	char ignoredirs[64];
+	unsigned cases = 0;
+
+	assert(strlen(ignored) < sizeof(ignoredirs));
+	strcpy(ignoredirs, ignored);
+	assert(ignore_setup(ignoredirs) == 0);
+	load(sh, local, &s.local_subs);
+	load(sh, dist, &s.dist_subs);
+	home = passwd_home;
+
+	for (unsigned j = 0; j < sizeof(logins) / sizeof(logins[0]); j++) {
+		genhomedircon_user_entry_t *head = NULL;
+
+		assert(add_user(&s, &head, user, "alice", "user_u",
+				logins[j]) == STATUS_SUCCESS);
+		if (labeled) {
+			assert(head && !head->next);
+			assert(!strcmp(head->name, "alice"));
+			assert(!strcmp(head->login, logins[j]));
+			assert(!strcmp(head->home, labeled));
+			pop_user_entry(&head);
+		}
+		assert(!head);
+		cases++;
+	}
+
+	semanage_path_subs_free(&s.local_subs);
+	semanage_path_subs_free(&s.dist_subs);
+	ignore_free();
+	return cases;
+}
+
 int main(void)
 {
 	/* "labeled" is the home the HOME_DIR templates are written for,
@@ -83,6 +127,17 @@ int main(void)
 		  "/root", NULL },
 		/* the substituted home is not an absolute path */
 		{ "/srv/alice", "", "/srv/alice relative\n", "", NULL },
+		/* UTF-8, and what libselinux does not load as such */
+		{ "/home/caf\xc3\xa9/alice", "", "", "",
+		  "/home/caf\xc3\xa9/alice" },
+		{ "/home/\xe2\x82\xac/\xf0\x9f\x8f\xa0", "", "", "",
+		  "/home/\xe2\x82\xac/\xf0\x9f\x8f\xa0" },
+		{ "/home/caf\xe9/alice", "", "", "", NULL },
+		{ "/home/alice\xc3", "", "", "", NULL },
+		{ "/home/\xc0\xaf/alice", "", "", "", NULL },
+		{ "/home/\xed\xa0\x80/alice", "", "", "", NULL },
+		{ "/home/\xf4\x90\x80\x80/alice", "", "", "", NULL },
+		{ "/home/\xe2\x82/alice", "", "", "", NULL },
 	};
 	semanage_handle_t sh = { 0 };
 	semanage_user_t *user = NULL;
@@ -94,42 +149,30 @@ int main(void)
 	assert(semanage_user_set_name(&sh, user, "user_u") == 0);
 	assert(semanage_user_set_prefix(&sh, user, OBJECT_R) == 0);
 
-	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]);
-	     i++) {
-		/* an explicit login mapping and a %group one */
-		const char *logins[] = { "alice", "%staff" };
-		genhomedircon_settings_t s = { .usepasswd = 1,
-					       .h_semanage = &sh };
-		char ignoredirs[64];
+	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++)
+		cases += check(&sh, user, scenarios[i].home, scenarios[i].local,
+			       scenarios[i].dist, scenarios[i].ignoredirs,
+			       scenarios[i].labeled);
 
-		assert(strlen(scenarios[i].ignoredirs) < sizeof(ignoredirs));
-		strcpy(ignoredirs, scenarios[i].ignoredirs);
-		assert(ignore_setup(ignoredirs) == 0);
-		load(&sh, scenarios[i].local, &s.local_subs);
-		load(&sh, scenarios[i].dist, &s.dist_subs);
-		home = scenarios[i].home;
+	/*
+	 * A home directory whose expression is too long for libselinux
+	 * once its dots are escaped, and the longest one that is not.
+	 */
+	{
+		static char longhome[1100], escaped[2200];
+		const char *start = "/home/";
+		size_t dots = 1020;
 
-		for (unsigned j = 0; j < sizeof(logins) / sizeof(logins[0]);
-		     j++) {
-			genhomedircon_user_entry_t *head = NULL;
+		strcpy(longhome, start);
+		memset(longhome + strlen(start), '.', dots + 1);
+		cases += check(&sh, user, longhome, "", "", "", NULL);
 
-			assert(add_user(&s, &head, user, "alice", "user_u",
-					logins[j]) == STATUS_SUCCESS);
-			if (scenarios[i].labeled) {
-				assert(head && !head->next);
-				assert(!strcmp(head->name, "alice"));
-				assert(!strcmp(head->login, logins[j]));
-				assert(!strcmp(head->home,
-					       scenarios[i].labeled));
-				pop_user_entry(&head);
-			}
-			assert(!head);
-			cases++;
-		}
-
-		semanage_path_subs_free(&s.local_subs);
-		semanage_path_subs_free(&s.dist_subs);
-		ignore_free();
+		longhome[strlen(start) + dots] = '\0';
+		strcpy(escaped, start);
+		for (size_t i = 0; i < dots; i++)
+			strcat(escaped, "\\.");
+		assert(strlen(escaped) == 2046);
+		cases += check(&sh, user, longhome, "", "", "", escaped);
 	}
 
 	semanage_user_free(user);

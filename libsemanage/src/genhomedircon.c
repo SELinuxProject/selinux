@@ -355,18 +355,66 @@ out:
 	return rc;
 }
 
+/* The characters that fc_regex_escape() puts a backslash before. */
+static const char fc_regex_meta[] = "\\^$.[]|()*+?{}";
+
+/*
+ * libselinux does not compile an expression of 4096 bytes or more. Half of
+ * that is for the name or the home directory, the rest for the template
+ * that it is put into.
+ */
+#define FC_SAFE_MAX 2048
+
+#define UTF8_TAIL(x) ((x) >= 0x80 && (x) <= 0xBF)
+
+/*
+ * Return the length of the UTF-8 character (RFC 3629) at s, or 0 if there
+ * is none.
+ */
+static size_t utf8_char_len(const unsigned char *s)
+{
+	if (s[0] < 0x80)
+		return s[0] != '\0';
+	if (s[0] < 0xC2 || !UTF8_TAIL(s[1]))
+		return 0;
+	if (s[0] <= 0xDF)
+		return 2;
+	if (!UTF8_TAIL(s[2]) || (s[0] == 0xE0 && s[1] < 0xA0) ||
+	    (s[0] == 0xED && s[1] > 0x9F))
+		return 0;
+	if (s[0] <= 0xEF)
+		return 3;
+	if (!UTF8_TAIL(s[3]) || s[0] > 0xF4 || (s[0] == 0xF0 && s[1] < 0x90) ||
+	    (s[0] == 0xF4 && s[1] > 0x8F))
+		return 0;
+	return 4;
+}
+
+/*
+ * Return whether str can be part of an entry of a file context file: white
+ * space or a control character would end the entry or the line, and
+ * libselinux refuses to load a file with an entry that is not UTF-8 or
+ * that is too long, which makes the commit fail.
+ */
 static bool is_fc_safe(const char *str)
 {
-	for (const unsigned char *p = (const unsigned char *)str; *p; p++) {
+	const unsigned char *p = (const unsigned char *)str;
+	size_t escaped = 0, len;
+
+	while (*p) {
 		if (isspace(*p) || iscntrl(*p))
 			return false;
+		len = utf8_char_len(p);
+		if (!len)
+			return false;
+		escaped += len + (strchr(fc_regex_meta, *p) != NULL);
+		p += len;
 	}
-	return true;
+	return escaped < FC_SAFE_MAX;
 }
 
 static char *fc_regex_escape(const char *s)
 {
-	static const char meta[] = "\\^$.[]|()*+?{}";
 	size_t len = strlen(s);
 	char *out = malloc(2 * len + 1);
 	char *p = out;
@@ -374,7 +422,7 @@ static char *fc_regex_escape(const char *s)
 	if (!out)
 		return NULL;
 	for (; *s; s++) {
-		if (strchr(meta, (unsigned char)*s))
+		if (strchr(fc_regex_meta, (unsigned char)*s))
 			*p++ = '\\';
 		*p++ = *s;
 	}
