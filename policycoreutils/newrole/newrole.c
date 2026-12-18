@@ -60,6 +60,7 @@
 #include <stdlib.h> /* for malloc(), realloc(), free() */
 #include <pwd.h> /* for getpwuid() */
 #include <ctype.h>
+#include <sys/ioctl.h> /* for TIOCGWINSZ */
 #include <sys/types.h> /* to make getuid() and getpwuid() happy */
 #include <sys/wait.h> /* for wait() */
 #include <getopt.h> /* for getopt_long() form of getopt() */
@@ -846,6 +847,7 @@ static int restore_tty_label(int fd, const char *ttyn, const char *tty_context,
 {
 	int rc = 0;
 	char *chk_tty_context = NULL;
+	struct winsize ws;
 
 	if (!ttyn)
 		goto skip_relabel;
@@ -853,7 +855,14 @@ static int restore_tty_label(int fd, const char *ttyn, const char *tty_context,
 	if (!new_tty_context)
 		goto skip_relabel;
 
-	if (!isatty(fd))
+	/*
+	 * Leave a terminal that has been hung up alone, it may be someone
+	 * else's by now. isatty() does not tell: it asks the line discipline,
+	 * which the command was free to change, and so fails on a terminal
+	 * that is still ours as well. The window size is kept by the terminal
+	 * itself, whatever the line discipline.
+	 */
+	if (ioctl(fd, TIOCGWINSZ, &ws) < 0)
 		goto skip_relabel;
 
 	/* Verify that the tty still has the context set by newrole. */
