@@ -106,8 +106,9 @@ static int dbus_server(GMainLoop *loop)
 #define BUF_LEN (1024 * (EVENT_SIZE + 16))
 
 static gboolean io_channel_callback(GIOChannel *source, GIOCondition condition,
-				    gpointer data __attribute__((__unused__)))
+				    gpointer data)
 {
+	const char *watch_file = data;
 	char buffer[BUF_LEN + 1];
 	ssize_t bytes_read;
 	ssize_t i = 0;
@@ -137,6 +138,18 @@ static gboolean io_channel_callback(GIOChannel *source, GIOCondition condition,
 				printf("wd=%d mask=%u cookie=%u len=%u\n",
 				       event->wd, event->mask, event->cookie,
 				       event->len);
+			if (event->mask & IN_Q_OVERFLOW) {
+				/*
+				 * The kernel dropped events, and any of them
+				 * may have been for a watched file. Reread the
+				 * watch list, as watch() does, which relabels
+				 * every file on it. The rest of the buffer was
+				 * queued before that scan.
+				 */
+				read_config(g_io_channel_unix_get_fd(source),
+					    watch_file);
+				break;
+			}
 			if (event->len)
 				watch_list_find(event->wd, event->name);
 
@@ -312,7 +325,7 @@ int server(int master_fd, const char *watch_file)
 		c, g_io_channel_get_flags(c) | G_IO_FLAG_NONBLOCK, NULL);
 
 	g_io_add_watch_full(c, G_PRIORITY_HIGH, G_IO_IN | G_IO_ERR | G_IO_HUP,
-			    io_channel_callback, NULL, NULL);
+			    io_channel_callback, (gpointer)watch_file, NULL);
 
 	/* Handle SIGTERM */
 	g_unix_signal_add_full(G_PRIORITY_DEFAULT, SIGTERM, sigterm_handler,

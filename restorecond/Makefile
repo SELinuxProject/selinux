@@ -57,10 +57,14 @@ relabel: install
 	/sbin/restorecon $(DESTDIR)$(SBINDIR)/restorecond 
 
 clean:
-	-rm -f restorecond *.o *~ tests/test_watch_dots
+	-rm -f restorecond *.o *~ tests/test_watch_dots tests/test_user_overflow
 
 tests/test_watch_dots: tests/test_watch_dots.c watch.c stringslist.o restorecond.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< stringslist.o $(LDLIBS)
 
-test: tests/test_watch_dots
+tests/test_user_overflow: tests/test_user_overflow.c user.c restorecond.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
+
+test: tests/test_watch_dots tests/test_user_overflow
 	./tests/test_watch_dots
+	./tests/test_user_overflow
