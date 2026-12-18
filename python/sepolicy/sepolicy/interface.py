@@ -210,30 +210,27 @@ def interface_compile_test(interface, path="/usr/share/selinux/devel/policy.xml"
     exclude_interfaces = ["userdom", "kernel", "corenet", "files", "dev"]
     exclude_interface_type = ["template"]
 
-    try:
-        from commands import getstatusoutput
-    except ImportError:
-        from subprocess import getstatusoutput
-    import os
-    policy_files = {'pp': "compiletest.pp", 'te': "compiletest.te", 'fc': "compiletest.fc", 'if': "compiletest.if"}
+    import subprocess
+    from sepolgen import module
     idict = get_interface_dict(path)
 
     if not (interface.split("_")[0] in exclude_interfaces or idict[interface][2] in exclude_interface_type):
         print(_("Compiling %s interface") % interface)
         try:
-            fd = open(policy_files['te'], "w")
-            fd.write(generate_compile_te(interface, idict))
-            fd.close()
-            rc, output = getstatusoutput("make -f /usr/share/selinux/devel/Makefile %s" % policy_files['pp'])
-            if rc != 0:
-                sys.stderr.write(output)
+            # The makefile expands the interface file of every module in
+            # the directory it runs in with m4, which can run commands, so
+            # do not run it in the current directory.
+            with module.build_directory() as builddir:
+                builddir.write("compiletest.te", generate_compile_te(interface, idict))
+                proc = subprocess.run(["make", "-f", "/usr/share/selinux/devel/Makefile", "compiletest.pp"],
+                                      cwd=builddir.cwd, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, universal_newlines=True)
+            if proc.returncode != 0:
+                sys.stderr.write(proc.stdout)
                 sys.stderr.write(_("\nCompile test for %s failed.\n") % interface)
 
         except EnvironmentError as e:
             sys.stderr.write(_("\nCompile test for %s has not run. %s\n") % (interface, e))
-        for v in policy_files.values():
-            if os.path.exists(v):
-                os.remove(v)
 
     else:
         sys.stderr.write(_("\nCompiling of %s interface is not supported.") % interface)

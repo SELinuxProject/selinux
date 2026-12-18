@@ -72,7 +72,11 @@ Read input only after last policy reload
 Generate module/require output <modulename>
 .TP
 .B "\-M <modulename>" 
-Generate loadable module package, conflicts with \-o
+Generate loadable module package, conflicts with \-o.
+The files <modulename>.te and <modulename>.pp are written to the current directory.
+With \-R the package is built with the reference policy makefile in a
+temporary directory, from the generated <modulename>.te alone: no other
+file of the current directory is used.
 .TP
 .B "\-C"
 Generate CIL output, conflicts with \-M

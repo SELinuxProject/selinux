@@ -19,6 +19,7 @@
 # Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #
 
+import io
 import sys
 import os
 
@@ -222,19 +223,21 @@ class AuditToPolicy:
         filename = self.__options.module_package + ".te"
         packagename = self.__options.module_package + ".pp"
 
+        source = io.StringIO()
+        writer.write(generator.get_module(), source)
+
+        # Do not write to a file or through a symbolic link that somebody
+        # else has put there under this name.
         try:
-            fd = open(filename, "w")
-        except IOError as e:
+            module.replace_file(filename, source.getvalue())
+        except OSError as e:
             sys.stderr.write("could not write output file: %s\n" % str(e))
             sys.exit(1)
-
-        writer.write(generator.get_module(), fd)
-        fd.close()
 
         mc = module.ModuleCompiler()
 
         try:
-            mc.create_module_package(filename, self.__options.refpolicy)
+            mc.create_module_package(filename, self.__options.refpolicy, source.getvalue())
         except RuntimeError as e:
             print(e)
             sys.exit(1)
