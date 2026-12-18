@@ -165,7 +165,10 @@ def copyfile(file, srcdir, dest):
         try:
             for name in subdirs:
                 try:
-                    os.mkdir(name, dir_fd=dirfd)
+                    # The directory of the file may be what keeps others
+                    # away from it: do not leave that of the copy to the
+                    # umask.
+                    os.mkdir(name, 0o700, dir_fd=dirfd)
                 except FileExistsError:
                     pass
                 fd = os.open(name, nofollow, dir_fd=dirfd)
