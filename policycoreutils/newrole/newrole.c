@@ -702,21 +702,47 @@ static int transition_to_caller_uid(void)
 #endif
 
 #ifdef AUDIT_LOG_PRIV
+/*
+ * Return the context in the form that the kernel has it in, or NULL.
+ *
+ * A context with a level is checked in its translated form, so the text
+ * that the caller gave only has to translate to a valid context: it may
+ * hold spaces, or a byte that ends the record for those who read it.
+ */
+static char *audit_context(const char *context)
+{
+	char *raw = NULL;
+
+	if (!context || selinux_trans_to_raw_context(context, &raw) < 0)
+		return NULL;
+
+	/* without a translation daemon, the text comes back as it is */
+	for (const unsigned char *p = (const unsigned char *)raw; *p; p++) {
+		if (*p <= 0x20 || *p >= 0x7f) {
+			freecon(raw);
+			return NULL;
+		}
+	}
+	return raw;
+}
+
 /* Send audit message */
 static int send_audit_message(int success, const char *old_context,
 			      const char *new_context, const char *ttyn)
 {
 	char *msg = NULL;
+	char *old_raw = audit_context(old_context);
+	char *new_raw = audit_context(new_context);
 	int rc;
 	int audit_fd = audit_open();
 
 	if (audit_fd < 0) {
 		fprintf(stderr, _("Error connecting to audit system.\n"));
-		return -1;
+		rc = -1;
+		goto out;
 	}
 	if (asprintf(&msg, "newrole: old-context=%s new-context=%s",
-		     old_context ? old_context : "?",
-		     new_context ? new_context : "?") < 0) {
+		     old_raw ? old_raw : "?", new_raw ? new_raw : "?") < 0) {
 		fprintf(stderr, _("Error allocating memory.\n"));
 		rc = -1;
 		goto out;
@@ -731,7 +757,10 @@ static int send_audit_message(int success, const char *old_context,
 	rc = 0;
 out:
 	free(msg);
-	close(audit_fd);
+	freecon(old_raw);
+	freecon(new_raw);
+	if (audit_fd >= 0)
+		close(audit_fd);
 	return rc;
 }
 #else

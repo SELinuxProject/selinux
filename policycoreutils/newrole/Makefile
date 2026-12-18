@@ -87,13 +87,19 @@ endif
 tests/test_tty_label: tests/test_tty_label.c newrole.c $(EXTRA_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_OBJS) $(LDLIBS)
 
+tests/test_audit_context: tests/test_audit_context.c newrole.c $(EXTRA_OBJS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_OBJS) $(LDLIBS)
+
 TESTS = tests/test_tty_label
+ifeq ($(AUDIT_LOG_PRIV),y)
+	TESTS += tests/test_audit_context
+endif
 
 test: $(TESTS)
 	for t in $(TESTS) ; do ./$$t || exit 1 ; done
 
 clean:
-	rm -f newrole *.o tests/test_tty_label
+	rm -f newrole *.o tests/test_tty_label tests/test_audit_context
 
 relabel: install
 	/sbin/restorecon $(DESTDIR)$(BINDIR)/newrole
