@@ -43,8 +43,9 @@ install: all
 	install -m 644 sandbox.conf $(DESTDIR)$(SYSCONFDIR)/sandbox
 	(cd po && $(MAKE) $@)
 
-test:
+test: seunshare
 	@$(PYTHON) test_sandbox.py -v
+	@$(PYTHON) tests/test_seunshare_sockets.py -v
 
 clean:
 	-rm -f seunshare *.o *~

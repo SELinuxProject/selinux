@@ -355,7 +355,7 @@ static int seunshare_mount(const char *src, int src_fd, const char *dst,
 }
 
 /**
- * Bind-mount a file named @src_name in directory @src_dirfd on
+ * Bind-mount a socket named @src_name in directory @src_dirfd on
  * a file named @dst_name in directory @dst_dirfd, creating @dst_name
  * if it doesn't already exist.
  */
@@ -381,6 +381,14 @@ static int seunshare_mount_file(uid_t uid, int src_dirfd, const char *src_name,
 	}
 	if (check_owner_uid(uid, src_name, &sb))
 		goto out;
+	/*
+	 * A directory would be mounted without the mounts below it, and show
+	 * what those mounts hide or make read-only.
+	 */
+	if (!S_ISSOCK(sb.st_mode)) {
+		fprintf(stderr, _("Error: %s is not a socket\n"), src_name);
+		goto out;
+	}
 
 	dst_fd = openat(dst_dirfd, dst_name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
 	if (dst_fd < 0 && errno == ENOENT)
