@@ -342,12 +342,43 @@ static void audit_mass_relabel(int mass_relabel_errs)
 #endif
 }
 
+/*
+ * The messages of libselinux name the files that are found, and a file name
+ * can hold any byte but '/' and NUL. Write control characters as \ooo, so
+ * that a name cannot end the line it is in and start one of its own, or
+ * send an escape sequence to the terminal. Tabs and the newline that ends a
+ * message are kept.
+ */
 static int __attribute__((format(printf, 2, 3)))
 log_callback(int type, const char *fmt, ...)
 {
-	int rc;
+	char *msg, *buf, *p;
+	int len, i;
 	FILE *out;
 	va_list ap;
+
+	va_start(ap, fmt);
+	len = vasprintf(&msg, fmt, ap);
+	va_end(ap);
+	if (len < 0)
+		return -1;
+
+	/* An escaped byte takes four bytes. */
+	buf = calloc((size_t)len + 1, 4);
+	if (!buf) {
+		free(msg);
+		return -1;
+	}
+
+	for (i = 0, p = buf; i < len; i++) {
+		unsigned char c = (unsigned char)msg[i];
+
+		if ((c < 0x20 && c != '\t' && !(c == '\n' && i == len - 1)) ||
+		    c == 0x7f)
+			p += sprintf(p, "\\%03o", c);
+		else
+			*p++ = (char)c;
+	}
 
 	if (type == SELINUX_INFO) {
 		out = stdout;
@@ -356,10 +387,12 @@ log_callback(int type, const char *fmt, ...)
 		fflush(stdout);
 		fprintf(out, "%s: ", r_opts.progname);
 	}
-	va_start(ap, fmt);
-	rc = vfprintf(out, fmt, ap);
-	va_end(ap);
-	return rc;
+	if (fputs(buf, out) == EOF)
+		len = -1;
+
+	free(buf);
+	free(msg);
+	return len;
 }
 
 int main(int argc, char **argv)
