@@ -482,9 +482,13 @@ static int fcontext_matches(const semanage_fcontext_t *fcontext, void *varg)
 	} while (0)
 #define rstrip_oexpr(cstr) rstrip_oexpr_len(cstr, sizeof(cstr) - 1)
 
+	/*
+	 * "(/.*)?" stays: an entry that ends in it labels the directory
+	 * and all that is below it, so a directory anywhere in that tree
+	 * conflicts with it.
+	 */
 	rstrip_oexpr(".+");
 	rstrip_oexpr(".*");
-	rstrip_oexpr("(/.*)?");
 	rstrip_oexpr("/");
 
 #undef rstrip_oexpr_len
