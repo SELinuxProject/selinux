@@ -34,6 +34,7 @@
 #include "test-ocontext.h"
 #include "test-iface.h"
 #include "test-cil-blockabstract.h"
+#include "test-cil-declared-string.h"
 #include "test-cil.h"
 #include "test-cil-ast-size.h"
 #include "test-cil-resolve-name.h"
@@ -99,6 +100,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(ocontext);
 	DECLARE_SUITE(iface);
 	DECLARE_SUITE(cil_blockabstract);
+	DECLARE_SUITE(cil_declared_string);
 	DECLARE_SUITE(cil);
 	DECLARE_SUITE(cil_ast_size);
 	DECLARE_SUITE(cil_resolve_name);
