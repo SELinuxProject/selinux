@@ -77,6 +77,37 @@ def sighandler(signum, frame):
     raise KeyboardInterrupt
 
 
+# The signals that end sandbox, see sighandler()
+INTERRUPTS = (signal.SIGINT, signal.SIGHUP, signal.SIGQUIT, signal.SIGTERM)
+
+
+def end_sandbox(seunshare):
+    """End the sandbox after an interrupt and wait until seunshare, which
+    cleans up after it, is gone. Return whether it is."""
+    # seunshare only passes an interrupt on, and the program need not end on
+    # it. On SIGTERM it kills what is left of the sandbox.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    reported = False
+    while True:
+        try:
+            try:
+                seunshare.send_signal(signal.SIGTERM)
+            except OSError as e:
+                # The sandbox goes on, and so does the wait for it.
+                if not reported:
+                    sys.stderr.write(_("Could not end the sandbox: %s; waiting for it to end\n") % e)
+                    reported = True
+            seunshare.wait()
+            return True
+        except KeyboardInterrupt:
+            # one of the signals of setup_sighandlers(), each of which
+            # comes through once
+            pass
+        except OSError as e:
+            sys.stderr.write(_("Could not wait for the sandbox: %s\n") % e)
+            return False
+
+
 def setup_sighandlers():
     signal.signal(signal.SIGHUP, sighandler)
     signal.signal(signal.SIGQUIT, sighandler)
@@ -824,6 +855,7 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
     def __execute(self):
         settings = None
         ended = False
+        running = False
         try:
             cmds = [SEUNSHARE, "-Z", self.__execcon]
             if self.__options.usecaps:
@@ -862,7 +894,22 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                 else:
                     cmds += ["--"] + self.__paths
                 settings = terminal_settings()
-                rc = subprocess.Popen(cmds).wait()
+                # A signal that came while seunshare is started would be
+                # raised with a seunshare that nothing ends or waits for.
+                # Hold the signals back until that is taken care of.
+                # seunshare empties the signal mask that it inherits.
+                mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPTS)
+                try:
+                    seunshare = subprocess.Popen(cmds)
+                except BaseException:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+                    raise
+                try:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+                    rc = seunshare.wait()
+                except KeyboardInterrupt:
+                    running = not end_sandbox(seunshare)
+                    raise
                 ended = True
                 return rc
 
@@ -877,6 +924,11 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
             return os.WEXITSTATUS(rc[1])
 
         finally:
+            if running:
+                # Its program may still use the files and the terminal.
+                sys.stderr.write(_("The sandbox may still be running: its directories are kept\n"))
+                return 1
+
             save_failed = False
             for i in self.__paths:
                 if i not in SAVE_FILES:
@@ -897,8 +949,9 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                         st = os.fstat(fd)
                         if stat.S_ISREG(st.st_mode) and st.st_mtime > mtime:
                             if not ended and not self.__options.X_ind:
-                                # The program may still run, and could
-                                # answer on the terminal that it shares
+                                # Behind a seunshare which does not end the
+                                # sandbox, the program may still run, and
+                                # could answer on the terminal that it shares
                                 raise OSError(_("the sandbox was interrupted"))
                             savefile(fd, i, self.__options.X_ind, settings)
                     finally:

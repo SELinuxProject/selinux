@@ -55,6 +55,7 @@ test: seunshare tests/fail_caps.so
 	@$(PYTHON) test_sandboxX.py -v
 	@$(PYTHON) tests/test_save_prompt.py -v
 	@$(PYTHON) tests/test_seunshare_signals.py -v
+	@$(PYTHON) tests/test_interrupt.py -v
 
 clean:
 	-rm -f seunshare *.o *~ tests/*.so
