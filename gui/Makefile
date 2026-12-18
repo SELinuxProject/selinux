@@ -1,3 +1,4 @@
+PYTHON ?= python3
 # Installation directories.
 LINGUAS ?=
 PREFIX ?= /usr
@@ -63,4 +64,5 @@ clean:
 relabel:
 
 test:
+	$(PYTHON) tests/test_fcontext_page.py -v
 	$(PYTHON) tests/test_config_fallback.py -v
