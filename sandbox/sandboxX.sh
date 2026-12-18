@@ -29,13 +29,25 @@ if [ "$WAYLAND_NATIVE" == "no" ]; then
     if [ -z "$WAYLAND_DISPLAY" ]; then
         DISPLAY_COMMAND='/usr/bin/Xephyr -resizeable -title "$TITLE" -terminate -screen $SCREENSIZE -dpi $DPI -nolisten tcp -auth "$XAUTH" -displayfd 5 5>&1 2>/dev/null'
     else
-        DISPLAY_COMMAND='/usr/bin/Xwayland -terminate -dpi $DPI -retro -geometry $SCREENSIZE -decorate -auth "$XAUTH" -displayfd 5 5>&1 2>/dev/null'
+        # -shm: do not use the GPU. The policy keeps it from the clients, and
+        # without -shm Xwayland exits when one of them sets up DRI3.
+        DISPLAY_COMMAND='/usr/bin/Xwayland -shm -terminate -dpi $DPI -retro -geometry $SCREENSIZE -decorate -auth "$XAUTH" -displayfd 5 5>&1 2>/dev/null'
     fi
     eval $DISPLAY_COMMAND | while read D; do
         export DISPLAY=:$D
         # Only for the clients of the new server: the server is itself a
         # client of the user's display and must not present this cookie there.
         export XAUTHORITY=$XAUTH
+        # The clients are to use the new server, not the Wayland compositor
+        # of the user. The socket of the compositor is still in
+        # XDG_RUNTIME_DIR, since Xwayland needs it, and Wayland libraries
+        # look for wayland-0 there when WAYLAND_DISPLAY is not set, so name
+        # a socket that does not exist. A program can still look for the
+        # socket itself: this guides the clients, it does not confine them.
+        if [ -n "$WAYLAND_DISPLAY" ]; then
+            export WAYLAND_DISPLAY=sandbox-x11-only
+            export XDG_SESSION_TYPE=x11
+        fi
         cat > ~/seremote << __EOF
 #!/bin/bash -x
 export DISPLAY=$DISPLAY

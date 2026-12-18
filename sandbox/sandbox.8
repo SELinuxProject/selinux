@@ -99,8 +99,11 @@ $HOME and /tmp, secondary Xserver, defaults to sandbox_x_t
 \fB\-Y\fR
 Run a native Wayland application within the sandbox.  Together with
 \-X, the application is given the Wayland session instead of the
-sandbox X Server.  Without \-Y, applications under \-X get the
-sandbox X Server even if they link against a Wayland library.
+sandbox X Server.  Without \-Y, applications under \-X are directed to
+the sandbox X Server even if they link against a Wayland library.
+In a Wayland session the sandbox X Server is itself a client of the
+compositor, whose socket therefore stays in the sandbox: \-X does not
+prevent a program from connecting to the compositor as a Wayland client.
 .TP
 \fB\-d\fR \fB\-\-dpi\fR
 Set the DPI value for the sandbox X Server. Defaults to the current X Sever DPI.
