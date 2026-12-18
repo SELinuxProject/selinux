@@ -32,6 +32,7 @@
 #include "test-kernel-to-conf.h"
 #include "test-ocontext.h"
 #include "test-cil-blockabstract.h"
+#include "test-cil-declared-string.h"
 #include "test-cil.h"
 #include "test-permissive.h"
 #include "test-mls-cats.h"
@@ -91,6 +92,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(kernel_to_conf);
 	DECLARE_SUITE(ocontext);
 	DECLARE_SUITE(cil_blockabstract);
+	DECLARE_SUITE(cil_declared_string);
 	DECLARE_SUITE(cil);
 	DECLARE_SUITE(permissive);
 	DECLARE_SUITE(mls_cats);

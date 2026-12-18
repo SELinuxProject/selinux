@@ -140,7 +140,12 @@ struct cil_symtab_datum *cil_gen_declared_string(struct cil_db *db,
 
 	datum = cil_malloc(sizeof(*datum));
 	cil_symtab_datum_init(datum);
-	cil_symtab_insert(symtab, key, datum, ast_node);
+	/*
+	 * The datum is shared by all statements with this string and is not
+	 * freed before the db is. ast_node can be freed long before that,
+	 * e.g. when its optional is disabled, the root node cannot.
+	 */
+	cil_symtab_insert(symtab, key, datum, db->ast->root);
 	cil_list_append(db->declared_strings, CIL_DATUM, datum);
 	return datum;
 }
