@@ -77,6 +77,7 @@
 
 static int verbose = 0;
 static volatile sig_atomic_t child = 0;
+static volatile sig_atomic_t ending = 0;
 
 static capng_select_t cap_set = CAPNG_SELECT_CAPS;
 
@@ -108,12 +109,26 @@ static int drop_privs(uid_t uid)
 }
 
 /**
- * If the user sends a siginto to seunshare, kill the child's session
+ * Pass an interrupt on to the process group of the sandbox, and end the
+ * sandbox on the signals that are to end seunshare. The command need not end
+ * on a signal, and the policy need not let seunshare signal its domain. The
+ * init of the PID namespace is a process of seunshare, though, and SIGKILL
+ * for it has the kernel kill all of the namespace.
  */
 static void handler(int sig)
 {
-	if (child > 0)
-		kill(-(pid_t)child, sig);
+	int saved_errno = errno;
+	pid_t pid = child;
+
+	if (sig != SIGINT)
+		ending = 1;
+	if (pid > 0) {
+		if (sig == SIGINT)
+			kill(-pid, sig);
+		else
+			kill(pid, SIGKILL);
+	}
+	errno = saved_errno;
 }
 
 /**
@@ -131,9 +146,14 @@ static int set_signal_handles(void)
 
 	(void)sigprocmask(SIG_SETMASK, &empty, NULL);
 
-	/* Terminate on SIGHUP */
-	if (signal(SIGHUP, SIG_DFL) == SIG_ERR) {
-		perror(_("Unable to set SIGHUP handler"));
+	/*
+	 * End the sandbox on these, also when the caller ignores them, and
+	 * stay to clean up after it.
+	 */
+	if (signal(SIGHUP, handler) == SIG_ERR ||
+	    signal(SIGTERM, handler) == SIG_ERR ||
+	    signal(SIGQUIT, handler) == SIG_ERR) {
+		perror(_("Unable to set signal handlers"));
 		return -1;
 	}
 
@@ -985,11 +1005,14 @@ static int sandbox_init(void *arg)
 	pid_t cmd_pid = -1;
 
 	/*
-	 * PID 1 of the new namespace. The handler of seunshare is not for
+	 * PID 1 of the new namespace. The handlers of seunshare are not for
 	 * this process nor for the command. It handles no signal, so that
 	 * nothing in the namespace can end it.
 	 */
 	signal(SIGINT, SIG_DFL);
+	signal(SIGTERM, SIG_DFL);
+	signal(SIGQUIT, SIG_DFL);
+	signal(SIGHUP, SIG_DFL);
 
 	/*
 	 * Take a new session, so that the terminal signals seunshare alone
@@ -1505,6 +1528,10 @@ int main(int argc, char **argv)
 	}
 	/* The sandbox runs on a copy of it. */
 	munmap(stack, 2 * SANDBOX_STACK_SIZE);
+
+	/* A signal that came before child was set found nothing to end. */
+	if (ending)
+		kill(child, SIGKILL);
 
 	if (drop_caps() == -1) {
 		/*

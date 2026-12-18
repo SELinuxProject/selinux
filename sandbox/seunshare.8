@@ -24,6 +24,11 @@ exits, every process that is left in the namespace is killed.
 .B seunshare
 passes SIGINT on to the process group of the
 .IR executable .
+On SIGTERM, SIGQUIT or SIGHUP,
+.B seunshare
+kills all processes of the namespace. In either case it exits once the
+namespace is empty and it has cleaned up; a signal that arrives while it
+cleans up has no effect.
 
 .TP
 \fB\-h homedir\fR

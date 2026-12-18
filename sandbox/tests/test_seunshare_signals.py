@@ -14,6 +14,7 @@ import pwd
 import signal
 import subprocess
 import sys
+import time
 import unittest
 
 UNSHARE = ["unshare", "--user", "--map-root-user", "--mount",
@@ -21,6 +22,7 @@ UNSHARE = ["unshare", "--user", "--map-root-user", "--mount",
 HOME = pwd.getpwuid(0).pw_dir
 TMPDIR = "/tmp/seunshare-test"
 KILLED = 128 + signal.SIGKILL
+ENDING = (signal.SIGTERM, signal.SIGQUIT, signal.SIGHUP)
 
 PROLOGUE = """
 import os, signal, sys, time
@@ -41,6 +43,7 @@ def interrupted(sig, frame):
     os._exit(5)
 """
 DEFAULT = "dispositions(signal.SIG_DFL)"
+IGNORE = "dispositions(signal.SIG_IGN)"
 # a descendant in a session of its own, which no signal for the process group
 # of the sandbox reaches; the command goes on once it is ready
 DAEMON = """
@@ -241,6 +244,67 @@ class SeunshareSignalTests(unittest.TestCase):
         finally:
             with open(limit, "w") as fd:
                 fd.write(saved)
+    def test_ending_signals(self):
+        "Verify that SIGTERM, SIGQUIT and SIGHUP end a command which does not handle them"
+        for sig in ENDING:
+            with self.subTest(sig=sig):
+                box = Seunshare(DEFAULT, "ready()")
+                box.send(sig)
+                self.assertEqual(box.result(), (KILLED, b""))
+
+    def test_ending_signals_ignored(self):
+        "Verify that SIGTERM, SIGQUIT and SIGHUP end a command which ignores them"
+        for sig in ENDING:
+            with self.subTest(sig=sig):
+                box = Seunshare(IGNORE, "ready()")
+                box.send(sig)
+                self.assertEqual(box.result(), (KILLED, b""))
+
+    def test_ending_signals_reach_other_sessions(self):
+        "Verify that nothing of the sandbox is left in a session of its own"
+        for sig in ENDING:
+            with self.subTest(sig=sig):
+                box = Seunshare(IGNORE, DAEMON, "ready()")
+                box.send(sig)
+                self.assertEqual(box.result(), (KILLED, b""))
+
+    def test_interrupt_does_not_end(self):
+        "Verify that seunshare waits for a command which ignores SIGINT"
+        box = Seunshare(IGNORE, "ready()")
+        box.send(signal.SIGINT)
+        self.assertTrue(box.running(1))
+        box.send(signal.SIGTERM)
+        self.assertEqual(box.result(), (KILLED, b""))
+
+    def test_repeated_signal(self):
+        "Verify that seunshare still cleans up when the signal comes twice"
+        box = Seunshare(IGNORE, "ready()", tmpdir=True)
+        box.send(signal.SIGQUIT)
+        box.send(signal.SIGQUIT)
+        self.assertEqual(box.result(), (KILLED, b""))
+        self.assertEqual(glob.glob("/tmp/.sandbox-*"), [])
+
+    def test_early_signal(self):
+        "Verify that a signal during the start of seunshare leaves nothing behind"
+        for delay in range(0, 60, 2):
+            with self.subTest(delay=delay):
+                box = Seunshare(IGNORE, "ready()", tmpdir=True, wait=False)
+                time.sleep(delay / 1000)
+                box.send(signal.SIGTERM)
+                status, output = box.result()
+                # seunshare dies of the signal until it has its handlers
+                self.assertIn(status, (-signal.SIGTERM, KILLED))
+                self.assertIn(output, (b"", b"ready\n"))
+                self.assertEqual(glob.glob("/tmp/.sandbox-*"), [])
+
+    def test_cleanup(self):
+        "Verify that the -t directory is copied back and the runtime copy removed"
+        box = Seunshare("open('/tmp/made', 'w').close()", IGNORE, "ready()",
+                        tmpdir=True)
+        self.assertNotEqual(glob.glob("/tmp/.sandbox-*"), [])
+        box.send(signal.SIGTERM)
+        self.assertEqual(box.result(), (KILLED, b""))
+        self.assertTrue(os.path.exists(os.path.join(TMPDIR, "made")))
         self.assertEqual(glob.glob("/tmp/.sandbox-*"), [])
 
 if __name__ == "__main__":
