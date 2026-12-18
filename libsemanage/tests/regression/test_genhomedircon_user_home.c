@@ -42,10 +42,63 @@ static void load(semanage_handle_t *sh, const char *text,
 	assert(fclose(fp) == 0);
 }
 
+/*
+ * Check which home the HOME_DIR templates are written for: "labeled", or
+ * none if that is NULL and the user has to be skipped.  "roots" are the
+ * home roots, separated by ';'.
+ */
+static unsigned check(semanage_handle_t *sh, semanage_user_t *user,
+		      const char *passwd_home, const char *local,
+		      const char *dist, const char *ignored, const char *roots,
+		      const char *labeled)
+{
+	/* an explicit login mapping and a %group one */
+	const char *logins[] = { "alice", "%staff" };
+	genhomedircon_settings_t s = { .usepasswd = 1, .h_semanage = sh };
+	char ignoredirs[64], list[64], *root, *saveptr = NULL;
+	unsigned cases = 0;
+
+	assert(strlen(ignored) < sizeof(ignoredirs));
+	strcpy(ignoredirs, ignored);
+	assert(ignore_setup(ignoredirs) == 0);
+	assert(strlen(roots) < sizeof(list));
+	strcpy(list, roots);
+	for (root = strtok_r(list, ";", &saveptr); root;
+	     root = strtok_r(NULL, ";", &saveptr))
+		assert(semanage_list_push(&s.home_roots, root) == 0);
+	load(sh, local, &s.local_subs);
+	load(sh, dist, &s.dist_subs);
+	home = passwd_home;
+
+	for (unsigned j = 0; j < sizeof(logins) / sizeof(logins[0]); j++) {
+		genhomedircon_user_entry_t *head = NULL;
+
+		assert(add_user(&s, &head, user, "alice", "user_u",
+				logins[j]) == STATUS_SUCCESS);
+		if (labeled) {
+			assert(head && !head->next);
+			assert(!strcmp(head->name, "alice"));
+			assert(!strcmp(head->login, logins[j]));
+			assert(!strcmp(head->home, labeled));
+			pop_user_entry(&head);
+		}
+		if (head) {
+			fprintf(stderr, "%s with the home roots %s: %s\n",
+				passwd_home, roots, head->home);
+			exit(1);
+		}
+		cases++;
+	}
+
+	semanage_list_destroy(&s.home_roots);
+	semanage_path_subs_free(&s.local_subs);
+	semanage_path_subs_free(&s.dist_subs);
+	ignore_free();
+	return cases;
+}
+
 int main(void)
 {
-	/* "labeled" is the home the HOME_DIR templates are written for,
-	 * NULL when the user has to be skipped */
 	const struct {
 		const char *home, *local, *dist, *ignoredirs, *labeled;
 	} scenarios[] = {
@@ -84,6 +137,44 @@ int main(void)
 		/* the substituted home is not an absolute path */
 		{ "/srv/alice", "", "/srv/alice relative\n", "", NULL },
 	};
+	const struct {
+		const char *home, *dist, *roots, *labeled;
+	} rooted[] = {
+		/* the home is in a home root */
+		{ "/home/alice", "", "/home", "/home/alice" },
+		{ "/srv/homes/alice", "", "/home;/srv/homes",
+		  "/srv/homes/alice" },
+		{ "/srv/alice", "/srv /home\n", "/home", "/home/alice" },
+		/* the home is a home root */
+		{ "/home", "", "/home", NULL },
+		{ "/home/", "", "/home", NULL },
+		{ "/home", "", "/home/", NULL },
+		{ "/srv/homes", "", "/home;/srv/homes", NULL },
+		{ "/home", "", "/srv/homes;/home", NULL },
+		{ "/home", "", "/home;/home/corp", NULL },
+		{ "/home", "", "/home/corp;/home", NULL },
+		{ "/data/users", "/data/users /home\n", "/home", NULL },
+		{ "/data/users", "/data/users /home/\n", "/home", NULL },
+		/* a home root lies below the home */
+		{ "/export", "", "/home;/export/home", NULL },
+		{ "/srv", "", "/srv/nfs/homes", NULL },
+		{ "/data", "/data /export\n", "/export/home", NULL },
+		/* the home is next to a home root */
+		{ "/home2", "", "/home", "/home2" },
+		{ "/hom", "", "/home", "/hom" },
+		{ "/srv/home", "", "/home;/srv/homes", "/srv/home" },
+		{ "/export/home2", "", "/export/home", "/export/home2" },
+		/* the home is in a home root, and another account has its
+		 * home below this one, which made it a home root too */
+		{ "/home/alice", "", "/home;/home/alice", "/home/alice" },
+		{ "/home/alice", "", "/home/alice;/home", "/home/alice" },
+		{ "/home/alice", "", "/home;/home/alice/projects",
+		  "/home/alice" },
+		/* a home root inside of a home root counts as a home, too */
+		{ "/home/corp", "", "/home;/home/corp", "/home/corp" },
+		/* the root directory as a home root */
+		{ "/home", "", "/;/home", "/home" },
+	};
 	semanage_handle_t sh = { 0 };
 	semanage_user_t *user = NULL;
 	unsigned cases = 0;
@@ -94,43 +185,13 @@ int main(void)
 	assert(semanage_user_set_name(&sh, user, "user_u") == 0);
 	assert(semanage_user_set_prefix(&sh, user, OBJECT_R) == 0);
 
-	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]);
-	     i++) {
-		/* an explicit login mapping and a %group one */
-		const char *logins[] = { "alice", "%staff" };
-		genhomedircon_settings_t s = { .usepasswd = 1,
-					       .h_semanage = &sh };
-		char ignoredirs[64];
-
-		assert(strlen(scenarios[i].ignoredirs) < sizeof(ignoredirs));
-		strcpy(ignoredirs, scenarios[i].ignoredirs);
-		assert(ignore_setup(ignoredirs) == 0);
-		load(&sh, scenarios[i].local, &s.local_subs);
-		load(&sh, scenarios[i].dist, &s.dist_subs);
-		home = scenarios[i].home;
-
-		for (unsigned j = 0; j < sizeof(logins) / sizeof(logins[0]);
-		     j++) {
-			genhomedircon_user_entry_t *head = NULL;
-
-			assert(add_user(&s, &head, user, "alice", "user_u",
-					logins[j]) == STATUS_SUCCESS);
-			if (scenarios[i].labeled) {
-				assert(head && !head->next);
-				assert(!strcmp(head->name, "alice"));
-				assert(!strcmp(head->login, logins[j]));
-				assert(!strcmp(head->home,
-					       scenarios[i].labeled));
-				pop_user_entry(&head);
-			}
-			assert(!head);
-			cases++;
-		}
-
-		semanage_path_subs_free(&s.local_subs);
-		semanage_path_subs_free(&s.dist_subs);
-		ignore_free();
-	}
+	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++)
+		cases += check(&sh, user, scenarios[i].home, scenarios[i].local,
+			       scenarios[i].dist, scenarios[i].ignoredirs, "",
+			       scenarios[i].labeled);
+	for (unsigned i = 0; i < sizeof(rooted) / sizeof(rooted[0]); i++)
+		cases += check(&sh, user, rooted[i].home, "", rooted[i].dist,
+			       "", rooted[i].roots, rooted[i].labeled);
 
 	semanage_user_free(user);
 	sepol_handle_destroy(sh.sepolh);

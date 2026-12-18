@@ -129,6 +129,8 @@ typedef struct {
 	 * canonicalize home directory paths */
 	semanage_path_subs_t *local_subs;
 	semanage_path_subs_t *dist_subs;
+	/* the home roots that get_home_dirs() found, for add_user() */
+	semanage_list_t *home_roots;
 } genhomedircon_settings_t;
 
 typedef struct {
@@ -1345,6 +1347,33 @@ static genhomedircon_user_entry_t *find_user(genhomedircon_user_entry_t *head,
 	return NULL;
 }
 
+/*
+ * Return the home root that is the directory dir or lies below it, or NULL
+ * if there is none.  A directory inside of a home root is the home of a
+ * user whatever lies below it, so NULL is returned for it as well.
+ */
+static const char *home_root_within(const semanage_list_t *roots,
+				    const char *dir)
+{
+	const char *found = NULL;
+	size_t len = strlen(dir);
+
+	for (; roots; roots = roots->next) {
+		const char *root = roots->data;
+		size_t rlen = strlen(root);
+
+		while (rlen > 1 && root[rlen - 1] == '/')
+			rlen--;
+		if (rlen < len && !strncmp(dir, root, rlen) &&
+		    (rlen == 1 || dir[rlen] == '/'))
+			return NULL;
+		if (rlen >= len && !strncmp(root, dir, len) &&
+		    (rlen == len || root[len] == '/'))
+			found = root;
+	}
+	return found;
+}
+
 static int add_user(genhomedircon_settings_t *s,
 		    genhomedircon_user_entry_t **head, semanage_user_t *user,
 		    const char *name, const char *sename, const char *selogin)
@@ -1500,10 +1529,25 @@ retry:
 		}
 	}
 
-	retval =
-		push_user_entry(head, true, name, uid, gid, sename, prefix,
-				canonical_home ? canonical_home : pwent->pw_dir,
-				level, selogin, homedir_role);
+	const char *home = canonical_home ? canonical_home : pwent->pw_dir;
+	const char *root = home_root_within(s->home_roots, home);
+
+	if (root) {
+		/*
+		 * The entries for this home would cover the homes of the
+		 * users in that home root, and they come after the entries
+		 * for the home root, so they would be the ones that apply.
+		 */
+		WARN(s->h_semanage,
+		     "user %s has the home directory \"%s\", which is or holds the home root %s, ignoring",
+		     name, home, root);
+		free(canonical_home);
+		retval = STATUS_SUCCESS;
+		goto cleanup;
+	}
+
+	retval = push_user_entry(head, true, name, uid, gid, sename, prefix,
+				 home, level, selogin, homedir_role);
 	free(canonical_home);
 
 cleanup:
@@ -1757,6 +1801,7 @@ static int write_context_file(genhomedircon_settings_t *s, FILE *out)
 			     "no home directories were available, exiting without writing");
 			goto done;
 		}
+		s->home_roots = homedirs;
 
 		for (h = homedirs; h; h = h->next) {
 			char *hd_re = fc_regex_escape(h->data);
@@ -1818,6 +1863,7 @@ static int write_context_file(genhomedircon_settings_t *s, FILE *out)
 
 done:
 	/* Cleanup */
+	s->home_roots = NULL;
 	semanage_list_destroy(&homedirs);
 	semanage_list_destroy(&username_context_tpl);
 	semanage_list_destroy(&user_context_tpl);
@@ -1841,6 +1887,7 @@ int semanage_genhomedircon(semanage_handle_t *sh, sepol_policydb_t *policydb,
 	s.fcfilepath = semanage_path(SEMANAGE_TMP, SEMANAGE_STORE_FC_HOMEDIRS);
 	s.local_subs = NULL;
 	s.dist_subs = NULL;
+	s.home_roots = NULL;
 
 	s.fallback = calloc(1, sizeof(genhomedircon_user_entry_t));
 	if (s.fallback == NULL) {
