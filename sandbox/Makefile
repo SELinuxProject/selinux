@@ -46,6 +46,7 @@ install: all
 test: seunshare
 	@$(PYTHON) test_sandbox.py -v
 	@$(PYTHON) tests/test_seunshare_sockets.py -v
+	@$(PYTHON) tests/test_seunshare_tmpdir.py -v
 	@$(PYTHON) tests/test_copyfile.py -v
 
 clean:

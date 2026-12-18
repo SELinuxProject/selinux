@@ -1,0 +1,157 @@
+"""Check how seunshare -t copies the files of the directory into the sandbox.
+
+seunshare listed the directory itself and gave rsync, which runs as the
+caller, one argument for each file, with the name of the directory in it.
+The listing was made with the capabilities of seunshare, which show names
+that the caller cannot list, and rsync looked up the name of the directory
+again, where a program in another sandbox may have put something else by
+then.
+
+rsync is replaced here by a program that records what it is asked to copy.
+seunshare has to be run by root, so everything here runs as uid 0 of a user
+namespace, with a mount namespace of its own.
+"""
+import json
+import os
+import pwd
+import subprocess
+import sys
+import unittest
+
+UNSHARE = ["unshare", "--user", "--map-root-user", "--mount",
+           "--pid", "--fork", "--kill-child"]
+HOME = pwd.getpwuid(0).pw_dir
+TOP = "/tmp/seunshare-test"
+TMPDIR = TOP + "/tmp"
+ELSEWHERE = TOP + "/elsewhere"
+RECORD = TOP + "/record"
+REPLACE = TOP + "/replace"
+
+RSYNC = """#!%s
+import json, os, shutil, sys
+
+args = sys.argv[1:]
+if "--delete" in args:
+    sys.exit(0)  # the copy back when the sandbox ends
+sources, target = args[args.index("--") + 1:-1], args[-1]
+if os.path.exists(%r):
+    # what a program in another sandbox does when the directory is listed
+    os.rename(%r, %r)
+    os.symlink(%r, %r)
+copied = {}
+for source in sources:
+    try:
+        if os.path.getsize(source) < 100:
+            with open(source) as f:
+                copied[os.path.basename(source)] = f.read()
+            shutil.copy(source, target)
+    except OSError:
+        pass
+with open(%r, "w") as f:
+    json.dump({"sources": sources, "copied": copied}, f)
+""" % (sys.executable, REPLACE, TMPDIR, TMPDIR + ".away", ELSEWHERE, TMPDIR,
+       RECORD)
+
+# a process whose mappings only a privileged process may list
+HIDDEN = """
+import ctypes, sys, time
+
+ctypes.CDLL(None).prctl(4, 0)  # PR_SET_DUMPABLE
+print("ready", flush=True)
+time.sleep(600)
+"""
+
+
+def seunshare(tmpdir):
+    "Return the exit status and the output of the command, and the record"
+    if os.path.exists(RECORD):
+        os.unlink(RECORD)
+    p = subprocess.run(["./seunshare", "-h", HOME, "-t", tmpdir, "--",
+                        "/usr/bin/cat", "/tmp/note"],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, universal_newlines=True,
+                       timeout=60)
+    record = None
+    if os.path.exists(RECORD):
+        with open(RECORD) as f:
+            record = json.load(f)
+    return p.returncode, p.stdout, record
+
+
+class SeunshareTmpdirTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # seunshare refuses directories that its caller does not own
+        if os.stat(HOME).st_uid != 0:
+            subprocess.call(["mount", "-t", "tmpfs", "tmpfs", HOME])
+        subprocess.call(["mount", "-t", "tmpfs", "-o", "mode=1777",
+                         "tmpfs", "/tmp"])
+        os.makedirs(TMPDIR)
+        os.makedirs(ELSEWHERE)
+        for directory, text in ((TMPDIR, "of the directory"),
+                                (ELSEWHERE, "from elsewhere")):
+            with open(directory + "/note", "w") as f:
+                f.write(text)
+        with open(TOP + "/rsync", "w") as f:
+            f.write(RSYNC)
+        os.chmod(TOP + "/rsync", 0o755)
+        if subprocess.call(["mount", "--bind", TOP + "/rsync",
+                            "/usr/bin/rsync"]):
+            raise unittest.SkipTest("mount does not work here")
+        if seunshare(TMPDIR)[0]:
+            raise unittest.SkipTest("seunshare does not work here")
+
+    def tearDown(self):
+        if os.path.exists(REPLACE):
+            os.unlink(REPLACE)
+        if os.path.islink(TMPDIR):
+            os.unlink(TMPDIR)
+            os.rename(TMPDIR + ".away", TMPDIR)
+
+    def test_copy(self):
+        "Verify that the files of the directory are in /tmp of the sandbox"
+        status, output, record = seunshare(TMPDIR)
+        self.assertEqual((status, output), (0, "of the directory"))
+        self.assertEqual(record["copied"], {"note": "of the directory"})
+
+    def test_replaced_directory(self):
+        "Verify that the files are copied from the directory that was listed"
+        with open(REPLACE, "w"):
+            pass
+        status, output, record = seunshare(TMPDIR)
+        self.assertTrue(os.path.islink(TMPDIR))
+        self.assertEqual(record["copied"], {"note": "of the directory"})
+
+    def test_listing(self):
+        "Verify that the directory is listed with the rights of the caller"
+        # the processes of this PID namespace
+        if subprocess.call(["mount", "-t", "proc", "proc", "/proc"]):
+            self.skipTest("mount does not work here")
+        hidden = subprocess.Popen([sys.executable, "-c", HIDDEN],
+                                  stdout=subprocess.PIPE)
+        self.addCleanup(hidden.wait)
+        self.addCleanup(hidden.kill)
+        self.addCleanup(hidden.stdout.close)
+        hidden.stdout.readline()
+        directory = "/proc/%d/map_files" % hidden.pid
+        self.assertTrue(os.listdir(directory))
+        # without capabilities, the mappings are not listed
+        listing = subprocess.run(["setpriv", "--bounding-set=-all",
+                                  "--inh-caps=-all", "ls", directory],
+                                 stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL)
+        if listing.returncode == 0:
+            self.skipTest("the mappings are listed for anyone here")
+        status, output, record = seunshare(directory)
+        self.assertNotEqual(status, 0)
+        self.assertIsNone(record)
+
+
+if __name__ == "__main__":
+    if os.getpid() == 1:
+        os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        unittest.main()
+    elif subprocess.call(UNSHARE + ["true"]) == 0:
+        os.execvp(UNSHARE[0], UNSHARE + [sys.executable] + sys.argv)
+    else:
+        print("User namespaces are required for this test")
