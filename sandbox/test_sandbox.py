@@ -1,4 +1,5 @@
 import unittest
+import glob
 import importlib.machinery
 import importlib.util
 import os
@@ -107,6 +108,31 @@ class SandboxTests(unittest.TestCase):
         p = Popen([sys.executable, 'sandbox', '-i' ,'test_sandbox.py' , '-M', '/bin/cat', 'test_sandbox.py'],
                   stdout=PIPE, stderr=PIPE)
         out, err = p.communicate()
+        self.assertSuccess(p.returncode, err)
+
+    def test_dirs_closed_to_others(self):
+        "Verify that the sandbox cannot open its directories to other users"
+        before = set(glob.glob("/tmp/.sandbox_*"))
+        p = Popen([sys.executable, 'sandbox', '-M', '/bin/sh', '-c',
+                   'chmod 777 "$HOME"; echo ready; read line'],
+                  stdin=PIPE, stdout=PIPE, stderr=PIPE)
+        if p.stdout.readline() != b'ready\n':
+            # stderr is only read here: it is empty while all is well
+            out, err = p.communicate()
+            self.fail("sandbox did not run the command: %r" % err)
+        try:
+            ours = [d for d in set(glob.glob("/tmp/.sandbox_*")) - before
+                    if os.lstat(d).st_uid == os.getuid()]
+            self.assertTrue(ours)
+            opened = 0
+            for d in ours:
+                self.assertEqual(os.lstat(d).st_mode & 0o077, 0, d)
+                opened += len([b for b in glob.glob(d + "/*")
+                               if os.lstat(b).st_mode & 0o007 == 0o007])
+            # the chmod did work, on a directory below
+            self.assertEqual(opened, 1)
+        finally:
+            out, err = p.communicate(b'\n')
         self.assertSuccess(p.returncode, err)
 
     def test_link_out_of_homedir(self):

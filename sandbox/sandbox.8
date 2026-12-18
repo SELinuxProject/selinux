@@ -36,6 +36,9 @@ and can have left symbolic links there.
 .B sandbox
 refuses a file name, given as an argument of the command or with \-i or \-I, that leads through
 a symbolic link in such a directory to a file outside of it which would be copied into the sandbox.
+The sandboxed program owns the directories that are mounted for it and can change their mode.
+The temporary directories are therefore created in a directory that only the user can search;
+a directory given with \-H or \-R should be in such a directory as well.
 .TP
 \fB\-i\fR \fB\-\-include\fR
 Copy this file into the appropriate temporary sandbox directory. Command can be repeated.

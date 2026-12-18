@@ -20,6 +20,10 @@ Use alternate temporary directory to mount on /tmp. tmpdir must be owned by the 
 .TP
 \fB\-r\ runuserdir
 Use alternate temporary directory to mount on XDG_RUNTIME_DIR (/run/user/$UID). runuserdir must be owned by the user
+.PP
+The application owns homedir and runuserdir and can change their mode, so
+that other users can reach what it puts there unless these directories are
+in a directory that only the user can search.
 .TP
 \fB\-C --capabilities\fR
 Retained for compatibility; has no effect. seunshare always drops all
@@ -39,8 +43,8 @@ Verbose output
 .SH EXAMPLE
 .nf
 Run bash with temporary /home and /tmp directory
-# USERHOMEDIR=`mktemp -d /tmp/home.XXXXXX`; USERTEMPDIR=`mktemp -d /tmp/temp.XXXXXX`
-# seunshare -v -h ${USERHOMEDIR} -t ${USERTEMPDIR} -- /bin/bash
+# TOPDIR=`mktemp -d /tmp/seunshare.XXXXXX`; mkdir ${TOPDIR}/home ${TOPDIR}/tmp
+# seunshare -v -h ${TOPDIR}/home -t ${TOPDIR}/tmp -- /bin/bash
 
 .SH "SEE ALSO"
 .TP
