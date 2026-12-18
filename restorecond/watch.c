@@ -185,6 +185,24 @@ static int nofollow_lstat(const char *path, struct stat *sb)
 	return lstat(path, sb);
 }
 
+/*
+ * Return whether path has a "." or ".." component. The file such a path
+ * leads to is not the one whose label file_contexts is asked for: for
+ * /etc/../home/user/file, that is the label of a file in /etc.
+ */
+static int has_dot_component(const char *path)
+{
+	while (*path) {
+		size_t len = strcspn(path, "/");
+
+		if (len && len <= 2 && path[0] == '.' && path[len - 1] == '.')
+			return 1;
+		path += len;
+		path += strspn(path, "/");
+	}
+	return 0;
+}
+
 void watch_list_add(int fd, const char *path)
 {
 	char procfd[32];
@@ -203,7 +221,24 @@ void watch_list_add(int fd, const char *path)
 	char *file = basename(xb);
 	char *dir = dirname(xd);
 	ptr = firstDir;
-	int len;
+
+	/*
+	 * The home directory of a user is part of the path, and whoever
+	 * maintains the account chooses it.
+	 */
+	if (strchr(path, '/') && has_dot_component(dir)) {
+		if (!run_as_user)
+			syslog(LOG_ERR,
+			       "Unable to watch (%s): . or .. in the path\n",
+			       path);
+		else
+			fprintf(stderr,
+				"Unable to watch (%s): . or .. in the path\n",
+				path);
+		free(xb);
+		free(xd);
+		return;
+	}
 
 	while (ptr != NULL) {
 		if (strcmp(dir, ptr->dir) == 0) {
@@ -272,10 +307,8 @@ end:
 		for (i = 0; i < globbuf.gl_pathc; i++) {
 			const char *p = globbuf.gl_pathv[i];
 
-			len = strlen(p) - 2;
-			if (len > 0 && strcmp(&p[len--], "/.") == 0)
-				continue;
-			if (len > 0 && strcmp(&p[len], "/..") == 0)
+			/* a pattern can match "." and ".." anywhere */
+			if (has_dot_component(p))
 				continue;
 			if (selinux_restorecon(p, r_opts.restorecon_flags) <
 			    0) {
