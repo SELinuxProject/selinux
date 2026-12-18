@@ -1088,7 +1088,15 @@ allow %s_t %s_t:%s_socket name_%s;
 
     def generate_fc(self):
         def render(template, path):
-            pattern = re.escape(path)
+            # The file is expanded by m4 when the module is built: quote the
+            # pattern, so that no word in it is taken for a macro.  The quote
+            # characters of m4 cannot be escaped for it, white space would
+            # end the pattern, and a double quote would end the string that
+            # the pattern becomes in the module: write those in a form that
+            # only the regular expression gives a meaning to.
+            pattern = "`%s'" % "".join(
+                r"\x%02x" % ord(c) if c in "`'\" \t\n\v\f\r" else re.escape(c)
+                for c in path)
             return re.sub(r"TEMPLATETYPE|FILENAME|EXECUTABLE",
                           lambda m: self.name if m[0] == "TEMPLATETYPE" else pattern,
                           template)
