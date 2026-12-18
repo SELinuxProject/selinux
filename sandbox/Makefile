@@ -50,6 +50,7 @@ test: seunshare tests/fail_caps.so
 	@$(PYTHON) test_sandbox.py -v
 	@$(PYTHON) tests/test_o_path.py -v
 	@$(PYTHON) tests/test_seunshare_sockets.py -v
+	@$(PYTHON) tests/test_copyfile.py -v
 	@$(PYTHON) tests/test_seunshare_tmpdir.py -v
 	@$(PYTHON) tests/test_seunshare_user_name.py -v
 	@$(PYTHON) tests/test_empty_name.py -v
