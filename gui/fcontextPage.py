@@ -18,12 +18,24 @@
 ## Author: Dan Walsh
 from gi.repository import GObject, Gtk
 import seobject
-try:
-    from subprocess import getstatusoutput
-except ImportError:
-    from commands import getstatusoutput
+import subprocess
 
 from semanagePage import *
+
+
+def semanage_fcontext(*args):
+    """Run semanage fcontext and return its exit status and its output.
+
+    The rules for home directories are listed here as well, and their file
+    specifications come from the names and home directories of accounts:
+    give the arguments to semanage as they are, never through a shell."""
+    try:
+        p = subprocess.run(("semanage", "fcontext") + args,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           universal_newlines=True)
+    except OSError as e:
+        return (1, "semanage: %s" % e)
+    return (p.returncode, p.stdout.rstrip("\n"))
 
 SPEC_COL = 0
 TYPE_COL = 1
@@ -186,7 +198,7 @@ class fcontextPage(semanagePage):
             fspec = store.get_value(iter, SPEC_COL)
             ftype = store.get_value(iter, FTYPE_COL)
             self.wait()
-            (rc, out) = getstatusoutput("semanage fcontext -d -f '%s' '%s'" % (seobject.file_type_str_to_option[ftype], fspec))
+            (rc, out) = semanage_fcontext("-d", "-f", seobject.file_type_str_to_option[ftype], "--", fspec)
             self.ready()
 
             if rc != 0:
@@ -204,7 +216,7 @@ class fcontextPage(semanagePage):
         it = self.fcontextFileTypeCombo.get_active_iter()
         ftype = list_model.get_value(it, 0)
         self.wait()
-        (rc, out) = getstatusoutput("semanage fcontext -a -t %s -r %s -f '%s' '%s'" % (type, mls, seobject.file_type_str_to_option[ftype], fspec))
+        (rc, out) = semanage_fcontext("-a", "-t", type, "-r", mls, "-f", seobject.file_type_str_to_option[ftype], "--", fspec)
         self.ready()
         if rc != 0:
             self.error(out)
@@ -223,7 +235,7 @@ class fcontextPage(semanagePage):
         iter = self.fcontextFileTypeCombo.get_active_iter()
         ftype = list_model.get_value(iter, 0)
         self.wait()
-        (rc, out) = getstatusoutput("semanage fcontext -m -t %s -r %s -f '%s' '%s'" % (type, mls, seobject.file_type_str_to_option[ftype], fspec))
+        (rc, out) = semanage_fcontext("-m", "-t", type, "-r", mls, "-f", seobject.file_type_str_to_option[ftype], "--", fspec)
         self.ready()
         if rc != 0:
             self.error(out)
