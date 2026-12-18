@@ -31,6 +31,11 @@ display usage message
 .TP
 \fB\-H\ \fB\-\-homedir\fR
 Use alternate homedir to mount over your home directory.  Defaults to temporary. Requires \-X or \-M.
+The programs of earlier sandboxes could write to a directory given with \-H, \-T or \-R,
+and can have left symbolic links there.
+.B sandbox
+refuses a file name, given as an argument of the command or with \-i or \-I, that leads through
+a symbolic link in such a directory to a file outside of it which would be copied into the sandbox.
 .TP
 \fB\-i\fR \fB\-\-include\fR
 Copy this file into the appropriate temporary sandbox directory. Command can be repeated.

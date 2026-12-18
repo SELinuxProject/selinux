@@ -89,10 +89,112 @@ def error_exit(msg):
     sys.exit(1)
 
 
-def copyfile(file, srcdir, dest):
+def below(path, directory):
+    directory = directory.rstrip("/")
+    return path == directory or path.startswith(directory + "/")
+
+
+class LeadsOut(Exception):
+    """Resolving a name left a directory through a symbolic link in it."""
+    def __init__(self, directory, path):
+        Exception.__init__(self)
+        self.directory = directory
+        self.path = path
+
+
+def open_resolved(name, kept):
+    """Resolve name the way realpath() does and return the resulting
+    pathname and an O_PATH descriptor of the file that it names.
+
+    Every component is opened relative to the descriptor of its directory
+    and without following a symbolic link, and the links are resolved
+    here. So the descriptor is the file that this one walk has found and
+    checked, whatever happens to the names afterwards.
+
+    kept maps the (st_dev, st_ino) of the directories to check to their
+    names: once a symbolic link in one of them was followed, the file has
+    to be in that directory, or LeadsOut is raised.
+    """
+    flags = O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
+    names = []
+    # fds[i] is the directory "/" + "/".join(names[:i])
+    fds = [os.open("/", flags | os.O_DIRECTORY)]
+    ids = [None]
+    required = set()
+    links = 0
+    todo = os.path.join(os.getcwd(), name).split("/")[::-1]
+    try:
+        fd = None
+        while todo:
+            part = todo.pop()
+            if part in ("", os.curdir):
+                continue
+            if part == os.pardir:
+                if names:
+                    names.pop()
+                    ids.pop()
+                    os.close(fds.pop())
+                continue
+
+            fd = os.open(part, flags, dir_fd=fds[-1])
+            st = os.fstat(fd)
+            if stat.S_ISLNK(st.st_mode):
+                target = os.readlink("", dir_fd=fd)
+                os.close(fd)
+                fd = None
+                links += 1
+                if links > 40:
+                    raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), name)
+                if not target:
+                    raise OSError(errno.ENOENT, os.strerror(errno.ENOENT), name)
+                # What the link leads to has to be in the directories to
+                # check that the link is in.
+                required.update(i for i in ids if i in kept)
+                if target.startswith("/"):
+                    while names:
+                        names.pop()
+                        ids.pop()
+                        os.close(fds.pop())
+                todo += target.split("/")[::-1]
+                continue
+
+            names.append(part)
+            if stat.S_ISDIR(st.st_mode):
+                fds.append(fd)
+                ids.append((st.st_dev, st.st_ino))
+                fd = None
+                continue
+            # Only a directory can have names after it.
+            if any(part not in ("", os.curdir) for part in todo):
+                raise OSError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), name)
+            break
+
+        if fd is None:
+            fd = fds.pop()
+        path = "/" + "/".join(names)
+        for i in required:
+            if i not in ids:
+                os.close(fd)
+                fd = None
+                raise LeadsOut(kept[i], path)
+        return path, fd
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        raise
+    finally:
+        for dirfd in fds:
+            os.close(dirfd)
+
+
+def copyfile(file, pathfd, srcdir, dest):
     # Only copy what is below srcdir: compare whole path components.
+    # pathfd is the O_PATH descriptor that open_resolved() returned with
+    # file, or None if it found nothing there.
     srcdir = srcdir.rstrip("/")
     if file.startswith(srcdir + "/"):
+        if pathfd is None:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), file)
         # open_nofollow() accepts no symbolic link in the path of the copy
         dest = os.path.realpath(dest)
         dname = os.path.dirname(file)
@@ -110,9 +212,10 @@ def copyfile(file, srcdir, dest):
         # out of it.  Reach the copy through directory file descriptors,
         # never following a symlink below dest, and create it anew rather
         # than write to what already has its name.
-        # Read the source through descriptors as well: acquire the
-        # selected name once, then reach everything below it relative
-        # to that descriptor, never following a symbolic link.
+        # Read the source through descriptors as well: open what
+        # open_resolved() has found and checked, not its name once more,
+        # then reach everything below it relative to that descriptor,
+        # never following a symbolic link.
         def copy(sfd, src, name, dirfd):
             st = os.fstat(sfd)
             if stat.S_ISDIR(st.st_mode):
@@ -176,7 +279,10 @@ def copyfile(file, srcdir, dest):
                 os.close(dirfd)
                 dirfd = fd
             dest = "/".join([dest] + subdirs + [bname])
-            sfd = os.open(file, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                sfd = os.open("/proc/self/fd/%d" % pathfd, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError as e:
+                raise OSError(e.errno, e.strerror, file)
             try:
                 copy(sfd, file, bname, dirfd)
             finally:
@@ -313,8 +419,10 @@ class Sandbox:
         self.setype = DEFAULT_TYPE
         self.__options = None
         self.__cmds = None
-        self.__init_files = []
+        self.__includes = []
         self.__paths = []
+        self.__copies = []
+        self.__kept = {}
         self.__mount = False
         self.__level = None
         self.__reservation = None
@@ -355,12 +463,12 @@ class Sandbox:
         self.__mount = True
 
     def __include(self, option, opt, value, parser):
-        rp = os.path.realpath(os.path.expanduser(value))
-        if not os.path.exists(rp):
+        name = os.path.expanduser(value)
+        if not os.path.exists(name):
             raise IOError(value + " not found")
 
-        if rp not in self.__init_files:
-            self.__init_files.append(rp)
+        # Resolved by __resolve_names() once all the options are known
+        self.__includes.append(name)
 
     def __includefile(self, option, opt, value, parser):
         fd = open(value, "r")
@@ -373,13 +481,97 @@ class Sandbox:
                 sys.stderr.write(str(e))
         fd.close()
 
+    def __resolve(self, name):
+        """Return the resolved name and the descriptor to copy it from,
+        which is None if the name is no file. The caller closes it."""
+        if not self.__mount:
+            # Nothing is copied.
+            rp = os.path.realpath(name)
+            return (rp if os.path.exists(rp) else None), None
+
+        # A directory given with -H, -T or -R was writable for the programs
+        # of earlier sandboxes, and may be for those of a running one, which
+        # can leave a symbolic link in it to a file outside. Naming that link
+        # must not copy the file into the sandbox. A link elsewhere is the
+        # user's own, and one that stays inside the directory leads to
+        # nothing new.
+        # The link can be replaced at any time, so the file is copied from
+        # the descriptor of the walk that checked this, see __copyfiles().
+        try:
+            return open_resolved(name, self.__kept)
+        except LeadsOut as e:
+            homedir = pwd.getpwuid(os.getuid()).pw_dir
+            if any(below(e.path, d) for d in (homedir, "/tmp", "/var/tmp")):
+                raise ValueError(_("%s leads out of the sandbox directory %s through a symbolic link, to %s") % (name, e.directory, e.path))
+            # Not a file to copy
+            return e.path, None
+        except OSError as e:
+            # Only a name that leads nowhere is one that is not found, not
+            # one that could not be looked at, e.g. for lack of descriptors.
+            if e.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP,
+                           errno.ENAMETOOLONG, errno.EACCES):
+                return None, None
+            raise OSError(e.errno, os.strerror(e.errno), name)
+
+    def __resolve_names(self, cmds):
+        """Resolve the names given with -i and -I and the arguments of the
+        command, and note the files to copy, each of them once.
+
+        This refuses a name before anything is created for the sandbox.
+        No descriptor is kept until the files are copied: there can be more
+        names than descriptors. __copyfiles() resolves each name again."""
+        for d in (self.__options.homedir, self.__options.tmpdir, self.__options.runuserdir):
+            if d:
+                st = os.stat(d)
+                self.__kept[(st.st_dev, st.st_ino)] = d
+
+        seen = set()
+
+        def resolve(name):
+            rp, fd = self.__resolve(name)
+            if fd is not None:
+                os.close(fd)
+                if rp not in seen:
+                    seen.add(rp)
+                    self.__copies.append((name, rp))
+            return rp
+
+        for name in self.__includes:
+            if resolve(name) is None:
+                raise IOError(name + " not found")
+
+        for f in cmds:
+            rp = resolve(f)
+            if rp is None:
+                self.__paths.append(f)
+                # Fails if this is a name of a file to copy.
+                self.__copies.append((f, None))
+            else:
+                self.__paths.append(rp)
+
     def __copyfiles(self):
-        files = self.__init_files + self.__paths
         homedir = pwd.getpwuid(os.getuid()).pw_dir
-        for f in files:
-            copyfile(f, homedir, self.__homedir)
-            copyfile(f, "/tmp", self.__tmpdir)
-            copyfile(f, "/var/tmp", self.__tmpdir)
+        for name, rp in self.__copies:
+            fd = None
+            try:
+                if rp is None:
+                    f = name
+                else:
+                    # One file at a time: resolve the name, copy the file
+                    # from the descriptor of this walk, which has checked
+                    # it, and close the descriptor. The walk has to end
+                    # where the first one did, at the name that the
+                    # command is given.
+                    f, fd = self.__resolve(name)
+                    if f != rp or fd is None:
+                        raise ValueError(_("%s was changed while the sandbox was set up") % name)
+                copyfile(f, fd, homedir, self.__homedir)
+                copyfile(f, fd, "/tmp", self.__tmpdir)
+                copyfile(f, fd, "/var/tmp", self.__tmpdir)
+            finally:
+                if fd is not None:
+                    os.close(fd)
+        self.__copies = []
 
     def __setup_sandboxrc(self, wm="/usr/bin/openbox"):
         execfile = self.__homedir + "/.sandboxrc"
@@ -535,12 +727,7 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
 
             self.__cmds = cmds
 
-        for f in cmds:
-            rp = os.path.realpath(f)
-            if os.path.exists(rp):
-                self.__paths.append(rp)
-            else:
-                self.__paths.append(f)
+        self.__resolve_names(cmds)
 
     def __gen_context(self):
         if self.__options.level:
