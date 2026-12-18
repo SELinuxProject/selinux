@@ -141,10 +141,18 @@ avcdict = {}
 # The identifier token in checkpolicy/policy_scan.l.
 _policy_identifier = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*")
 
+# A word as m4 reads it: unlike checkpolicy, it ends a word at "-" and ".".
+_m4_word = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
 def _check_policy_identifiers(names):
     for name in names:
         if not _policy_identifier.fullmatch(name):
             raise ValueError("Invalid policy identifier: %r" % name)
+        # m4 reads a reference policy module before checkmodule does, and
+        # changecom without arguments makes it expand the comments, which
+        # quote the log.
+        if "changecom" in _m4_word.findall(name):
+            raise ValueError("Policy identifier turns off m4 comments: %r" % name)
 
 class AVCMessage(AuditMessage):
     """AVC message representing an access denial or granted message.
@@ -266,11 +274,13 @@ class AVCMessage(AuditMessage):
         if (scontext, tcontext, self.tclass, access_tuple) in avcdict.keys():
             self.type, self.data = avcdict[(scontext, tcontext, self.tclass, access_tuple)]
         else:
+            # analyze() reads a permission up to its first null character only.
+            _check_policy_identifiers(self.accesses)
             self.type, self.data = audit2why.analyze(scontext, tcontext, self.tclass, self.accesses)
             if self.type == audit2why.NOPOLICY:
                 # Without a policy, analyze() has not checked these operands.
                 _check_policy_identifiers([self.scontext.type, self.tcontext.type,
-                                           self.tclass] + self.accesses)
+                                           self.tclass])
                 self.type = audit2why.TERULE
             if self.type == audit2why.BADTCON:
                 raise ValueError("Invalid Target Context %s\n" % tcontext)

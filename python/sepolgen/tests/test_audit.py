@@ -169,6 +169,43 @@ class TestAVCMessage(unittest.TestCase):
 
         self.assertEqual(avc.denial, True)
 
+class TestPolicyIdentifiers(unittest.TestCase):
+    sid = "Nov 14 10:00:00 host eve: %s for scontext=a:b:c tcontext=a:b:c tclass=process security_compute_sid:"
+
+    def compute_sid(self, context):
+        a = sepolgen.audit.AuditParser()
+        a.parse_string(self.sid % context)
+        return [(m.invalid_context.role, m.invalid_context.type) for m in a.compute_sid_msgs]
+
+    def test_compute_sid(self):
+        self.assertEqual(self.compute_sid("user_u:user_r:user_t"), [("user_r", "user_t")])
+        self.assertEqual(self.compute_sid("user_u:net-divert.subj:changecom_t"),
+                         [("net-divert.subj", "changecom_t")])
+
+    def test_compute_sid_not_identifier(self):
+        self.assertEqual(self.compute_sid("user_u:esyscmd(id):user_t"), [])
+        self.assertEqual(self.compute_sid("user_u:user_r:user_t;"), [])
+
+    def test_compute_sid_changecom(self):
+        """m4 takes changecom for a word of its own in each of these names"""
+        for name in ("changecom", "user_r-changecom", "changecom-user_r",
+                     "a.changecom", "a-changecom.b", "a.b-changecom-c"):
+            self.assertEqual(self.compute_sid("user_u:%s:user_t" % name), [])
+            self.assertEqual(self.compute_sid("user_u:user_r:%s" % name), [])
+
+    def avc(self, perms):
+        a = sepolgen.audit.AuditParser()
+        a.parse_string("avc: denied { %s } for pid=812 comm=\"cat\" "
+                       "scontext=user_u:user_r:user_t:s0 "
+                       "tcontext=system_u:object_r:etc_t:s0 tclass=file" % perms)
+        return [m.accesses for m in a.avc_msgs]
+
+    def test_permissions(self):
+        self.assertEqual(self.avc("read"), [["read"]])
+        self.assertEqual(self.avc("read\0esyscmd(id)"), [])
+        self.assertEqual(self.avc("read write-changecom"), [])
+
+
 class TestPathMessage(unittest.TestCase):
     def test_from_split_string(self):
         path = sepolgen.audit.PathMessage(path1)
