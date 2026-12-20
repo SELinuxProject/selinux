@@ -38,6 +38,7 @@
 #include <sys/mman.h>
 #include <errno.h>
 #include <ctype.h>
+#include <unistd.h>
 
 #include "handle.h"
 #include "sha256.h"
