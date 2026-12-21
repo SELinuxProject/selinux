@@ -21,6 +21,10 @@ Where \fI{SELINUXTYPE}\fR is the entry from the selinux configuration file \fIco
 .BR getseuser "(3) reads this file to map services to an SELinux user. "
 If there is no file for the user, or it has no entry for the service and none for \fB*\fR, the mapping is taken from the \fIseusers\fR file (see \fBseusers\fR(5)).
 If the file exists but cannot be opened or read, \fBgetseuser\fR fails instead, unless the entry for the service was read before the error.
+This includes a \fIlogins\fR directory that the caller is not permitted to search: it is then not known whether there is a file for the user.
+A file for the user that can be read in the \fIlogins\fR directory of the other policy root, by default \fI/usr/lib/selinux/{SELINUXTYPE}/logins\fR, is used then.
+If there is none, \fBgetseuser\fR fails with \fBEACCES\fR, also for a user that has no file in either directory: unlike for a file that is known to be missing, the mapping is not taken from the \fIseusers\fR file.
+A program that calls \fBgetseuser\fR, such as a login program that uses \fBpam_selinux\fR(8), therefore needs permission to search that directory, and to read the files in it.
 .
 .SH "FILE FORMAT"
 Each line within the \fIusername\fR file is formatted as follows with each component separated by a colon:
