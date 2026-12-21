@@ -2,6 +2,7 @@ import unittest
 import os
 import shutil
 import sys
+import warnings
 from tempfile import mkdtemp
 from subprocess import Popen, PIPE
 
@@ -23,6 +24,14 @@ class SandboxTests(unittest.TestCase):
     def assertSuccess(self, status, err):
         self.assertTrue(status == 0,
                         '"Sandbox should have succeeded for this test %r' % err)
+
+    def test_no_warnings(self):
+        "Verify that Python compiles sandbox without a warning"
+        with open('sandbox') as fd:
+            source = fd.read()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            compile(source, 'sandbox', 'exec')
 
     def test_simple_success(self):
         "Verify that we can read file descriptors handed to sandbox"
