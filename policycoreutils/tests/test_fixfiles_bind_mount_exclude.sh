@@ -39,34 +39,6 @@ mkdir -p "$tmp/fs/private[1]/keep" "$tmp/fs/private1/peer" \
 
 . "$BASEDIR/setfiles_probe.sh"
 
-context_of() {
-	LC_ALL=C ls -dZ "$1" 2>/dev/null | awk '{print $1}'
-}
-
-# distinct_context DIR: print a context that differs from that of DIR, as
-# setfiles reports only what it would change, and that the policy knows, as
-# setfiles validates it with SELinux enabled.
-distinct_context() {
-	local current candidate
-	current=$(context_of "$1")
-	for candidate in "$(context_of /etc)" "$(context_of /usr/bin)" \
-		"$(context_of /tmp)" system_u:object_r:etc_t:s0 \
-		system_u:object_r:bin_t:s0; do
-		case $candidate in
-		"$current") continue ;;
-		*:*:*) ;;
-		*) continue ;;
-		esac
-		if [ -e /sys/fs/selinux/context ] &&
-			! printf '%s' "$candidate" 2>/dev/null >/sys/fs/selinux/context; then
-			continue
-		fi
-		echo "$candidate"
-		return 0
-	done
-	return 1
-}
-
 if ! context=$(distinct_context "$tmp/fs/included"); then
 	echo "SKIP: found no valid context that differs from that of $tmp/fs/included"
 	exit 0

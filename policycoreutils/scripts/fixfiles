@@ -92,6 +92,79 @@ selinux_resolve() {
 }
 
 #
+# Print the canonical name of the absolute pathname $1 as realpath does, but
+# only go through the symbolic links that setfiles and restorecon follow for
+# -e: those of root and of the caller, in a directory of root or of the
+# caller that no other user can write to, or that has the sticky bit.
+# Whoever owns or can write to a directory on the way to an excluded one
+# could otherwise have any directory left out, with a link to it in place of
+# a name.  This is the rule of resolve_exclude() in setfiles.c, which gets
+# the names that are not resolved here as they are: keep the two the same.
+#
+# A shell cannot look at a link and read it in one step.  It does not have
+# to, as nobody else can exchange a link that is followed.
+# Each directory on the way is entered and then checked to be the one that
+# was looked at, and the names in it are looked up from there.
+#
+# Returns 1 and prints the name of the link if such a link is in the way,
+# and 2 if the name cannot be resolved.
+#
+resolve_exclude() {
+    local rest=$1 out="" name info owner id type dir mode target links=0 me
+    me=$(id -u) || return 2
+    cd -P / || return 2
+    while :; do
+	rest=${rest#"${rest%%[!/]*}"}
+	[ -z "$rest" ] && break
+	name=${rest%%/*}
+	rest=${rest#"$name"}
+	case "$name" in
+	    .) continue ;;
+	    ..) cd -P .. || return 2
+		out=${out%/*}
+		continue ;;
+	esac
+
+	# The owner, the device and inode and the mode of the name itself.
+	# The mode is in hexadecimal: the name of a file type is translated.
+	info=$(stat -c '%u %d:%i %f' -- "./$name" 2> /dev/null) || return 2
+	owner=${info%% *}
+	info=${info#* }
+	id=${info%% *}
+	type=${info#* }
+	# S_IFMT and S_IFLNK
+	if (( (16#$type & 16#f000) != 16#a000 )); then
+	    cd -P -- "./$name" 2> /dev/null || return 2
+	    [ "$(stat -c '%d:%i' .)" = "$id" ] || return 2
+	    out=$out/$name
+	    continue
+	fi
+
+	dir=$(stat -c '%u %a' .) || return 2
+	mode=${dir#* }
+	dir=${dir% *}
+	if { [ "$owner" != 0 ] && [ "$owner" != "$me" ]; } ||
+	    { [ "$dir" != 0 ] && [ "$dir" != "$me" ]; } ||
+	    (( (8#$mode & 8#022) && !(8#$mode & 8#1000) )); then
+	    printf '%s' "$out/$name"
+	    return 1
+	fi
+	(( ++links > 40 )) && return 2
+	# $(...) drops newlines at the end of a name.  Keep them with a slash
+	# behind the one that readlink prints.
+	target=$(readlink -- "./$name" && echo /) || return 2
+	target=${target%$'\n/'}
+	[ -n "$target" ] || return 2
+	if [[ "$target" = /* ]]; then
+	    cd -P / || return 2
+	    out=""
+	fi
+	rest=$target/$rest
+    done
+    printf '%s' "${out:-/}"
+}
+
+#
 # Set the array EXCLUDE_PATHS to the directories listed in
 # fixfiles_exclude_dirs.  Always expand it quoted: the names may contain
 # blanks and globbing characters.  The names are canonical, so that they can
@@ -99,7 +172,7 @@ selinux_resolve() {
 # walk, also below the temporary root of -M.
 #
 exclude_dirs_from_relabelling() {
-    local f i p
+    local f i p rc
     EXCLUDE_PATHS=()
     f=$(selinux_resolve fixfiles_exclude_dirs) || return 0
     # read drops the blanks around a name.  They are hardly ever intended.
@@ -113,8 +186,14 @@ exclude_dirs_from_relabelling() {
 	[[ ! "${i}" =~ ^/.* ]] && continue
 	[[ ! -d "${i}" ]] && continue
 	# $(...) drops newlines at the end of a name.  Keep them with a slash
-	# behind the one that realpath prints.
-	p=$(realpath -- "$i" && echo /) && p=${p%$'\n/'} || p=$i
+	# behind it.
+	p=$(resolve_exclude "$i"; rc=$?; echo /; exit $rc)
+	rc=$?
+	p=${p%/}
+	if [ $rc = 1 ]; then
+	    echo "fixfiles: $p is a symbolic link that another user owns or can replace: not excluding the directory that $i leads to" >&2
+	fi
+	[ $rc = 0 ] || p=$i
 	EXCLUDE_PATHS+=("$p")
     done < "$f"
 }

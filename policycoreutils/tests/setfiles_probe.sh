@@ -9,6 +9,33 @@ canonical_context() {
     } 2> /dev/null 3<> /sys/fs/selinux/context
 }
 
+context_of() {
+    LC_ALL=C ls -dZ "$1" 2>/dev/null | awk '{print $1}'
+}
+
+# distinct_context DIR: print a context that differs from that of DIR, as
+# setfiles reports only what it would change, and that the policy knows, as
+# setfiles validates it with SELinux enabled.
+distinct_context() {
+    current=$(context_of "$1")
+    for candidate in "$(context_of /etc)" "$(context_of /usr/bin)" \
+        "$(context_of /tmp)" system_u:object_r:etc_t:s0 \
+        system_u:object_r:bin_t:s0; do
+        case $candidate in
+        "$current") continue ;;
+        *:*:*) ;;
+        *) continue ;;
+        esac
+        if [ -e /sys/fs/selinux/context ] &&
+            ! printf '%s' "$candidate" 2>/dev/null >/sys/fs/selinux/context; then
+            continue
+        fi
+        echo "$candidate"
+        return 0
+    done
+    return 1
+}
+
 #
 # host_limitation CONTEXT DIR: after setfiles has exited with $rc and the
 # messages $output, print why the host keeps it from reporting that DIR would

@@ -69,6 +69,175 @@ static void set_rootpath(const char *arg)
 	}
 }
 
+/* Symbolic links to follow in the name of an excluded directory */
+#define EXCLUDE_MAX_LINKS 40
+
+/*
+ * Whether nobody but root and the caller can put a name into the directory
+ * dirfd or take one out of it: it belongs to one of them, and no other user
+ * can write to it unless it has the sticky bit.
+ */
+static bool private_dir(int dirfd)
+{
+	struct stat sb;
+
+	if (fstatat(dirfd, "", &sb, AT_EMPTY_PATH) < 0)
+		return false;
+	if (sb.st_uid != 0 && sb.st_uid != geteuid())
+		return false;
+	return !(sb.st_mode & (S_IWGRP | S_IWOTH)) || (sb.st_mode & S_ISVTX);
+}
+
+/*
+ * Canonicalize the absolute pathname name like realpath(3), but only follow
+ * the symbolic links that belong to root or to the caller, and only where
+ * no other user can replace them: in a directory of root or of the caller
+ * that others cannot write to, or that has the sticky bit. Whoever owns or
+ * can write to a directory that the name leads through can put a link
+ * there, and could otherwise have any directory excluded, e.g. /etc.
+ * This is the rule of resolve_exclude() in fixfiles, which passes the names
+ * of fixfiles_exclude_dirs on with -e: keep the two the same.
+ *
+ * Such a user can also exchange what is there at any time. So each name is
+ * opened once, in the directory that the walk has reached and without
+ * following a link, and the owner and the target are those of the link that
+ * this has opened: no name is looked up a second time.
+ *
+ * Returns the canonical pathname, or NULL with errno set. If a link that is
+ * not followed is in the way, errno is EPERM and *link is its name.
+ */
+static char *resolve_exclude(const char *name, char **link)
+{
+	const int dirflags = O_PATH | O_DIRECTORY | O_CLOEXEC;
+	char *out = strdup("/"), *rest = strdup(name), *next = NULL;
+	/* one more than a target can have, to tell one that is cut off */
+	char target[PATH_MAX + 1];
+	const char *p = rest;
+	unsigned int links = 0;
+	/* the directory out, and what a name in it has opened */
+	int dirfd, fd = -1;
+	struct stat sb;
+	size_t len;
+	ssize_t n;
+	int saved;
+
+	*link = NULL;
+	dirfd = open("/", dirflags);
+	if (!out || !rest)
+		goto oom;
+	if (dirfd < 0)
+		goto err;
+
+	for (;;) {
+		p += strspn(p, "/");
+		len = strcspn(p, "/");
+		if (!len)
+			break;
+
+		if (len == 1 && p[0] == '.') {
+			p += len;
+			continue;
+		}
+		if (len == 2 && p[0] == '.' && p[1] == '.') {
+			/* out has no symbolic links: drop its last name */
+			char *slash = strrchr(out, '/');
+
+			fd = openat(dirfd, "..", dirflags | O_NOFOLLOW);
+			if (fd < 0)
+				goto err;
+			close(dirfd);
+			dirfd = fd;
+			fd = -1;
+			slash[slash == out ? 1 : 0] = '\0';
+			p += len;
+			continue;
+		}
+
+		if (asprintf(&next, "%s/%.*s", out[1] ? out : "", (int)len, p) <
+		    0) {
+			next = NULL;
+			goto oom;
+		}
+		fd = openat(dirfd, strrchr(next, '/') + 1,
+			    O_PATH | O_NOFOLLOW | O_CLOEXEC);
+		if (fd < 0 || fstatat(fd, "", &sb, AT_EMPTY_PATH) < 0)
+			goto err;
+
+		if (!S_ISLNK(sb.st_mode)) {
+			/* A name after it fails unless this is a directory. */
+			close(dirfd);
+			dirfd = fd;
+			fd = -1;
+			free(out);
+			out = next;
+			next = NULL;
+			p += len;
+			continue;
+		}
+
+		if ((sb.st_uid != 0 && sb.st_uid != geteuid()) ||
+		    !private_dir(dirfd)) {
+			*link = next;
+			next = NULL;
+			errno = EPERM;
+			goto err;
+		}
+		if (++links > EXCLUDE_MAX_LINKS) {
+			errno = ELOOP;
+			goto err;
+		}
+		/* the target of the link that was opened and looked at */
+		n = readlinkat(fd, "", target, sizeof(target));
+		if (n < 0)
+			goto err;
+		if ((size_t)n >= sizeof(target)) {
+			errno = ENAMETOOLONG;
+			goto err;
+		}
+		target[n] = '\0';
+		close(fd);
+		fd = -1;
+		free(next);
+
+		/* Go on with the target, then with what follows the link. */
+		if (asprintf(&next, "%s/%s", target, p + len) < 0) {
+			next = NULL;
+			goto oom;
+		}
+		free(rest);
+		rest = next;
+		next = NULL;
+		p = rest;
+		if (target[0] == '/') {
+			fd = open("/", dirflags);
+			if (fd < 0)
+				goto err;
+			close(dirfd);
+			dirfd = fd;
+			fd = -1;
+			out[1] = '\0';
+		}
+	}
+
+	close(dirfd);
+	free(rest);
+	return out;
+
+oom:
+	errno = ENOMEM;
+err:
+	saved = errno;
+	if (dirfd >= 0)
+		close(dirfd);
+	if (fd >= 0)
+		close(fd);
+	free(out);
+	free(rest);
+	free(next);
+	errno = saved;
+	return NULL;
+}
+
 /*
  * Exclude a directory. The excluded directories are matched as strings against
  * the pathnames to label, which SELINUX_RESTORECON_REALPATH canonicalizes, so
@@ -76,19 +245,24 @@ static void set_rootpath(const char *arg)
  */
 static void exclude_directory(const char *arg)
 {
-	char *resolved;
+	char *resolved, *link;
 
 	add_exclude(arg);
 
-	resolved = realpath(arg, NULL);
+	resolved = resolve_exclude(arg, &link);
 	if (!resolved && errno == ENOMEM) {
 		fprintf(stderr, "%s:  out of memory while excluding %s\n",
 			r_opts.progname, arg);
 		exit(-1);
 	}
+	if (link)
+		fprintf(stderr,
+			"%s:  %s is a symbolic link that another user owns or can replace: not excluding the directory that %s leads to\n",
+			r_opts.progname, link, arg);
 	if (resolved && strcmp(resolved, arg) != 0)
 		add_exclude(resolved);
 	free(resolved);
+	free(link);
 }
 
 /*
