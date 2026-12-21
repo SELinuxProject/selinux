@@ -51,6 +51,69 @@ In this case, this function tries to open a netlink socket using
 and overwrite corresponding callbacks (setenforce and policyload).
 Thus, we need to pay attention to the interaction with these interfaces,
 when fallback mode is enabled.
+The fallback is also used when the kernel status page exists but cannot be
+opened or mapped, for example because the policy does not allow it.
+A process created by
+.BR fork (2)
+shares the netlink socket, and each event is received by only one of the
+processes that read from it: a child that goes on using these interfaces
+should call
+.BR selinux_status_close ()
+and
+.BR selinux_status_open ()
+again, and check the result: if that fails, it is told of no event at all.
+.sp
+Opening again only subscribes the child to the events that follow. It does
+not recover an event that another process has received, or one that came
+before the new socket was open, and it brings nothing up to date that the
+child has inherited: the access decisions and the enforcing mode held by the
+userspace AVC, and the classes and permissions that have been looked up.
+Flushing with
+.BR avc_reset (3)
+and
+.BR selinux_flush_class_cache (3)
+is not enough, as neither reads the enforcing mode again.
+.sp
+A child with a single thread that goes on using the userspace AVC, in an
+application that has set no mapping with
+.BR selinux_set_mapping (3),
+can set the AVC up again, in this order:
+.RS
+.IP \(bu 2
+.BR avc_destroy (3),
+which also closes the status. It invalidates the SIDs that the child holds
+and removes the callbacks that were added with
+.BR avc_add_callback (3).
+.IP \(bu 2
+.BR selinux_status_open ()
+with
+.I fallback
+set:
+.BR avc_open (3)
+opens the status without the fallback, and fails where the page is still
+not available.
+.IP \(bu 2
+.BR selinux_flush_class_cache (3),
+for the classes and permissions that libselinux has looked up by name.
+.IP \(bu 2
+.BR avc_open (3),
+which reads the enforcing mode. It restores neither the SIDs nor the
+callbacks: the application has to get every SID that it uses again, e.g.
+with
+.BR avc_context_to_sid (3),
+and to add its callbacks again with
+.BR avc_add_callback (3).
+.RE
+.sp
+This is not a general recipe. The child of a process with several threads
+may only call async-signal-safe functions until it calls
+.BR execve (2),
+which those of libselinux are not: it should not set libselinux up again,
+nor rely on what it has inherited, and the program that it executes starts
+anew. A mapping is meant to be set once, at startup, and is brought up to
+date by restarting the application, see
+.BR selinux_set_mapping (3):
+the steps above do not refresh it.
 .sp
 .BR selinux_status_close ()
 unmap the kernel status page and close its file descriptor, or close the
@@ -130,5 +193,7 @@ are not serialized against concurrent callers of the other functions.
 .nh
 .BR mmap (2),
 .BR avc_netlink_open (3),
+.BR avc_open (3),
+.BR selinux_flush_class_cache (3),
 .BR security_getenforce (3),
 .BR security_deny_unknown (3)
