@@ -214,32 +214,17 @@ static int nodups_spec_node(const struct selabel_handle *rec,
 
 /* Results of processing a file_contexts file, see process_file() */
 enum file_result {
-	/* The file could not be opened or read. */
-	FILE_UNREADABLE = -2,
-	/* The file is malformed or invalid, or memory ran out. */
+	/*
+	 * The file is malformed or invalid, or it cannot be opened, read or
+	 * mapped. That is an error for an optional file as well, also if the
+	 * caller is not permitted to read it: only an optional file that does
+	 * not exist is left out, and a caller that relabels files must not go
+	 * on without the entries of a file that does.
+	 */
 	FILE_ERROR = -1,
 	FILE_OK = 0,
 	FILE_MISSING = 1,
 };
-
-/*
- * The result for a file that cannot be opened or read, from errno. It does not
- * depend on ferror(3): glibc 2.43 and later set the error indicator as well if
- * getline(3) runs out of memory.
- */
-static int read_failure(void)
-{
-	return errno == ENOMEM ? FILE_ERROR : FILE_UNREADABLE;
-}
-
-/*
- * The result if digest_add_specfile() fails, from errno. Unless memory ran out
- * or the digest input is too large, the file could not be read again in full.
- */
-static int digest_failure(void)
-{
-	return errno == EOVERFLOW ? FILE_ERROR : read_failure();
-}
 
 FUZZ_EXTERN int process_text_file(FILE *fp, const char *prefix,
 				  struct selabel_handle *rec, const char *path,
@@ -973,10 +958,8 @@ FUZZ_EXTERN int load_mmap(FILE *fp, const size_t len,
 		goto err;
 
 	addr = mmap(NULL, len, PROT_READ, MAP_PRIVATE, fileno(fp), 0);
-	if (addr == MAP_FAILED) {
-		status = read_failure();
+	if (addr == MAP_FAILED)
 		goto err;
-	}
 
 	rc = madvise(addr, len, MADV_WILLNEED);
 	if (rc == -1)
@@ -1273,18 +1256,18 @@ static FILE *open_file(const char *path, const char *suffix, char *save_path,
 
 		rc = stat(path, &fdetails[i].sb);
 		if (rc) {
-			/*
-			 * Remember why a file that may exist cannot be used,
-			 * above all that memory ran out.
-			 */
-			if (error == ENOENT || errno == ENOMEM)
+			/* Remember why a file that may exist cannot be used. */
+			if (error == ENOENT)
 				error = errno;
 			continue;
 		}
 
-		/* Choose by mtime only among siblings this caller can read. */
-		if (faccessat(AT_FDCWD, path, R_OK, AT_EACCESS) < 0 &&
-		    errno == EACCES) {
+		/*
+		 * Choose by mtime only among siblings this caller can read.
+		 * A refused access check alone does not tell that it cannot,
+		 * no more than in the lookup of the file.
+		 */
+		if (selinux_policy_readable(path) < 0 && errno == EACCES) {
 			if (error == ENOENT)
 				error = EACCES;
 			continue;
@@ -1432,10 +1415,7 @@ static int process_file(const char *path, const char *suffix,
 		fp = open_file(path, suffix, found_path, sizeof(found_path),
 			       &sb, i > 0);
 		if (fp == NULL) {
-			if (errno == ENOENT)
-				rc = FILE_MISSING;
-			else
-				rc = read_failure();
+			rc = errno == ENOENT ? FILE_MISSING : FILE_ERROR;
 			goto failed;
 		}
 
@@ -1447,7 +1427,7 @@ static int process_file(const char *path, const char *suffix,
 
 		rc = fcontext_is_binary(fp);
 		if (rc < 0) {
-			rc = read_failure();
+			rc = FILE_ERROR;
 			goto failed;
 		}
 
@@ -1471,8 +1451,7 @@ static int process_file(const char *path, const char *suffix,
 		rec->data = data;
 
 		if (rc) {
-			if (ferror(fp))
-				rc = read_failure();
+			rc = FILE_ERROR;
 			goto failed;
 		}
 
@@ -1485,7 +1464,7 @@ static int process_file(const char *path, const char *suffix,
 							       FILE_OK;
 		}
 
-		rc = digest_failure();
+		rc = FILE_ERROR;
 failed:
 		if (result == FILE_OK || rc == FILE_ERROR) {
 			result = rc;
@@ -1582,6 +1561,30 @@ static char *selabel_apply_subs(const struct selabel_sub *subs, uint32_t num,
 }
 
 #if !defined(BUILD_HOST) && !defined(ANDROID)
+/*
+ * Find a default input file in the configuration roots, see
+ * selinux_policy_resolve(). Returns 0 with the path to open in @out, also
+ * for a file that no root has or that the caller is refused in every root
+ * that has it (EACCES, EPERM): the open tells that again, and fails for the
+ * latter. Returns -1 with errno set for any other error of the lookup, which
+ * does not say that the file is missing: an input that cannot be looked up
+ * must not be left out silently, be it optional or not.
+ */
+static int resolve_input(const char *path, const char *sibling, char *out,
+			 size_t outlen)
+{
+	int saved_errno;
+
+	if (selinux_policy_resolve(path, sibling, out, outlen) == 0 ||
+	    errno == ENOENT || errno == EACCES || errno == EPERM)
+		return 0;
+
+	saved_errno = errno;
+	selinux_log(SELINUX_ERROR, "%s:  cannot be looked up:  %m\n", out);
+	errno = saved_errno;
+	return -1;
+}
+
 static int selabel_subs_init(const char *path, struct selabel_digest *digest,
 			     struct selabel_sub **out_subs, uint32_t *out_num,
 			     uint32_t *out_alloc)
@@ -1600,17 +1603,8 @@ static int selabel_subs_init(const char *path, struct selabel_digest *digest,
 
 	cfg = fopen(path, "re");
 	if (!cfg) {
-		/*
-		 * The file is optional: it is not fatal if it does not exist
-		 * or cannot be opened.
-		 */
-		if (errno == ENOMEM)
-			return -1;
-		if (errno != ENOENT)
-			selinux_log(SELINUX_WARNING,
-				    "%s:  cannot be read, ignoring it:  %m\n",
-				    path);
-		return 0;
+		/* If the file does not exist, it is not fatal */
+		return (errno == ENOENT) ? 0 : -1;
 	}
 
 	while (fgets_unlocked(buf, sizeof(buf), cfg)) {
@@ -1707,17 +1701,14 @@ static int selabel_subs_init(const char *path, struct selabel_digest *digest,
 
 	/* Do not use a part of the substitutions. */
 	if (ferror(cfg))
-		goto unreadable;
+		goto err;
 
 	if (fstat(fileno(cfg), &sb) < 0)
-		goto unreadable;
+		goto err;
 
 	/* This reads the file again if a digest is wanted. */
-	if (digest_add_specfile(digest, cfg, NULL, sb.st_size, path) < 0) {
-		if (digest_failure() == FILE_ERROR)
-			goto err;
-		goto unreadable;
-	}
+	if (digest_add_specfile(digest, cfg, NULL, sb.st_size, path) < 0)
+		goto err;
 
 	/* LIFO order for backward compatibility */
 	for (uint32_t i = 0; i < tmp_num / 2; i++) {
@@ -1736,16 +1727,8 @@ static int selabel_subs_init(const char *path, struct selabel_digest *digest,
 
 	return 0;
 
-unreadable:
-	if (read_failure() == FILE_UNREADABLE) {
-		selinux_log(SELINUX_WARNING,
-			    "%s:  cannot be read, ignoring it:  %m\n", path);
-		rc = 0;
-		goto out;
-	}
 err:
 	rc = -1;
-out:
 	free(dst_cpy);
 	free(src_cpy);
 	for (uint32_t i = 0; i < tmp_num; i++) {
@@ -1963,14 +1946,16 @@ static int init(struct selabel_handle *rec, const struct selinux_opt *opts,
 		 * open_file(), so a lower-priority compiled form never
 		 * shadows a higher-priority text file.
 		 */
-		selinux_policy_resolve(selinux_file_context_path(), ".bin",
-				       resolved, sizeof(resolved));
+		if (resolve_input(selinux_file_context_path(), ".bin", resolved,
+				  sizeof(resolved)))
+			goto finish;
 		rec->spec_files[0] = strdup(resolved);
 		if (rec->spec_files[0] == NULL)
 			goto finish;
 
-		selinux_policy_resolve(selinux_file_context_subs_dist_path(),
-				       NULL, subs_file, sizeof(subs_file));
+		if (resolve_input(selinux_file_context_subs_dist_path(), NULL,
+				  subs_file, sizeof(subs_file)))
+			goto finish;
 		status = selabel_subs_init(subs_file, rec->digest,
 					   &data->dist_subs,
 					   &data->dist_subs_num,
@@ -1978,8 +1963,11 @@ static int init(struct selabel_handle *rec, const struct selinux_opt *opts,
 		if (status)
 			goto finish;
 
-		selinux_policy_resolve(selinux_file_context_subs_path(), NULL,
-				       subs_file, sizeof(subs_file));
+		if (resolve_input(selinux_file_context_subs_path(), NULL,
+				  subs_file, sizeof(subs_file))) {
+			status = -1;
+			goto finish;
+		}
 		status = selabel_subs_init(subs_file, rec->digest, &data->subs,
 					   &data->subs_num, &data->subs_alloc);
 		if (status)
@@ -2009,8 +1997,11 @@ static int init(struct selabel_handle *rec, const struct selinux_opt *opts,
 
 			snprintf(opt_path, sizeof(opt_path), "%s.%s",
 				 selinux_file_context_path(), opt_suffixes[i]);
-			selinux_policy_resolve(opt_path, ".bin", resolved,
-					       sizeof(resolved));
+			if (resolve_input(opt_path, ".bin", resolved,
+					  sizeof(resolved))) {
+				status = -1;
+				goto finish;
+			}
 			rec->spec_files[num_required_paths + i] =
 				strdup(resolved);
 			if (rec->spec_files[num_required_paths + i] == NULL) {
@@ -2059,11 +2050,7 @@ static int init(struct selabel_handle *rec, const struct selinux_opt *opts,
 
 		status = process_file(path, NULL, rec, prefix, rec->digest,
 				      num_required_paths + i);
-		if (status == FILE_UNREADABLE)
-			COMPAT_LOG(SELINUX_WARNING,
-				   "%s:  cannot be read, ignoring it:  %m\n",
-				   path);
-		else if (status == FILE_ERROR)
+		if (status == FILE_ERROR)
 			goto finish;
 	}
 

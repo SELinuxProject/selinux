@@ -33,3 +33,4 @@ test-restorecon-digest
 /test-none-precedence
 /test-regex-stems
 /test-label-read-error
+/test-default-lookup-error
