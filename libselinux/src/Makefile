@@ -175,6 +175,11 @@ $(LIBPC): $(LIBPC).in ../VERSION
 selinuxswig_python_exception.i: exception.sh ../include/selinux/selinux.h
 	bash -e exception.sh > $@ || (rm -f $@ ; false)
 
+# With -fexceptions, the cleanup handler of this file is run by unwinding
+# and needs nothing of libpthread, see there. The default CFLAGS have the
+# flag, but the CFLAGS of a caller replace them.
+is_customizable_type.o is_customizable_type.lo: override CFLAGS += -fexceptions
+
 %.o:  %.c policy.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(TLSFLAGS) -c -o $@ $<
 

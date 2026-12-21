@@ -22,6 +22,15 @@
  * that is canceled must not be kept, nor keep others from loading it.
  */
 
+/*
+ * As in is_customizable_type.c, with the flag that the Makefile sets for
+ * both: no cleanup handler with glibc before 2.34 without exceptions.
+ */
+#if defined(__GLIBC__) && __GLIBC__ == 2 && __GLIBC_MINOR__ < 34 && \
+	!(defined(__GNUC__) && defined(__EXCEPTIONS))
+#define NO_CLEANUP_HANDLER
+#endif
+
 #define CUSTOM_CONTEXT "system_u:object_r:custom_t:s0"
 #define OTHER_CONTEXT "system_u:object_r:other_t:s0"
 
@@ -151,7 +160,12 @@ static void test_cancel(void)
 	assert(pthread_join(thread, &result) == 0);
 	assert(result == PTHREAD_CANCELED);
 	assert(close(fd) == 0);
+#ifndef NO_CLEANUP_HANDLER
 	assert(count_fds() == fds);
+#else
+	/* The canceled thread has left its stream open. */
+	assert(count_fds() == fds + 1);
+#endif
 
 	assert(rmdir(types) == 0);
 	put_types();
