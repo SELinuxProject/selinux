@@ -328,6 +328,23 @@ parameters. See
 .BR selinux_restorecon (3)
 for further details.
 .sp
+The digests only save time: a digest that matches has the directory skipped,
+and one that does not match never keeps a file from being relabeled, also
+where it cannot be removed. They
+are stored and removed only by a process with the
+.B CAP_SYS_ADMIN
+capability: without it,
+.B \-D
+reports that it could not and relabels the files as required. Without
+.B \-D
+or
+.BR \-I ,
+they are neither checked nor updated: the files are relabeled as required,
+and a digest that an earlier run has left stays as it is, although it no
+longer describes the labels. Use
+.B \-D \-I
+to check all the labels and to bring the digests up to date.
+.sp
 The
 .B \-I
 option will ignore the SHA1 digest from each directory specified in

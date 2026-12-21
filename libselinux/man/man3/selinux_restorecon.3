@@ -312,11 +312,43 @@ flag (provided
 .B SELINUX_RESTORECON_NOCHANGE
 is not set).
 .IP "4." 4
+A digest that does not match the specfile entries is removed from its
+directory before anything below the directory is relabeled, unless
+.B SELINUX_RESTORECON_NOCHANGE
+is set, and the new one is written once the relabeling has been completed
+successfully. Where the digest was removed, a walk that fails or is
+interrupted thus leaves no digest behind that could match an earlier set of
+specfile entries again.
+The digests only save time: a digest that matches has the walk skip its
+directory, and one that does not match never keeps a file from being
+relabeled. If it cannot be removed, a message is logged and the files are
+relabeled all the same. Writing and removing
+.IR security.sehash
+requires the
+.B CAP_SYS_ADMIN
+capability in the user namespace that the file system was mounted in, which a
+caller that may relabel the files need not have. For such a caller the digest
+stays as it is, whether the walk completes or not: it matches again once the
+specfile entries are changed back to the ones that it was made from, and a
+walk that processes the digests then skips the files below, which have the
+labels of the walk in between.
+.sp
+Only a walk that processes the digests does this. With
+.B SELINUX_RESTORECON_SKIP_DIGEST
+set, or when no digest was requested with
+.BR selabel_open (3),
+the labels are changed and a digest that an earlier walk has left is neither
+looked at nor removed: it no longer describes the labels below its directory,
+and still matches the specfile entries of that earlier walk. Use
+.B SELINUX_RESTORECON_IGNORE_DIGEST
+for a walk that has to check all the labels and to bring the digests up to
+date.
+.IP "5." 4
 .B /sys
 and in-memory filesystems do not support the
 .IR security.sehash
 extended attribute and are automatically excluded from any relabeling checks.
-.IP "5." 4
+.IP "6." 4
 By default
 .B stderr
 is used to log output messages and errors. This may be changed by calling
@@ -325,7 +357,7 @@ with the
 .B SELINUX_CB_LOG
 .I type
 option.
-.IP "6." 4
+.IP "7." 4
 Up to and including libselinux 3.11 a directory cycle was fatal:
 .BR selinux_restorecon ()
 logged an error, stopped the file tree walk and returned \-1 with
