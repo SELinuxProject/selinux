@@ -553,18 +553,16 @@ static bool parse_uid_config(const char *file, const char *key, const char *sep,
 	return false;
 }
 
-/* Find the home root that a substitution rule gives the tree holding
+/* Find where the substitution rules put the homes of the tree holding
  * the home directory home: canonicalize the home of a user without a
  * rule of their own in the same parent directory, as
- * canonicalize_homedir_list() does, and strip the user name.  Sets
- * *root to NULL if home_to_root() rejects the result.  Returns 0 on
- * success, -1 on error. */
-static int tree_home_root(genhomedircon_settings_t *s, const char *home,
-			  char **root)
+ * canonicalize_homedir_list() does.  Returns 0 on success, -1 on
+ * error. */
+static int tree_home(genhomedircon_settings_t *s, const char *home, char **out)
 {
 	char *parent = NULL, *other = NULL, *canonical = NULL;
 
-	*root = NULL;
+	*out = NULL;
 	parent = strdup(home);
 	if (!parent)
 		return -1;
@@ -583,12 +581,63 @@ static int tree_home_root(genhomedircon_settings_t *s, const char *home,
 		free(other);
 		other = canonical;
 	}
+	*out = other;
+	return 0;
+}
+
+/* Find the home root that a substitution rule gives the tree holding
+ * the home directory home: the home of another user of the tree, see
+ * tree_home(), without the user name.  Sets *root to NULL if
+ * home_to_root() rejects the result.  Returns 0 on success, -1 on
+ * error. */
+static int tree_home_root(genhomedircon_settings_t *s, const char *home,
+			  char **root)
+{
+	char *other = NULL;
+
+	*root = NULL;
+	if (tree_home(s, home, &other) < 0)
+		return -1;
 	if (!home_to_root(other)) {
 		free(other);
 		return 0;
 	}
 	*root = other;
 	return 0;
+}
+
+/* The length of the name of the directory that holds path, without
+ * trailing slashes; 1 for the root directory. */
+static size_t parent_len(const char *path)
+{
+	const char *slash = strrchr(path, '/');
+	size_t len = slash ? (size_t)(slash - path) : 0;
+
+	while (len > 1 && path[len - 1] == '/')
+		len--;
+	return len ? len : 1;
+}
+
+/* Tell whether a substitution rule moves the home directory home of a
+ * passwd entry out of the tree that holds it: its substituted path
+ * canonical is then neither in the directory that the passwd entry
+ * puts the home in, nor where the rules put the other homes of that
+ * directory.  get_home_dirs() takes no home root from such a home.
+ * Returns 1 if so, 0 if not, -1 on error. */
+static int home_moved(genhomedircon_settings_t *s, const char *home,
+		      const char *canonical)
+{
+	const size_t len = parent_len(canonical);
+	char *other = NULL;
+	int moved;
+
+	if (len == parent_len(home) && !strncmp(canonical, home, len))
+		return 0;
+	if (tree_home(s, home, &other) < 0)
+		return -1;
+	moved = len != parent_len(other) || strncmp(canonical, other, len);
+	free(other);
+	return moved;
 }
 
 static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
@@ -1378,6 +1427,23 @@ static const char *home_root_within(const semanage_list_t *roots,
 	return found;
 }
 
+/* Return whether the directory dir lies in a home root, not deeper. */
+static bool in_home_root(const semanage_list_t *roots, const char *dir)
+{
+	const size_t len = parent_len(dir);
+
+	for (; roots; roots = roots->next) {
+		const char *root = roots->data;
+		size_t rlen = strlen(root);
+
+		while (rlen > 1 && root[rlen - 1] == '/')
+			rlen--;
+		if (rlen == len && !strncmp(dir, root, len))
+			return true;
+	}
+	return false;
+}
+
 static int add_user(genhomedircon_settings_t *s,
 		    genhomedircon_user_entry_t **head, semanage_user_t *user,
 		    const char *name, const char *sename, const char *selogin)
@@ -1548,6 +1614,33 @@ retry:
 		free(canonical_home);
 		retval = STATUS_SUCCESS;
 		goto cleanup;
+	}
+
+	if (canonical_home) {
+		int moved = home_moved(s, pwent->pw_dir, canonical_home);
+
+		if (moved < 0) {
+			free(canonical_home);
+			retval = STATUS_ERR;
+			goto cleanup;
+		}
+		if (moved && !in_home_root(s->home_roots, canonical_home)) {
+			/*
+			 * A rule for this one home makes it equivalent to a
+			 * directory elsewhere that is no home, and whose
+			 * parent get_home_dirs() does not take for a home
+			 * root.  That directory is labeled by the entries
+			 * for it, and so is this home: entries for the home
+			 * of the user would take their place, also for the
+			 * directory itself.
+			 */
+			WARN(s->h_semanage,
+			     "user %s has the home directory \"%s\", which is equivalent to %s outside of the home roots and is labeled as that directory is, ignoring",
+			     name, pwent->pw_dir, canonical_home);
+			free(canonical_home);
+			retval = STATUS_SUCCESS;
+			goto cleanup;
+		}
 	}
 
 	retval = push_user_entry(head, true, name, uid, gid, sename, prefix,

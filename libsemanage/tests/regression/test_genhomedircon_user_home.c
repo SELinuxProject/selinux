@@ -116,8 +116,6 @@ int main(void)
 		{ "/srv/alice", "/srv /home\n", "", "/root", "/home/alice" },
 		{ "/srv/alice", "/srv /middle\n", "/middle /home\n", "",
 		  "/home/alice" },
-		{ "/data/root", "", "/data/root /root\n", "", "/root" },
-		{ "/data/root", "", "/data/root /root/\n", "", "/root" },
 		/* the home is ignored before the substitution */
 		{ "/data/root", "", "/data/root /home/root\n", "/data/root",
 		  NULL },
@@ -174,6 +172,51 @@ int main(void)
 		{ "/home/corp", "", "/home;/home/corp", "/home/corp" },
 		/* the root directory as a home root */
 		{ "/home", "", "/;/home", "/home" },
+		/*
+		 * A rule moves this one home out of its tree, to a directory
+		 * that is no home: it is labeled as that directory is.
+		 */
+		{ "/home/webdev", "/home/webdev /opt/acme/www\n", "/home",
+		  NULL },
+		{ "/home/webdev", "/home/webdev /opt/acme/www/\n", "/home",
+		  NULL },
+		{ "/home/webdev", "/home/webdev /opt/acme/www\n", "", NULL },
+		{ "/home/webdev", "/home/webdev /opt/acme/www\n", "/home;/opt",
+		  NULL },
+		{ "/home/webdev", "/home/webdev /opt/acme/www\n",
+		  "/home;/opt/acme/www", NULL },
+		{ "/home/webdev", "/home/webdev /www\n", "/home", NULL },
+		{ "/webdev", "/webdev /opt/acme/www\n", "/home", NULL },
+		{ "/data/root", "/data/root /root\n", "", NULL },
+		{ "/data/root", "/data/root /root/\n", "/home", NULL },
+		{ "/srv/alice", "/srv /canonical\n/srv/alice /special/alice\n",
+		  "/canonical", NULL },
+		{ "/srv/team/alice", "/srv/*/alice /opt/acme/www\n",
+		  "/srv/team", NULL },
+		/* ... or deeper in a home root than a home is */
+		{ "/data/alice", "/data/alice /home/bob/www\n", "/home", NULL },
+		/* ... but it is a home if it is put into a home root */
+		{ "/data/alice", "/data/alice /home/alice\n", "/home",
+		  "/home/alice" },
+		{ "/data/alice", "/data/alice /home/alice\n", "/data;/home/",
+		  "/home/alice" },
+		{ "/home/webdev", "/home/webdev /opt/acme/www\n",
+		  "/home;/opt/acme", "/opt/acme/www" },
+		{ "/webdev", "/webdev /www\n", "/", "/www" },
+		/* a home that follows the rule for its tree is not moved */
+		{ "/srv/alice", "/srv /canonical\n", "", "/canonical/alice" },
+		{ "/srv/alice", "/srv /canonical/\n", "", "/canonical//alice" },
+		{ "/srv/team/alice", "/srv/* /canonical\n", "",
+		  "/canonical/alice" },
+		{ "/srv/alice",
+		  "/srv /canonical\n/srv/alice /canonical/other\n", "",
+		  "/canonical/other" },
+		{ "/srv/alice", "/srv /\n", "", "/alice" },
+		/* ... nor is one that its rule keeps in the passwd directory */
+		{ "/srv/alice", "/srv /canonical\n/srv/alice /srv/special\n",
+		  "", "/srv/special" },
+		{ "/srv/alice", "/srv/alice /srv/special\n", "",
+		  "/srv/special" },
 	};
 	semanage_handle_t sh = { 0 };
 	semanage_user_t *user = NULL;
