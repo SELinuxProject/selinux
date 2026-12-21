@@ -15,7 +15,22 @@ Run the
 .I cmd
 application within a tightly confined SELinux domain.  The default sandbox domain only allows applications the ability to read and write stdin, stdout and any other file descriptors handed to it. It is not allowed to open any other files.  The \-M option will mount an alternate homedir and tmpdir to be used by the sandbox.
 .PP
-Without \-M or \-X, processes started by the application may keep running, and keep using the terminal, after sandbox exits. Use \-M when running untrusted applications from a terminal.
+.B sandbox
+starts the application in one of two ways. With none of the options \-M, \-X, \-Y, \-H, \-T and \-R, it executes the application itself in the sandbox domain, as
+.BR runcon (1)
+does. Each of these options has directories mounted for the sandbox, also \-Y without \-X and \-H, \-T or \-R without \-M, and the application is then started by
+.BR seunshare (8).
+.PP
+When
+.B sandbox
+executes the application itself, processes started by the application may keep running, and keep using the terminal, after sandbox exits. Use \-M when running untrusted applications from a terminal.
+.PP
+An application that
+.B sandbox
+executes itself has the whole environment of the caller, which may hold secrets.
+.BR seunshare (8)
+clears the environment and starts its command with HOME, SHELL, USER, LOGNAME and PATH, with XDG_RUNTIME_DIR, which it sets to /run/user/$UID if the caller has none, and with LANG, XDG_SESSION_TYPE and DISPLAY or WAYLAND_DISPLAY, depending on the session, if the caller has them.
+With \-X or \-Y, that command is not the application but the script that prepares the display, and the application has what the script and the programs that it runs add to this environment and change in it: among others DISPLAY and XAUTHORITY for the sandbox X Server, unless \-Y is given, and the address of a D-Bus session.
 
 If you have the
 .I policycoreutils-sandbox
