@@ -209,6 +209,10 @@ for name in / // /. /./; do
 	run -M check
 	[[ $args != *"[-e]"* ]] ||
 		fail "-M with $name excluded skips a file system: $args"
+	# -N, and -B with it, look at the same mounts: one restorecon.
+	run -N 2000-01-01 check
+	[ "$(wc -l < "$tmp/args")" = 1 ] && [[ $args == *"[-e][/]"* ]] ||
+		fail "-N with $name excluded checks the wrong mounts: $args"
 done
 
 # A link can lead to a name that ends with newlines, which is not its sibling.

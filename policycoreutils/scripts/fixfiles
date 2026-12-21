@@ -293,19 +293,6 @@ escape_pattern() {
 export -f escape_pattern
 
 #
-# True when this mount root is an exclude entry, or is already inside one.
-#
-mount_excluded() {
-	local m=$1 e
-	for e in "${EXCLUDE_PATHS[@]}"; do
-		if [ "$e" = / ] || [ "$m" = "$e" ] || [[ "$m" == "$e"/* ]]; then
-			return 0
-		fi
-	done
-	return 1
-}
-
-#
 # Find files newer then the passed in date and fix the label
 #
 newer() {
@@ -319,8 +306,8 @@ newer() {
 	prune+=(-path "$ESCAPED_NAME" -prune -o)
     done
     set_exclude_args
-    for m in "${FILESYSTEMSRW[@]}"; do
-	mount_excluded "$m" && continue
+    filesystems_to_relabel
+    for m in "${FILESYSTEMS_TO_RELABEL[@]}"; do
 	find "$m" -mount \( "${prune[@]}" -newermt "$DATE" -print0 \) 2>/dev/null | ${RESTORECON} ${FORCEFLAG} ${DIGESTFLAG} ${VERBOSE} ${THREADS} "${EXCLUDE_ARGS[@]}" "$@" -i -0 -f -
 	# Without pipefail this is restorecon's status. Keep the last
 	# failure so a later mount cannot reset it.
