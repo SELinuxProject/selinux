@@ -56,6 +56,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-precompiled-regex-anchoring
 	./test-context-level
 	./test-avc-stale-locks
+	./test-avc-audit-fields
 	./test-check-access-unknown
 	./test-class-lookup-failure
 	./test-restorecon-customizable
@@ -83,6 +84,7 @@ clean:
 	rm -f test-descendant-oom
 	rm -f test-regex-context-lifetime
 	rm -f test-avc-stale-locks
+	rm -f test-avc-audit-fields
 	rm -f test-check-access-unknown
 	rm -f test-regex-context-exit
 	rm -f test-precompiled-regex-anchoring
@@ -102,6 +104,10 @@ test-label-init-oom: test_label_init_oom.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(INIT_OOM_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 test-label-merge: test_label_merge.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I../src -DUSE_PCRE2 -DPCRE2_CODE_UNIT_WIDTH=8 $(LDFLAGS) -o $@ $^ -Wl,--wrap=reallocarray $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-avc-audit-fields
+test-avc-audit-fields: test_avc_audit_fields.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=security_getenforce,--wrap=selinux_status_open,--wrap=selinux_status_close,--wrap=security_class_to_string,--wrap=security_av_perm_to_string $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-restorecon-stale-digest
 test-restorecon-stale-digest: test_restorecon_stale_digest.c ../src/libselinux.a

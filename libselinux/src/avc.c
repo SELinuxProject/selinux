@@ -727,21 +727,20 @@ static void avc_dump_av(security_class_t tclass, access_vector_t av)
 
 /**
  * avc_dump_query - Display a SID pair and a class in human-readable form.
+ * @buf: buffer of AVC_AUDIT_BUFSIZE bytes to append to
  * @ssid: source security identifier
  * @tsid: target security identifier
  * @tclass: target security class
  */
-static void avc_dump_query(security_id_t ssid, security_id_t tsid,
+static void avc_dump_query(char *buf, security_id_t ssid, security_id_t tsid,
 			   security_class_t tclass)
 {
 	avc_get_lock(avc_lock);
 
-	log_append(avc_audit_buf, "scontext=%s tcontext=%s", ssid->ctx,
-		   tsid->ctx);
+	log_append(buf, "scontext=%s tcontext=%s", ssid->ctx, tsid->ctx);
 
 	avc_release_lock(avc_lock);
-	log_append(avc_audit_buf, " tclass=%s",
-		   security_class_to_string(tclass));
+	log_append(buf, " tclass=%s", security_class_to_string(tclass));
 }
 
 void avc_audit(security_id_t ssid, security_id_t tsid, security_class_t tclass,
@@ -749,6 +748,8 @@ void avc_audit(security_id_t ssid, security_id_t tsid, security_class_t tclass,
 	       void *a)
 {
 	access_vector_t denied, audited;
+	char query[AVC_AUDIT_BUFSIZE];
+	size_t used, room, len;
 
 	denied = requested & ~avd->allowed;
 	if (denied)
@@ -770,15 +771,28 @@ void avc_audit(security_id_t ssid, security_id_t tsid, security_class_t tclass,
 	avc_dump_av(tclass, audited);
 	log_append(avc_audit_buf, " for ");
 
-	/* get any extra information printed by the callback */
-	avc_suppl_audit(a, tclass, avc_audit_buf + strlen(avc_audit_buf),
-			AVC_AUDIT_BUFSIZE - strlen(avc_audit_buf));
-
-	log_append(avc_audit_buf, " ");
-	avc_dump_query(ssid, tsid, tclass);
-
+	/*
+	 * The contexts, the class and the mode come after the text of the
+	 * callback. Format them first, and give the callback only the room
+	 * that they leave: text that fills the buffer, which may well be
+	 * chosen by the process that the access was checked for, would
+	 * otherwise push them out of the record.
+	 */
+	snprintf(query, sizeof(query), " ");
+	avc_dump_query(query, ssid, tsid, tclass);
 	if (denied)
-		log_append(avc_audit_buf, " permissive=%u", result ? 0 : 1);
+		log_append(query, " permissive=%u", result ? 0 : 1);
+
+	used = strlen(avc_audit_buf);
+	room = AVC_AUDIT_BUFSIZE - used;
+	len = strlen(query);
+	room = len < room ? room - len : 1;
+
+	/* get any extra information printed by the callback */
+	avc_suppl_audit(a, tclass, avc_audit_buf + used, room);
+	avc_audit_buf[used + room - 1] = '\0';
+
+	log_append(avc_audit_buf, "%s", query);
 
 	avc_log(SELINUX_AVC, "%s", avc_audit_buf);
 
