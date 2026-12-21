@@ -85,6 +85,10 @@ but operates in a slightly different manner depending on its argv[0].
 .BI \-e \ directory
 exclude a directory (repeat the option to exclude more than one directory, Requires full path).
 If the name leads through symbolic links, the directory that it leads to is excluded.
+Only symbolic links that belong to root or to the caller are followed, and
+only where no other user can replace them: not in a directory that another
+user owns, or can write to without the sticky bit.  For any other link a
+warning is printed, and only the name as given is excluded.
 .TP
 .BI \-f \ infilename
 .I infilename

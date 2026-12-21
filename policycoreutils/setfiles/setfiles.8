@@ -79,6 +79,10 @@ show what specification matched each file.
 .BI \-e \ directory
 directory to exclude (repeat option for more than one directory).
 If the name leads through symbolic links, the directory that it leads to is excluded.
+Only symbolic links that belong to root or to the caller are followed, and
+only where no other user can replace them: not in a directory that another
+user owns, or can write to without the sticky bit.  For any other link a
+warning is printed, and only the name as given is excluded.
 .TP
 .BI \-E
 treat conflicting specifications as errors, such as where two hardlinks for

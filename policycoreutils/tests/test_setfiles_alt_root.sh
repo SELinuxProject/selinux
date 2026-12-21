@@ -119,10 +119,67 @@ excludes_etc() {
 ln -s "$OUTDIR/link/rootfs/etc" "$OUTDIR/etc-link"
 for exclude in "$OUTDIR/real/rootfs/etc" "$OUTDIR/link/rootfs/etc" \
     "$OUTDIR/link//rootfs/./etc/" "$OUTDIR/link/rootfs/etc/." \
-    "$OUTDIR/etc-link"; do
+    "$OUTDIR/etc-link" "$OUTDIR/etc-link/../etc"; do
     excludes_etc "$exclude" "$OUTDIR/link/rootfs" \
         -r "$OUTDIR/link/rootfs" "$OUTDIR/file_contexts"
     excludes_etc "$exclude" "$OUTDIR/link/rootfs" "$OUTDIR/file_contexts.probe"
 done
+
+# A symbolic link that another user can replace is not followed, as in
+# fixfiles: one of the caller in a directory that others can write to, unless
+# that has the sticky bit.
+mkdir "$OUTDIR/real/open" "$OUTDIR/real/sticky"
+chmod 777 "$OUTDIR/real/open"
+chmod 1777 "$OUTDIR/real/sticky"
+ln -s "$OUTDIR/real/rootfs/etc" "$OUTDIR/real/open/link"
+ln -s "$OUTDIR/real/rootfs/etc" "$OUTDIR/real/sticky/link"
+ln -s open/link "$OUTDIR/real/to-open"
+excludes_etc "$OUTDIR/real/sticky/link" "$OUTDIR/link/rootfs" \
+    "$OUTDIR/file_contexts.probe"
+for exclude in "$OUTDIR/real/open/link" "$OUTDIR/link/open/link/" \
+    "$OUTDIR/real/to-open"; do
+    LD_LIBRARY_PATH="$SETFILES_LIBRARY_PATH" "$SETFILES" -n -F -v \
+        -e "$exclude" "$OUTDIR/file_contexts.probe" "$OUTDIR/link/rootfs" \
+        > "$OUTDIR/output" 2>&1 &&
+        grep -q "^Would relabel $OUTDIR/real/rootfs/etc from " \
+            "$OUTDIR/output" &&
+        grep -q "$OUTDIR/real/open/link is a symbolic link that another user owns or can replace" \
+            "$OUTDIR/output" || {
+        cat "$OUTDIR/output"
+        echo "FAIL: setfiles -e $exclude: followed a link that others can replace" >&2
+        exit 1
+    }
+    count=$((count + 1))
+done
+
+# Neither is a symbolic link that belongs to another user: whoever owns
+# a directory on the way to an excluded one must not be able to have another
+# directory left out. This takes a second user: root has one, and so has a
+# user namespace with the subordinate user IDs of the caller. Either has to
+# be able to give the link away: a user namespace may come without the
+# capability for that.
+two_users=
+[ "$(id -u)" = 0 ] || two_users="unshare --map-root-user --map-auto"
+ln -s "$OUTDIR/real/rootfs/etc" "$OUTDIR/real/planted"
+ln -s planted "$OUTDIR/real/to-planted"
+if ! $two_users chown -h 1:1 "$OUTDIR/real/planted" 2> /dev/null; then
+    echo "SKIP: the link of another user: neither root nor a user namespace can change the owner of a link"
+else
+    for exclude in "$OUTDIR/real/planted" "$OUTDIR/link/planted/" \
+        "$OUTDIR/real/to-planted"; do
+        $two_users env LD_LIBRARY_PATH="$SETFILES_LIBRARY_PATH" "$SETFILES" \
+            -n -F -v -e "$exclude" "$OUTDIR/file_contexts.probe" \
+            "$OUTDIR/link/rootfs" > "$OUTDIR/output" 2>&1 &&
+            grep -q "^Would relabel $OUTDIR/real/rootfs/etc from " \
+                "$OUTDIR/output" &&
+            grep -q "$OUTDIR/real/planted is a symbolic link that another user owns or can replace" \
+                "$OUTDIR/output" || {
+            cat "$OUTDIR/output"
+            echo "FAIL: setfiles -e $exclude: followed the link of another user" >&2
+            exit 1
+        }
+        count=$((count + 1))
+    done
+fi
 
 printf '%s\n' "setfiles alt root: $count cases passed"

@@ -45,6 +45,10 @@ pathname per line.  Blanks at the start and at the end of a line are
 ignored; add a slash after a name that does end with a blank.  Apart from
 that, the names are taken literally.  If a name leads through symbolic links,
 the directory that it leads to is excluded.
+Only symbolic links that belong to root or to the caller are followed, and
+only where no other user can replace them: not in a directory that another
+user owns, or can write to without the sticky bit.  For any other link a
+warning is printed, and only the name as given is excluded.
 .P
 .B fixfiles onboot
 will setup the machine to relabel on the next reboot.
