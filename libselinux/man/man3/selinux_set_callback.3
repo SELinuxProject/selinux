@@ -79,6 +79,13 @@ A human-readable interpretation should be printed to
 using no more than
 .I msgbufsize
 characters.
+The text comes before the security contexts and the class in the message,
+which is limited in length, and
+.I msgbufsize
+is the room that they leave: text that does not fit is cut off.
+Data that the process whose access is checked can choose, such as its
+command line, should be printed in a form that cannot be taken for
+those fields.
 .
 .TP
 .B SELINUX_CB_VALIDATE

@@ -26,6 +26,7 @@ test-restorecon-digest
 /test-label-fallback
 /test-optional-files
 /test-avc-stale-locks
+/test-avc-audit-fields
 /test-check-access-unknown
 /test-class-lookup-failure
 /test-restorecon-customizable
