@@ -619,32 +619,60 @@ int selinux_policy_open(const char *path, int flags)
 	return -1;
 }
 
+int selinux_policy_readable(const char *path)
+{
+	int fd;
+
+	if (faccessat(AT_FDCWD, path, R_OK, AT_EACCESS) == 0)
+		return 0;
+	if (errno != EACCES && errno != EPERM)
+		return -1;
+	fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+	if (fd < 0)
+		return -1;
+	close(fd);
+	return 0;
+}
+
 int selinux_policy_resolve(const char *path, const char *sibling, char *out,
 			   size_t outlen)
 {
 	char probe[PATH_MAX];
 	char refused[PATH_MAX];
 	unsigned int i;
-	bool unreadable = false;
+	int refused_errno = 0;
 
 	__selinux_once(once, init_selinux_config);
 
 	if (strlcpy(out, path, outlen) >= outlen)
 		goto noent;
 	for (i = 0;; i++) {
-		if (faccessat(AT_FDCWD, out, R_OK, AT_EACCESS) == 0)
+		if (selinux_policy_readable(out) == 0)
 			return 0;
-		if (errno == EACCES && !unreadable) {
+		/*
+		 * Only a file that is not there, or that the caller is
+		 * refused (EACCES, EPERM), falls through to the next root,
+		 * which may have one that can be read. Any other error does
+		 * not tell that this root has no such file, so neither is a
+		 * file of a later root used in its place nor the file
+		 * reported as missing.
+		 */
+		if (errno != ENOENT && errno != EACCES && errno != EPERM)
+			return -1;
+		if (errno != ENOENT && !refused_errno) {
+			refused_errno = errno;
 			strlcpy(refused, out, sizeof(refused));
-			unreadable = true;
 		}
 		if (sibling) {
 			snprintf(probe, sizeof(probe), "%s%s", out, sibling);
-			if (faccessat(AT_FDCWD, probe, R_OK, AT_EACCESS) == 0)
+			if (selinux_policy_readable(probe) == 0)
 				return 0;
-			if (errno == EACCES && !unreadable) {
+			if (errno != ENOENT && errno != EACCES &&
+			    errno != EPERM)
+				return -1;
+			if (errno != ENOENT && !refused_errno) {
+				refused_errno = errno;
 				strlcpy(refused, out, sizeof(refused));
-				unreadable = true;
 			}
 		}
 		if (!selinux_policyroots[i + 1] ||
@@ -654,9 +682,9 @@ int selinux_policy_resolve(const char *path, const char *sibling, char *out,
 	}
 
 	/* Let callers report a read denial even if only a fallback refused. */
-	if (unreadable) {
+	if (refused_errno) {
 		strlcpy(out, refused, outlen);
-		errno = EACCES;
+		errno = refused_errno;
 		return -1;
 	}
 	/* Nothing found: leave primary path in @out for diagnostics. */

@@ -18,9 +18,12 @@
 
 /*
  * The .homedirs, .local, .subs and .subs_dist files that selabel_open()
- * looks for by itself are optional: one that cannot be opened or read is
- * reported and ignored.  A malformed or invalid entry in one of them is an
- * error, and so is any failure of a file given with SELABEL_OPT_PATH.
+ * looks for by itself are optional, but only one that does not exist is left
+ * out.  Any failure to look up, open, read or map one of them is an error,
+ * also if the caller is not permitted to (EACCES): a relabel must not go on
+ * without the entries of a file that exists.  A malformed or invalid entry in
+ * one of them is an error as well.  So an optional file fails like a file
+ * given with SELABEL_OPT_PATH, except when it is missing.
  *
  * With SELABEL_OPT_DIGEST, which the default handle of selinux_restorecon()
  * sets, each file is read a second time, which can fail after it was parsed.
@@ -56,6 +59,28 @@ void *__wrap_mmap64(void *addr, size_t len, int prot, int flags, int fd,
 		    off_t offset)
 {
 	return __wrap_mmap(addr, len, prot, flags, fd, offset);
+}
+
+static const char *open_path;
+static int open_error;
+
+FILE *__real_fopen(const char *path, const char *mode);
+FILE *__wrap_fopen(const char *path, const char *mode);
+FILE *__wrap_fopen64(const char *path, const char *mode);
+
+FILE *__wrap_fopen(const char *path, const char *mode)
+{
+	if (open_error && !strcmp(path, open_path)) {
+		faults++;
+		errno = open_error;
+		return NULL;
+	}
+	return __real_fopen(path, mode);
+}
+
+FILE *__wrap_fopen64(const char *path, const char *mode)
+{
+	return __wrap_fopen(path, mode);
 }
 
 static enum { REREAD_OK, REREAD_FAILS, REREAD_SHORT } reread;
@@ -199,11 +224,15 @@ static void compile(const char *path)
 
 enum problem {
 	NONE,
+	MISSING, /* there is no such file */
 	MODE, /* no permission to open the file */
+	OPEN, /* the file cannot be opened for another reason */
 	STAT, /* the file cannot be looked up */
+	STAT_DENIED, /* ... because that is not permitted */
 	STAT_OOM, /* ... because memory ran out */
 	STAT_BIN, /* ... but there is a .bin */
-	MAP, /* a .bin that cannot be mapped */
+	MAP, /* no permission to map a .bin */
+	MAP_ERROR, /* a .bin that cannot be mapped for another reason */
 	MAP_OOM, /* ... because memory ran out */
 	MALFORMED,
 	BAD_CONTEXT,
@@ -225,11 +254,6 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 	const char *const base = "/probe\t" BASE "\n/other\t" LOCAL "\n";
 	const bool subs = !strncmp(suffix, "subs", 4);
 	const bool digest = problem >= REREAD;
-	bool ignored = problem == MODE || problem == STAT || problem == MAP ||
-		       problem == REREAD || problem == REREAD_TRUNCATED;
-	unsigned char *digest_value;
-	size_t digest_len, files;
-	char **names;
 	struct selinux_opt opts[] = {
 		{ SELABEL_OPT_PATH, fc },
 		{ SELABEL_OPT_PATH, explicit ? file : NULL },
@@ -255,19 +279,27 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 		text = "/probe\t" LOCAL "\n/x\t" INVALID "\n";
 	else
 		text = "/probe\t" LOCAL "\n";
-	put(file, text);
+	if (problem != MISSING)
+		put(file, text);
 	if (problem == MODE)
 		assert(chmod(file, 0) == 0);
-	if (problem == MAP || problem == MAP_OOM) {
+	if (problem == MAP || problem == MAP_ERROR || problem == MAP_OOM) {
 		compile(file);
-		mmap_error = problem == MAP ? EACCES : ENOMEM;
+		mmap_error = problem == MAP	  ? EACCES :
+			     problem == MAP_ERROR ? ENODEV :
+						    ENOMEM;
 	}
+	open_path = file;
+	if (problem == OPEN)
+		open_error = ENFILE;
 
 	if (problem == STAT_BIN)
 		compile(file);
 	stat_path = file;
 	if (problem == STAT || problem == STAT_BIN)
 		stat_error = EIO;
+	if (problem == STAT_DENIED)
+		stat_error = EACCES;
 	if (problem == STAT_OOM)
 		stat_error = ENOMEM;
 
@@ -284,8 +316,9 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 	faults = warnings = 0;
 	errno = 0;
 	handle = selabel_open(SELABEL_CTX_FILE, opts, 4);
-	assert((!mmap_error && !stat_error && !digest) || faults > 0);
-	mmap_error = stat_error = 0;
+	assert((!mmap_error && !stat_error && !open_error && !digest) ||
+	       faults > 0);
+	mmap_error = stat_error = open_error = 0;
 	reread = REREAD_OK;
 	oom_size = 0;
 	overflow = false;
@@ -293,18 +326,12 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 		assert(!handle && errno == expected_errno);
 	} else {
 		assert(handle);
-		assert(warnings == (ignored ? 1 : 0));
+		/* Nothing is said about a file that is left out. */
+		assert(warnings == 0);
 		assert(selabel_lookup_raw(handle, &context, "/probe",
 					  S_IFREG) == 0);
-		assert(!strcmp(context, ignored ? BASE : LOCAL));
+		assert(!strcmp(context, problem == MISSING ? BASE : LOCAL));
 		freecon(context);
-		/* A file that is ignored is not in the digest either. */
-		if (digest) {
-			assert(selabel_digest(handle, &digest_value,
-					      &digest_len, &names,
-					      &files) == 0);
-			assert(files == 1 && !strcmp(names[0], fc));
-		}
 		selabel_close(handle);
 	}
 
@@ -335,26 +362,33 @@ int main(int argc, char **argv)
 	for (unsigned int v = 0; v < 2; v++) {
 		for (unsigned int i = 0; i < 4; i++) {
 			run_case(suffixes[i], NONE, false, v, 0);
-			run_case(suffixes[i], MODE, false, v, 0);
+			run_case(suffixes[i], MISSING, false, v, 0);
+			run_case(suffixes[i], MODE, false, v, EACCES);
+			run_case(suffixes[i], OPEN, false, v, ENFILE);
 			run_case(suffixes[i], MALFORMED, false, v, EINVAL);
-			run_case(suffixes[i], REREAD, false, v, 0);
+			/* The stream then reads a directory. */
+			run_case(suffixes[i], REREAD, false, v, EISDIR);
 			run_case(suffixes[i], REREAD_OOM, false, v, ENOMEM);
-			run_case(suffixes[i], REREAD_TRUNCATED, false, v, 0);
+			run_case(suffixes[i], REREAD_TRUNCATED, false, v, EIO);
 			run_case(suffixes[i], REREAD_OVERFLOW, false, v,
 				 EOVERFLOW);
-			cases += 7;
+			cases += 9;
 			/* There is no .bin for the substitutions. */
 			if (i >= 2)
 				continue;
-			run_case(suffixes[i], MAP, false, v, 0);
+			run_case(suffixes[i], MAP, false, v, EACCES);
+			run_case(suffixes[i], MAP_ERROR, false, v, ENODEV);
 			run_case(suffixes[i], MAP_OOM, false, v, ENOMEM);
-			run_case(suffixes[i], STAT, false, v, 0);
+			run_case(suffixes[i], STAT, false, v, EIO);
+			run_case(suffixes[i], STAT_DENIED, false, v, EACCES);
 			run_case(suffixes[i], STAT_OOM, false, v, ENOMEM);
 			run_case(suffixes[i], STAT_BIN, false, v, 0);
 			run_case(suffixes[i], STAT, true, v, EIO);
+			run_case(suffixes[i], STAT_DENIED, true, v, EACCES);
 			run_case(suffixes[i], MODE, true, v, EACCES);
+			run_case(suffixes[i], OPEN, true, v, ENFILE);
 			run_case(suffixes[i], MAP, true, v, EACCES);
-			cases += 8;
+			cases += 12;
 		}
 	}
 	/* Only a handle that validates its entries looks at the contexts. */

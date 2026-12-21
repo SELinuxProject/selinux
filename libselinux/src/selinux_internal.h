@@ -127,14 +127,30 @@ const char *const *selinux_policy_roots(void);
 FILE *selinux_policy_fopen(const char *path, const char *mode);
 
 /*
+ * Whether @path can be read with the effective credentials: 0, or -1 with
+ * errno set. A refusal of the access check (EACCES, EPERM) is not the
+ * answer yet. The check may be refused where the file is not, and for a
+ * file that is not there: a seccomp filter that fails faccessat2(2) with
+ * EPERM refuses every path. What open(2) says about the file counts then.
+ * Internal only.
+ */
+int selinux_policy_readable(const char *path);
+
+/*
  * Resolve @path against the configuration-root list: write into @out
  * the first remapping under which @out (or @out concatenated with
  * @sibling, when the base file is optional but a sibling such as .bin
  * may exist alone) is readable with effective credentials. If no root has
  * the file, @out receives @path unchanged and -1 is returned with errno
- * ENOENT. If there is no readable fallback for an unreadable file, @out
- * receives the first refused base path and -1 is returned with errno
- * EACCES. Internal only.
+ * ENOENT. A file that the caller is refused, with EACCES or EPERM, is
+ * passed over like one that is not there. A refused access check alone
+ * does not tell that: it may be refused for every path, as by a seccomp
+ * filter for faccessat2(2), so the file is opened then, and is refused or
+ * not there if open(2) says so. If there is no readable fallback for a
+ * refused file, @out receives the first refused base path and -1 is
+ * returned with the errno of that refusal. Any other error of a lookup
+ * ends the search: @out is the base path of the root that it occurred in,
+ * and -1 is returned with that errno. Internal only.
  */
 int selinux_policy_resolve(const char *path, const char *sibling, char *out,
 			   size_t outlen);

@@ -146,9 +146,6 @@ static void run_case(enum fault mode, enum input input, bool newline)
 		{ SELABEL_OPT_PATH, input == EXPLICIT ? other : NULL },
 	};
 	struct selabel_handle *handle;
-	/* An optional file that cannot be read is ignored, as a whole. */
-	const bool ignored = mode == FAULT_READ &&
-			     (input == LOCAL || input == HOMEDIRS);
 	int error;
 
 	assert(mkdtemp(dir));
@@ -174,17 +171,13 @@ static void run_case(enum fault mode, enum input input, bool newline)
 	if (mode == FAULT_NONE) {
 		assert(handle && faults == 0 && errors == 0 && warnings == 0);
 	} else {
-		assert(faults > 0 && errors > 0);
-		if (ignored) {
-			assert(handle && warnings == 1);
-			check_lookup(handle, "/early", GENERIC);
-			check_lookup(handle, "/etc/shadow", SPECIFIC);
-			selabel_close(handle);
-		} else {
-			/* A partially read file must not be used. */
-			assert(handle == NULL);
-			assert(error == (mode == FAULT_READ ? EIO : ENOMEM));
-		}
+		/*
+		 * A partially read file must not be used, and an optional one
+		 * is not ignored for it either.
+		 */
+		assert(faults > 0 && errors > 0 && warnings == 0);
+		assert(handle == NULL);
+		assert(error == (mode == FAULT_READ ? EIO : ENOMEM));
 
 		/* The same files load once they can be read. */
 		handle = selabel_open(SELABEL_CTX_FILE, opts, 2);
