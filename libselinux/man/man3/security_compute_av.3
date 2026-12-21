@@ -165,6 +165,9 @@ translation.
 
 .BR selinux_check_access ()
 is used to check if the source context has the access permission for the specified class on the target context.
+The contexts are translated to their raw form, and the raw contexts are written into the audit message
+without escaping, also if they are not valid: see
+.BR avc_context_to_sid (3).
 
 .BR selinux_check_passwd_access ()
 is used to check for a permission in the
@@ -209,6 +212,7 @@ other than the class and permission mapping; see
 .BR string_to_av_perm (3),
 .BR selinux_set_callback (3),
 .BR selinux_set_mapping (3),
+.BR avc_context_to_sid (3),
 .BR getprevcon (3),
 .BR get_ordered_context_list (3),
 .BR selinux (8)
