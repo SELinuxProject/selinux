@@ -10,6 +10,25 @@
 #include "selinux_internal.h"
 #include "context_internal.h"
 
+/*
+ * pthread_cleanup_push() and pthread_cleanup_pop() are macros. Compiled with
+ * -fexceptions, which the Makefile sets for this file, they call nothing:
+ * the handler is the cleanup of a variable, which the unwinding of a
+ * canceled thread runs. Without it they call functions which glibc has in
+ * libc since 2.34. Before that they are only in libpthread, which libselinux
+ * is not linked with, and the macros call them unconditionally, so they
+ * cannot be made optional like the pthread functions in selinux_internal.h.
+ *
+ * Only a build with such a glibc that does not enable exceptions, by another
+ * way than the Makefile or with a compiler that has none for C, does without
+ * the cleanup handler, as releases up to 3.12.1 did: a thread that is
+ * canceled while it reads the file then leaks the stream and the list.
+ */
+#if defined(__GLIBC__) && __GLIBC__ == 2 && __GLIBC_MINOR__ < 34 && \
+	!(defined(__GNUC__) && defined(__EXCEPTIONS))
+#define NO_CLEANUP_HANDLER
+#endif
+
 static char **customizable_list = NULL;
 /* Whether no types are defined: there is no file, or an empty one */
 static bool customizable_none;
@@ -32,7 +51,7 @@ static void free_list(char **list)
 	free(list);
 }
 
-/* Also runs if the thread is canceled during the read. */
+/* Also runs if the thread is canceled during the read, see above. */
 static void customizable_read_cleanup(void *arg)
 {
 	struct customizable_read *rd = arg;
@@ -106,14 +125,20 @@ static int customizable_read(char ***list)
 	struct customizable_read rd = {};
 	int rc, saved;
 
+#ifndef NO_CLEANUP_HANDLER
 	pthread_cleanup_push(customizable_read_cleanup, &rd);
+#endif
 	rc = customizable_read_lines(&rd);
 	saved = errno;
 	if (!rc) {
 		*list = rd.list;
 		rd.list = NULL;
 	}
+#ifndef NO_CLEANUP_HANDLER
 	pthread_cleanup_pop(1);
+#else
+	customizable_read_cleanup(&rd);
+#endif
 
 	errno = saved;
 	return rc;
