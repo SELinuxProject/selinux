@@ -856,7 +856,9 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
         settings = None
         ended = False
         running = False
-        try:
+
+        def run():
+            nonlocal settings, ended, running
             cmds = [SEUNSHARE, "-Z", self.__execcon]
             if self.__options.usecaps:
                 cmds.append('-C')
@@ -923,7 +925,9 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
             rc = os.waitpid(pid, 0)
             return os.WEXITSTATUS(rc[1])
 
-        finally:
+        def finish():
+            """Save the files that the command has changed and remove the
+            directories of the sandbox. Returns 1 if they are kept."""
             if running:
                 # Its program may still use the files and the terminal.
                 sys.stderr.write(_("The sandbox may still be running: its directories are kept\n"))
@@ -968,6 +972,17 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                 if self.__options.shred:
                     self.shred(self.__topdir)
                 shutil.rmtree(self.__topdir)
+
+        # The directories are also dealt with when the command was interrupted
+        # or could not be run. If they are kept, sandbox exits with the status
+        # for that, whatever else has happened.
+        try:
+            rc = run()
+        except BaseException:
+            if finish():
+                return 1
+            raise
+        return finish() or rc
 
     def shred(self, path):
         for root, dirs, files, dirfd in os.fwalk(path, follow_symlinks=False):
