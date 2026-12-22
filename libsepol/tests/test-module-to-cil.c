@@ -490,6 +490,96 @@ static void test_module_to_cil_typeset_negset_comp(void)
 	free(buf);
 }
 
+/* Does the kernel policy give the role the type? -1 if it has not both. */
+static int role_has_type(const policydb_t *p, const char *role,
+			 const char *type)
+{
+	const role_datum_t *r = hashtab_search(p->p_roles.table, role);
+	const type_datum_t *t = hashtab_search(p->p_types.table, type);
+
+	if (!r || !t)
+		return -1;
+	return ebitmap_get_bit(&r->types.types, t->s.value - 1);
+}
+
+/*
+ * The types of a role that are given with an excluded type are written to
+ * CIL as one generated attribute. No scope knows of that attribute, and the
+ * statement that gives it to the role must not be left out for that: the
+ * policy built from the CIL has to give each role the types that expanding
+ * the module gives it.
+ */
+static void test_module_to_cil_role_types_negset(void)
+{
+	static const struct {
+		const char *role;
+		const char *type;
+		int expected;
+	} cases[] = {
+		{ "system_r", "kernel_t", 1 },
+		{ "system_r", "init_t", 1 },
+		{ "system_r", "app_t", 1 },
+		{ "system_r", "file_t", 0 },
+		/* { domain -kernel_t } and file_t */
+		{ "staff_r", "kernel_t", 0 },
+		{ "staff_r", "init_t", 1 },
+		{ "staff_r", "app_t", 1 },
+		{ "staff_r", "file_t", 1 },
+		/* the attribute of user_r: { domain file_t -init_t } */
+		{ "user_r", "kernel_t", 1 },
+		{ "user_r", "init_t", 0 },
+		{ "user_r", "app_t", 1 },
+		{ "user_r", "file_t", 1 },
+		/* { domain -app_t } in an optional block */
+		{ "opt_r", "kernel_t", 1 },
+		{ "opt_r", "init_t", 1 },
+		{ "opt_r", "app_t", 0 },
+		{ "opt_r", "file_t", 0 },
+		/* init_t, and the same in a disabled optional block */
+		{ "off_r", "kernel_t", 0 },
+		{ "off_r", "init_t", 1 },
+		{ "off_r", "app_t", 0 },
+		{ "off_r", "file_t", 0 },
+	};
+	policydb_t basemod, expanded;
+	sepol_policydb_t *pdb = NULL;
+	char *buf = NULL;
+	size_t len = 0;
+	unsigned int i;
+
+	source_policy_to_cil("role-types-negset.conf", &buf, &len);
+	CU_ASSERT_FATAL(cil_to_policy(buf, len, 0, &pdb) == SEPOL_OK);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(pdb);
+
+	if (load_policy_quiet(&basemod, "role-types-negset.conf"))
+		CU_FAIL_FATAL("Failed to load policy");
+	if (link_modules(NULL, &basemod, NULL, 0, 0))
+		CU_FAIL_FATAL("Failed to link the base module");
+	if (policydb_init(&expanded))
+		CU_FAIL_FATAL("Failed to initialize the policy");
+	if (expand_module(NULL, &basemod, &expanded, 0, 0))
+		CU_FAIL_FATAL("Failed to expand the base module");
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		int direct =
+			role_has_type(&expanded, cases[i].role, cases[i].type);
+		int via_cil =
+			role_has_type(&pdb->p, cases[i].role, cases[i].type);
+
+		if (direct != cases[i].expected || via_cil != cases[i].expected)
+			printf("role %s, type %s: expected %d, expanded %d, through CIL %d\n",
+			       cases[i].role, cases[i].type, cases[i].expected,
+			       direct, via_cil);
+		CU_ASSERT(direct == cases[i].expected);
+		CU_ASSERT(via_cil == cases[i].expected);
+	}
+
+	policydb_destroy(&expanded);
+	policydb_destroy(&basemod);
+	sepol_policydb_free(pdb);
+	free(buf);
+}
+
 int module_to_cil_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "module_to_cil_negset_without_positive",
@@ -525,6 +615,11 @@ int module_to_cil_add_tests(CU_pSuite suite)
 	}
 	if (NULL == CU_add_test(suite, "module_to_cil_typeset_negset_comp",
 				test_module_to_cil_typeset_negset_comp)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "module_to_cil_role_types_negset",
+				test_module_to_cil_role_types_negset)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
