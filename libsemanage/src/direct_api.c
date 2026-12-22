@@ -1945,8 +1945,17 @@ cleanup:
 	/* Set commit_err so other functions can detect any errors. Note that
 	 * retval > 0 will be the commit number.
 	 */
-	if (retval < 0)
+	if (retval < 0) {
 		sh->commit_err = retval;
+
+		/* The transaction is over and nothing of it is in the store,
+		 * whose commit number is unchanged: the cached records would
+		 * pass for current, with the changes of this transaction.
+		 * Drop them all, so that the handle reads the store again and
+		 * its next commit does not write them. */
+		for (i = 0; i < DBASE_COUNT; i++)
+			sh->dbase[i].dtable->drop_cache(sh->dbase[i].dbase);
+	}
 
 	if (semanage_remove_tmps(sh) != 0)
 		retval = -1;
