@@ -1826,24 +1826,24 @@ static int selinux_restorecon_common(const char *pathname_orig,
 	}
 
 	/*
-	 * Show a percentage for a mass relabel, and also when the walk starts
-	 * at the root of a mount and stays on that file system (e.g. fixfiles
-	 * -M, which relabels each file system through a bind mount). The
-	 * total is then the number of used inodes of the file system. That is
+	 * Show a percentage when the walk starts at the root of a mount and
+	 * stays on that file system (e.g. setfiles, also when fixfiles -M runs
+	 * it on a bind mount), and for a mass relabel. In the first case, the
+	 * total is the number of used inodes of the file system. That is
 	 * only an estimate: too high if the mount is a subtree of the file
-	 * system or if files are skipped, too low with many hard links. File
-	 * systems that do not report inode counts keep showing the number of
-	 * files processed.
+	 * system or if files are skipped, too low with many hard links.
+	 * Otherwise, a mass relabel uses the total of all file systems, and
+	 * anything else keeps showing the number of files processed.
 	 */
 	if (state.flags.progress) {
-		if (state.flags.mass_relabel)
-			progress_total = efile_count;
-		else if (state.flags.set_xdev && S_ISDIR(sb.st_mode) &&
-			 state.sfsb.f_files > 0 &&
-			 state.sfsb.f_files >= state.sfsb.f_ffree &&
-			 is_mount_root(top_fd, &sb))
+		if (state.flags.set_xdev && S_ISDIR(sb.st_mode) &&
+		    state.sfsb.f_files > 0 &&
+		    state.sfsb.f_files >= state.sfsb.f_ffree &&
+		    is_mount_root(top_fd, &sb))
 			progress_total =
 				state.sfsb.f_files - state.sfsb.f_ffree;
+		else if (state.flags.mass_relabel)
+			progress_total = efile_count;
 	}
 
 	/* Skip digest on in-memory filesystems and /sys */
