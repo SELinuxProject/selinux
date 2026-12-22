@@ -354,6 +354,52 @@ static void test_neverallow_not_self(void)
 	policydb_destroy(&base_expanded);
 }
 
+/*
+ * A target set that names types or attributes and expands to nothing matches
+ * nothing, with -self as without it. Only -self with no other name is every
+ * type but the source.
+ */
+static void test_neverallow_minus_self_empty(void)
+{
+	policydb_t basemod, base_expanded;
+	sepol_handle_t *handle;
+	static const char *const expected_messages[] = {
+		"3 neverallow failures occurred",
+		"neverallow on line 60 of policies/test-neverallow/policy_minus_self_empty.conf.std (or line 60 of policies/test-neverallow/policy_minus_self_empty.conf.std) violated by allow test3_1_t test3_2_t:file { read };",
+		"neverallowxperm on line 80 of policies/test-neverallow/policy_minus_self_empty.conf.std (or line 80 of policies/test-neverallow/policy_minus_self_empty.conf.std) violated by\n  allowxperm test5_1_t test5_2_t:file ioctl { 0x9521 };",
+		"neverallow on line 88 of policies/test-neverallow/policy_minus_self_empty.conf.std (or line 88 of policies/test-neverallow/policy_minus_self_empty.conf.std) violated by allow test6_1_t test6_2_t:file { write };",
+	};
+
+	if (policydb_init(&base_expanded))
+		CU_FAIL_FATAL("Failed to initialize policy");
+
+	if (test_load_policy(&basemod, POLICY_BASE, mls, "test-neverallow",
+			     "policy_minus_self_empty.conf"))
+		CU_FAIL_FATAL("Failed to load policy");
+
+	if (link_modules(NULL, &basemod, NULL, 0, 0))
+		CU_FAIL_FATAL("Failed to link base module");
+
+	if (expand_module(NULL, &basemod, &base_expanded, 0, 0))
+		CU_FAIL_FATAL("Failed to expand policy");
+
+	if ((handle = sepol_handle_create()) == NULL)
+		CU_FAIL_FATAL("Failed to initialize handle");
+
+	sepol_msg_set_callback(handle, msg_handler, NULL);
+
+	if (check_assertions(handle, &base_expanded,
+			     base_expanded.global->branch_list->avrules) != -1)
+		CU_FAIL("Assertions did not trigger");
+
+	messages_check(ARRAY_SIZE(expected_messages), expected_messages);
+
+	sepol_handle_destroy(handle);
+	messages_clean();
+	policydb_destroy(&basemod);
+	policydb_destroy(&base_expanded);
+}
+
 static void test_neverallow_cond(void)
 {
 	policydb_t basemod, base_expanded;
@@ -437,6 +483,12 @@ int neverallow_add_tests(CU_pSuite suite)
 
 	if (NULL == CU_add_test(suite, "neverallow_minus_self",
 				test_neverallow_minus_self)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+
+	if (NULL == CU_add_test(suite, "neverallow_minus_self_empty",
+				test_neverallow_minus_self_empty)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}

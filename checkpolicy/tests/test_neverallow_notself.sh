@@ -17,7 +17,7 @@ compile() {
         neverallowxperm) xperms=' 0x1234' ;;
     esac
     printf '%s\n' 'class file' 'sid kernel' 'class file { ioctl }' \
-        'type app_t;' 'type lib_t;' 'type key_t;' \
+        'type app_t;' 'type lib_t;' 'type key_t;' 'attribute none_a;' \
         "allow app_t $2:file ioctl;" \
         "allowxperm app_t $2:file ioctl 0x1234;" \
         "$1 app_t $3:file ioctl$xperms;" \
@@ -38,7 +38,11 @@ for keyword in neverallow neverallowxperm; do
         '{ lib_t -self key_t }' \
         '{ -self lib_t key_t }' \
         '{ { lib_t -self } key_t }' \
-        '{ -self key_t }'; do
+        '{ -self key_t }' \
+        '{ none_a key_t -self }' \
+        '~{ self lib_t }' \
+        '{ -self }' \
+        '~self'; do
         if compile "$keyword" key_t "$targets"; then
             echo "FAIL: $keyword app_t $targets accepts access to key_t" >&2
             exit 1
@@ -52,12 +56,19 @@ for keyword in neverallow neverallowxperm; do
     done
 
     # Types that are absent from or subtracted from the target set are not
-    # covered, and -self does not add them.
+    # covered, and -self does not add them. That holds for a set that names
+    # types or attributes and expands to nothing as well: only -self with no
+    # other name is every type but the source.
     for case in \
         'lib_t:{ key_t -self }' \
         'lib_t:{ -self key_t }' \
         'key_t:{ lib_t -self -key_t }' \
         'key_t:{ lib_t -key_t -self }' \
+        'key_t:{ none_a -self }' \
+        'lib_t:{ none_a -self }' \
+        'key_t:{ none_a -key_t -self }' \
+        'key_t:{ lib_t -lib_t -self }' \
+        'key_t:~{ self app_t lib_t key_t }' \
         'self:{ lib_t -self key_t }'; do
         allowed=${case%%:*}
         targets=${case#*:}

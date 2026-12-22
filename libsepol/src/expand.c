@@ -3028,6 +3028,20 @@ static int copy_neverallow(policydb_t *dest_pol, uint32_t *typemap,
 				    &ttypes, 1))
 		return -1;
 
+	/*
+	 * To the check of the assertions, -self with no other target is every
+	 * type but the source. That is what the rule says where its target
+	 * set names no type or attribute. Where it names some and they expand
+	 * to nothing, as for an attribute without types, there is no target
+	 * for the rule to match, as without -self: leave it out.
+	 */
+	if ((source_rule->flags & RULE_NOTSELF) && ebitmap_is_empty(&ttypes) &&
+	    (!ebitmap_is_empty(&source_rule->ttypes.types) ||
+	     source_rule->ttypes.flags)) {
+		ebitmap_destroy(&stypes);
+		return 0;
+	}
+
 	avrule = (avrule_t *)malloc(sizeof(avrule_t));
 	if (!avrule)
 		return -1;
