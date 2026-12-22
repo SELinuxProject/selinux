@@ -1138,6 +1138,15 @@ exit:
 	return rc;
 }
 
+/*
+ * Whether process_typeset() gives one generated attribute for the type set,
+ * in place of the names of its types.
+ */
+static int typeset_needs_attr(const struct type_set *ts)
+{
+	return !ebitmap_is_empty(&ts->negset) || ts->flags != 0;
+}
+
 static int process_typeset(struct policydb *pdb, struct type_set *ts,
 			   struct list *attr_list, char ***names,
 			   unsigned int *num_names)
@@ -1147,7 +1156,7 @@ static int process_typeset(struct policydb *pdb, struct type_set *ts,
 	*names = NULL;
 	*num_names = 0;
 
-	if (!ebitmap_is_empty(&ts->negset) || ts->flags != 0) {
+	if (typeset_needs_attr(ts)) {
 		rc = set_to_names(pdb, 1, ts, attr_list, names, num_names);
 		if (rc != 0) {
 			goto exit;
@@ -2575,8 +2584,11 @@ static int role_to_cil(int indent, struct policydb *pdb,
 			goto exit;
 		}
 
+		// A generated attribute is declared below, in this block, and
+		// no scope knows of it.
 		for (j = 0; j < num_types; j++) {
-			if (is_id_in_scope(pdb, decl_stack, types[j],
+			if (typeset_needs_attr(ts) ||
+			    is_id_in_scope(pdb, decl_stack, types[j],
 					   SYM_TYPES)) {
 				cil_println(indent, "(roletype %s %s)", key,
 					    types[j]);
@@ -2610,8 +2622,11 @@ static int role_to_cil(int indent, struct policydb *pdb,
 			goto exit;
 		}
 
+		// A generated attribute is declared below, in this block, and
+		// no scope knows of it.
 		for (j = 0; j < num_types; j++) {
-			if (is_id_in_scope(pdb, decl_stack, types[j],
+			if (typeset_needs_attr(ts) ||
+			    is_id_in_scope(pdb, decl_stack, types[j],
 					   SYM_TYPES)) {
 				cil_println(indent, "(roletype %s %s)", key,
 					    types[j]);
