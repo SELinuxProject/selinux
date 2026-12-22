@@ -63,6 +63,7 @@ static int exclude_count = 0;
 static struct edir *exclude_lst = NULL;
 static uint64_t fc_count = 0; /* Number of files processed so far */
 static uint64_t efile_count; /* Estimated total number of files */
+static uint64_t progress_total; /* Total used for the progress percentage */
 static pthread_mutex_t progress_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 /* Store information on directories with xattr's. */
@@ -283,6 +284,29 @@ static uint64_t file_system_count(const char *name)
 		nfile = statvfs_buf.f_files - statvfs_buf.f_ffree;
 
 	return nfile;
+}
+
+/*
+ * Check whether fd (with stat buffer sb) is the root of a mount. Use
+ * STATX_ATTR_MOUNT_ROOT where available, which also covers a bind mount onto
+ * the same file system, otherwise compare with the parent directory.
+ */
+static bool is_mount_root(int fd, const struct stat *sb)
+{
+	struct stat parent_sb;
+
+#ifdef STATX_ATTR_MOUNT_ROOT
+	struct statx stx;
+
+	if (statx(fd, "", AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW, 0, &stx) == 0 &&
+	    (stx.stx_attributes_mask & STATX_ATTR_MOUNT_ROOT))
+		return stx.stx_attributes & STATX_ATTR_MOUNT_ROOT;
+#endif
+
+	if (fstatat(fd, "..", &parent_sb, 0) < 0)
+		return false;
+
+	return parent_sb.st_dev != sb->st_dev || parent_sb.st_ino == sb->st_ino;
 }
 
 /*
@@ -767,10 +791,10 @@ static int restorecon_sb(int fd, const char *pathname, const struct stat *sb,
 
 		if (fc_count_local % STAR_COUNT == 0) {
 			__pthread_mutex_lock(&progress_mutex);
-			if (flags->mass_relabel && efile_count > 0) {
-				float pc = (fc_count_local < efile_count) ?
+			if (progress_total > 0) {
+				float pc = (fc_count_local < progress_total) ?
 						   (100.0 * fc_count_local /
-						    efile_count) :
+						    progress_total) :
 						   100;
 				fprintf(stdout, "\r%-.1f%%", (double)pc);
 			} else {
@@ -1639,6 +1663,7 @@ static int selinux_restorecon_common(const char *pathname_orig,
 	int error;
 
 	fc_count = 0;
+	progress_total = 0;
 	skipped_errors = 0;
 
 	if (state.flags.verbose && state.flags.progress)
@@ -1800,6 +1825,27 @@ static int selinux_restorecon_common(const char *pathname_orig,
 		goto cleanup;
 	}
 
+	/*
+	 * Show a percentage for a mass relabel, and also when the walk starts
+	 * at the root of a mount and stays on that file system (e.g. fixfiles
+	 * -M, which relabels each file system through a bind mount). The
+	 * total is then the number of used inodes of the file system. That is
+	 * only an estimate: too high if the mount is a subtree of the file
+	 * system or if files are skipped, too low with many hard links. File
+	 * systems that do not report inode counts keep showing the number of
+	 * files processed.
+	 */
+	if (state.flags.progress) {
+		if (state.flags.mass_relabel)
+			progress_total = efile_count;
+		else if (state.flags.set_xdev && S_ISDIR(sb.st_mode) &&
+			 state.sfsb.f_files > 0 &&
+			 state.sfsb.f_files >= state.sfsb.f_ffree &&
+			 is_mount_root(top_fd, &sb))
+			progress_total =
+				state.sfsb.f_files - state.sfsb.f_ffree;
+	}
+
 	/* Skip digest on in-memory filesystems and /sys */
 	if ((uint32_t)state.sfsb.f_type == (uint32_t)RAMFS_MAGIC ||
 	    state.sfsb.f_type == TMPFS_MAGIC ||
@@ -1887,7 +1933,8 @@ static int selinux_restorecon_common(const char *pathname_orig,
 	error = state.error;
 	skipped_errors = state.skipped_errors;
 
-	if (state.flags.progress && state.flags.mass_relabel)
+	if (state.flags.progress &&
+	    (state.flags.mass_relabel || progress_total > 0))
 		fprintf(stdout, "\r%s 100.0%%\n", pathname);
 
 	errno = state.saved_errno;

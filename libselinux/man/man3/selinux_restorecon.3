@@ -132,6 +132,14 @@ show progress by outputting the number of files in 1k blocks processed
 to stdout. If the
 .B SELINUX_RESTORECON_MASS_RELABEL
 flag is also set then the approximate percentage complete will be shown.
+The approximate percentage is also shown when
+.B SELINUX_RESTORECON_XDEV
+is set and
+.I pathname
+is a directory and the root of a mount. It is only an estimate, based on the
+number of used inodes of that file system, e.g. too high if the mount is a
+subtree of the file system. File systems that do not report inode counts
+(e.g. btrfs) keep showing the number of files.
 .sp
 .B SELINUX_RESTORECON_MASS_RELABEL
 generally set when relabeling the entire OS, that will then show the

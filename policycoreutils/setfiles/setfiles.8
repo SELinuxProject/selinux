@@ -141,7 +141,13 @@ Deprecated - This option is no longer supported.
 .TP
 .B \-p
 show progress by printing the number of files in 1k blocks unless relabeling the entire
-OS, that will then show the approximate percentage complete. Note that the
+OS, that will then show the approximate percentage complete. The approximate
+percentage is also shown when a
+.I pathname
+is a directory and the root of a mount. It is only an estimate, based on the
+number of used inodes of that file system, e.g. too high if the mount is a
+subtree of the file system. File systems that do not report inode counts keep
+showing the number of files. Note that the
 .B \-p
 and
 .B \-v
