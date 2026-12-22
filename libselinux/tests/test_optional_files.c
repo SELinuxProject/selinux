@@ -13,6 +13,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <selinux/label.h>
 #include <selinux/selinux.h>
@@ -243,6 +244,10 @@ enum problem {
 	MAP, /* no permission to map a .bin */
 	MAP_ERROR, /* a .bin that cannot be mapped for another reason */
 	MAP_OOM, /* ... because memory ran out */
+	DAMAGED, /* a .bin that is cut off, without a text file */
+	EMPTY, /* ... that is cut off at its start */
+	EMPTY_NEWER, /* ... next to an older text file */
+	EMPTY_OLDER, /* ... next to a newer text file that is malformed */
 	BIN_MODE, /* no permission to open a .bin, without a text file */
 	BIN_LOOP, /* a .bin that is a link to itself, without a text file */
 	MALFORMED,
@@ -284,7 +289,7 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 	if (subs)
 		text = problem == MALFORMED ? "/probe /other\n/a*b /c\n" :
 					      "/probe /other\n";
-	else if (problem == MALFORMED)
+	else if (problem == MALFORMED || problem == EMPTY_OLDER)
 		text = "/probe\t" LOCAL "\n/malformed\n";
 	else if (problem == BAD_CONTEXT)
 		text = "/probe\t" LOCAL "\n/x\t" INVALID "\n";
@@ -300,6 +305,17 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 			     problem == MAP_ERROR ? ENODEV :
 						    ENOMEM;
 	}
+	if (problem == DAMAGED) {
+		struct stat sb;
+
+		compile(file);
+		assert(stat(bin, &sb) == 0 && sb.st_size > 16);
+		assert(truncate(bin, sb.st_size / 2) == 0);
+	}
+	if (problem == EMPTY) {
+		compile(file);
+		assert(truncate(bin, 0) == 0);
+	}
 	if (problem == BIN_MODE) {
 		compile(file);
 		assert(chmod(bin, 0) == 0);
@@ -308,8 +324,19 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 		assert(symlink(bin, bin) == 0);
 	/* The file that fails is the .bin, and the last one that is tried. */
 	if (problem == MAP || problem == MAP_ERROR || problem == MAP_OOM ||
+	    problem == DAMAGED || problem == EMPTY || problem == EMPTY_OLDER ||
 	    problem == BIN_MODE || problem == BIN_LOOP)
 		blamed = bin;
+	if (problem == EMPTY_NEWER || problem == EMPTY_OLDER) {
+		const struct timespec times[2] = {
+			{ .tv_sec = time(NULL) - 60 },
+			{ .tv_sec = time(NULL) - 60 },
+		};
+
+		put(bin, "");
+		assert(utimensat(AT_FDCWD, problem == EMPTY_NEWER ? file : bin,
+				 times, 0) == 0);
+	}
 	open_path = file;
 	if (problem == OPEN)
 		open_error = ENFILE;
@@ -411,6 +438,19 @@ int main(int argc, char **argv)
 			run_case(suffixes[i], MAP, false, v, EACCES);
 			run_case(suffixes[i], MAP_ERROR, false, v, ENODEV);
 			run_case(suffixes[i], MAP_OOM, false, v, ENOMEM);
+			/* Not ENOENT for the text file that is not there. */
+			run_case(suffixes[i], DAMAGED, false, v, EINVAL);
+			run_case(suffixes[i], DAMAGED, true, v, EINVAL);
+			/*
+			 * Nor is a .bin without data a text file without
+			 * entries, to be loaded in place of the text file.
+			 */
+			run_case(suffixes[i], EMPTY, false, v, EINVAL);
+			run_case(suffixes[i], EMPTY, true, v, EINVAL);
+			run_case(suffixes[i], EMPTY_NEWER, false, v, 0);
+			run_case(suffixes[i], EMPTY_NEWER, true, v, 0);
+			run_case(suffixes[i], EMPTY_OLDER, false, v, EINVAL);
+			run_case(suffixes[i], EMPTY_OLDER, true, v, EINVAL);
 			/* A .bin that cannot be used, and no text file. */
 			run_case(suffixes[i], BIN_MODE, false, v, EACCES);
 			run_case(suffixes[i], BIN_MODE, true, v, EACCES);
@@ -425,7 +465,7 @@ int main(int argc, char **argv)
 			run_case(suffixes[i], MODE, true, v, EACCES);
 			run_case(suffixes[i], OPEN, true, v, ENFILE);
 			run_case(suffixes[i], MAP, true, v, EACCES);
-			cases += 16;
+			cases += 24;
 		}
 	}
 	/* Only a handle that validates its entries looks at the contexts. */
