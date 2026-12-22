@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdio_ext.h>
@@ -35,7 +36,8 @@
 #define INVALID "system_u:object_r:invalid_t:s0"
 
 static int mmap_error;
-static unsigned int faults, warnings;
+static unsigned int faults, warnings, errors;
+static char last_error[512];
 static const char *compiler;
 
 void *__real_mmap(void *addr, size_t len, int prot, int flags, int fd,
@@ -194,9 +196,16 @@ static int validate(char **context)
 static int __attribute__((format(printf, 2, 3)))
 log_callback(int type, const char *fmt, ...)
 {
-	(void)fmt;
+	va_list ap;
+
 	if (type == SELINUX_WARNING)
 		warnings++;
+	if (type == SELINUX_ERROR) {
+		errors++;
+		va_start(ap, fmt);
+		vsnprintf(last_error, sizeof(last_error), fmt, ap);
+		va_end(ap);
+	}
 	return 0;
 }
 
@@ -239,6 +248,8 @@ enum problem {
 	EMPTY, /* ... that is cut off at its start */
 	EMPTY_NEWER, /* ... next to an older text file */
 	EMPTY_OLDER, /* ... next to a newer text file that is malformed */
+	BIN_MODE, /* no permission to open a .bin, without a text file */
+	BIN_LOOP, /* a .bin that is a link to itself, without a text file */
 	MALFORMED,
 	BAD_CONTEXT,
 	REREAD, /* a read error when the file is read for the digest */
@@ -267,7 +278,7 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 	};
 	struct selabel_handle *handle;
 	char *context = NULL;
-	const char *text;
+	const char *text, *blamed = file;
 
 	assert(mkdtemp(dir));
 	assert(snprintf(fc, sizeof(fc), "%s/fc", dir) > 0);
@@ -284,7 +295,7 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 		text = "/probe\t" LOCAL "\n/x\t" INVALID "\n";
 	else
 		text = "/probe\t" LOCAL "\n";
-	if (problem != MISSING)
+	if (problem != MISSING && problem != BIN_LOOP)
 		put(file, text);
 	if (problem == MODE)
 		assert(chmod(file, 0) == 0);
@@ -305,6 +316,17 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 		compile(file);
 		assert(truncate(bin, 0) == 0);
 	}
+	if (problem == BIN_MODE) {
+		compile(file);
+		assert(chmod(bin, 0) == 0);
+	}
+	if (problem == BIN_LOOP)
+		assert(symlink(bin, bin) == 0);
+	/* The file that fails is the .bin, and the last one that is tried. */
+	if (problem == MAP || problem == MAP_ERROR || problem == MAP_OOM ||
+	    problem == DAMAGED || problem == EMPTY || problem == EMPTY_OLDER ||
+	    problem == BIN_MODE || problem == BIN_LOOP)
+		blamed = bin;
 	if (problem == EMPTY_NEWER || problem == EMPTY_OLDER) {
 		const struct timespec times[2] = {
 			{ .tv_sec = time(NULL) - 60 },
@@ -339,7 +361,8 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 		oom_size = strlen(text) + (subs ? 0 : strlen(base));
 	overflow = problem == REREAD_OVERFLOW;
 
-	faults = warnings = 0;
+	faults = warnings = errors = 0;
+	last_error[0] = '\0';
 	errno = 0;
 	handle = selabel_open(SELABEL_CTX_FILE, opts, 4);
 	assert((!mmap_error && !stat_error && !open_error && !digest) ||
@@ -349,11 +372,21 @@ static void run_case(const char *suffix, enum problem problem, bool explicit,
 	oom_size = 0;
 	overflow = false;
 	if (expected_errno) {
+		char message[sizeof(last_error)];
+
 		assert(!handle && errno == expected_errno);
+		/*
+		 * The last message names the file that is to blame and its
+		 * error: the .bin and not the text file, or the reverse.
+		 */
+		snprintf(message, sizeof(message),
+			 "%s:  cannot be loaded:  %s\n", blamed,
+			 strerror(expected_errno));
+		assert(errors > 0 && !strcmp(last_error, message));
 	} else {
 		assert(handle);
 		/* Nothing is said about a file that is left out. */
-		assert(warnings == 0);
+		assert(warnings == 0 && errors == 0);
 		assert(selabel_lookup_raw(handle, &context, "/probe",
 					  S_IFREG) == 0);
 		assert(!strcmp(context, problem == MISSING ? BASE : LOCAL));
@@ -418,6 +451,11 @@ int main(int argc, char **argv)
 			run_case(suffixes[i], EMPTY_NEWER, true, v, 0);
 			run_case(suffixes[i], EMPTY_OLDER, false, v, EINVAL);
 			run_case(suffixes[i], EMPTY_OLDER, true, v, EINVAL);
+			/* A .bin that cannot be used, and no text file. */
+			run_case(suffixes[i], BIN_MODE, false, v, EACCES);
+			run_case(suffixes[i], BIN_MODE, true, v, EACCES);
+			run_case(suffixes[i], BIN_LOOP, false, v, ELOOP);
+			run_case(suffixes[i], BIN_LOOP, true, v, ELOOP);
 			run_case(suffixes[i], STAT, false, v, EIO);
 			run_case(suffixes[i], STAT_DENIED, false, v, EACCES);
 			run_case(suffixes[i], STAT_OOM, false, v, ENOMEM);
@@ -427,7 +465,7 @@ int main(int argc, char **argv)
 			run_case(suffixes[i], MODE, true, v, EACCES);
 			run_case(suffixes[i], OPEN, true, v, ENFILE);
 			run_case(suffixes[i], MAP, true, v, EACCES);
-			cases += 20;
+			cases += 24;
 		}
 	}
 	/* Only a handle that validates its entries looks at the contexts. */

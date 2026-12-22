@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #undef NDEBUG
 #include <assert.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -45,6 +46,7 @@ static char fail_path[PATH_MAX];
 static int fail_errno;
 static bool fail_all;
 static unsigned int hits, errors;
+static char last_error[PATH_MAX + 128];
 
 int __wrap_faccessat(int dirfd, const char *path, int mode, int flags)
 {
@@ -59,9 +61,14 @@ int __wrap_faccessat(int dirfd, const char *path, int mode, int flags)
 static int __attribute__((format(printf, 2, 3)))
 log_callback(int type, const char *fmt, ...)
 {
-	(void)fmt;
-	if (type == SELINUX_ERROR)
+	va_list ap;
+
+	if (type == SELINUX_ERROR) {
 		errors++;
+		va_start(ap, fmt);
+		vsnprintf(last_error, sizeof(last_error), fmt, ap);
+		va_end(ap);
+	}
 	return 0;
 }
 
@@ -109,6 +116,8 @@ static void root_dir(const char *root, bool create)
 		snprintf(path, sizeof(path),
 			 "%s/contexts/files/file_contexts%s", root,
 			 suffixes[i]);
+		assert(unlink(path) == 0 || errno == ENOENT);
+		strcat(path, ".bin");
 		assert(unlink(path) == 0 || errno == ENOENT);
 	}
 	snprintf(path, sizeof(path), "%s/contexts/files", root);
@@ -194,8 +203,15 @@ static void run(size_t input, enum where where, enum lookup lookup, int error)
 		freecon(context);
 		selabel_close(h);
 	} else {
+		char message[sizeof(last_error)];
+
 		assert(h == NULL && errno == error);
 		assert(hits == 1 && errors == 1);
+		/* The file that the lookup failed for, be it the .bin. */
+		snprintf(message, sizeof(message),
+			 "%s:  cannot be looked up:  %s\n", fail_path,
+			 strerror(error));
+		assert(!strcmp(last_error, message));
 	}
 
 	root_dir(admin, false);
@@ -268,6 +284,48 @@ static void siblings(size_t input, bool bin_newer, enum lookup lookup,
 	selabel_close(h);
 
 	assert(unlink(bin) == 0);
+	root_dir(admin, false);
+	root_dir(vendor, false);
+	assert(rmdir(tmp) == 0);
+}
+
+/*
+ * An input that the admin root only has as a .bin, which is a link to
+ * itself or may not be read, and that the vendor root does not have in the
+ * latter case: the message names the .bin, not the text file next to it
+ * that does not exist.
+ */
+static void blamed(size_t input, bool loop)
+{
+	char tmp[] = "/tmp/selinux-lookup-error-XXXXXX";
+	char admin[256], vendor[256], bin[PATH_MAX];
+	char message[sizeof(last_error)];
+	char suffix[32];
+
+	roots(tmp, admin, vendor, sizeof(admin));
+
+	if (input)
+		put(admin, "", text(0, "base"));
+	snprintf(suffix, sizeof(suffix), "%s.bin", suffixes[input]);
+	snprintf(bin, sizeof(bin), "%s/contexts/files/file_contexts%s", admin,
+		 suffix);
+	if (loop) {
+		put(vendor, suffixes[input], text(input, "vendor"));
+		assert(symlink(bin, bin) == 0);
+	} else {
+		/* Not a compiled file, but it cannot be read anyway. */
+		put(admin, suffix, text(input, "admin"));
+		assert(chmod(bin, 0) == 0);
+	}
+
+	errors = 0;
+	errno = 0;
+	assert(selabel_open(SELABEL_CTX_FILE, NULL, 0) == NULL);
+	assert(errno == (loop ? ELOOP : EACCES) && errors == 1);
+	snprintf(message, sizeof(message), "%s:  cannot be %s:  %s\n", bin,
+		 loop ? "looked up" : "loaded", strerror(errno));
+	assert(!strcmp(last_error, message));
+
 	root_dir(admin, false);
 	root_dir(vendor, false);
 	assert(rmdir(tmp) == 0);
@@ -446,6 +504,13 @@ int main(int argc, char **argv)
 				siblings(input, true, lookups[l], refusals[e]);
 				cases += 2;
 			}
+		}
+		blamed(input, true);
+		cases++;
+		/* A file without permissions can be read by root. */
+		if (geteuid()) {
+			blamed(input, false);
+			cases++;
 		}
 	}
 	cases += filtered(EPERM);

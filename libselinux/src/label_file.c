@@ -226,6 +226,19 @@ enum file_result {
 	FILE_MISSING = 1,
 };
 
+/*
+ * Name the file that makes selabel_open() fail, and the error: the caller
+ * only knows the file_contexts file that it asked for, if any, not which of
+ * the files that belong to it is to blame. Keeps errno.
+ */
+static void log_load_failure(const char *path)
+{
+	const int error = errno;
+
+	COMPAT_LOG(SELINUX_ERROR, "%s:  cannot be loaded:  %m\n", path);
+	errno = error;
+}
+
 FUZZ_EXTERN int process_text_file(FILE *fp, const char *prefix,
 				  struct selabel_handle *rec, const char *path,
 				  uint8_t inputno)
@@ -1223,6 +1236,14 @@ static int fcontext_is_binary(FILE *fp)
 
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 
+/*
+ * Open path.suffix or its .bin: the newer one of those that can be read, or
+ * the older one if @open_oldest. @save_path receives the path of the file
+ * that was chosen, also if that cannot be opened. If no file can be chosen,
+ * it receives the path of the first one that cannot be used for another
+ * reason than its absence, which errno gives; it is left as it is if
+ * neither file is there (ENOENT).
+ */
 static FILE *open_file(const char *path, const char *suffix, char *save_path,
 		       size_t len, struct stat *sb, bool open_oldest)
 {
@@ -1255,21 +1276,24 @@ static FILE *open_file(const char *path, const char *suffix, char *save_path,
 		}
 
 		rc = stat(path, &fdetails[i].sb);
-		if (rc) {
-			/* Remember why a file that may exist cannot be used. */
-			if (error == ENOENT)
-				error = errno;
-			continue;
-		}
-
 		/*
 		 * Choose by mtime only among siblings this caller can read.
 		 * A refused access check alone does not tell that it cannot,
 		 * no more than in the lookup of the file.
 		 */
-		if (selinux_policy_readable(path) < 0 && errno == EACCES) {
-			if (error == ENOENT)
-				error = EACCES;
+		if (!rc && selinux_policy_readable(path) < 0 && errno == EACCES)
+			rc = -1;
+		if (rc) {
+			/*
+			 * Remember why a file that may exist cannot be used,
+			 * and which of the two that is, for the caller to
+			 * name if there is no other one to open.
+			 */
+			if (error == ENOENT && errno != ENOENT) {
+				error = errno;
+				if (!found)
+					strcpy(save_path, path);
+			}
 			continue;
 		}
 
@@ -1412,7 +1436,7 @@ static int process_file(const char *path, const char *suffix,
 	unsigned int i;
 	struct stat sb;
 	FILE *fp = NULL;
-	char found_path[PATH_MAX];
+	char found_path[PATH_MAX], failed_path[PATH_MAX];
 	struct saved_data *data = rec->data;
 	int result = FILE_OK, error = 0;
 
@@ -1427,6 +1451,7 @@ static int process_file(const char *path, const char *suffix,
 		struct saved_data staged = {};
 
 		errno = 0;
+		found_path[0] = '\0';
 		fp = open_file(path, suffix, found_path, sizeof(found_path),
 			       &sb, i > 0);
 		if (fp == NULL) {
@@ -1482,8 +1507,10 @@ static int process_file(const char *path, const char *suffix,
 					 found_path);
 		if (!rc) {
 			fclose_errno_safe(fp);
-			return publish_staged(data, &staged) ? FILE_ERROR :
-							       FILE_OK;
+			if (!publish_staged(data, &staged))
+				return FILE_OK;
+			log_load_failure(found_path);
+			return FILE_ERROR;
 		}
 
 		rc = FILE_ERROR;
@@ -1491,6 +1518,9 @@ failed:
 		if (result == FILE_OK || rc == FILE_ERROR) {
 			result = rc;
 			error = errno;
+			/* The file that open_file() chose or could not use. */
+			snprintf(failed_path, sizeof(failed_path), "%s",
+				 found_path[0] ? found_path : path);
 		}
 		if (fp)
 			fclose_errno_safe(fp);
@@ -1498,6 +1528,8 @@ failed:
 	}
 
 	errno = error ? error : EINVAL;
+	if (result == FILE_ERROR)
+		log_load_failure(failed_path);
 	return result;
 }
 
@@ -1626,7 +1658,10 @@ static int selabel_subs_init(const char *path, struct selabel_digest *digest,
 	cfg = fopen(path, "re");
 	if (!cfg) {
 		/* If the file does not exist, it is not fatal */
-		return (errno == ENOENT) ? 0 : -1;
+		if (errno == ENOENT)
+			return 0;
+		log_load_failure(path);
+		return -1;
 	}
 
 	while (fgets_unlocked(buf, sizeof(buf), cfg)) {
@@ -1751,6 +1786,7 @@ static int selabel_subs_init(const char *path, struct selabel_digest *digest,
 
 err:
 	rc = -1;
+	log_load_failure(path);
 	free(dst_cpy);
 	free(src_cpy);
 	for (uint32_t i = 0; i < tmp_num; i++) {

@@ -148,9 +148,10 @@ int selinux_policy_readable(const char *path);
  * filter for faccessat2(2), so the file is opened then, and is refused or
  * not there if open(2) says so. If there is no readable fallback for a
  * refused file, @out receives the first refused base path and -1 is
- * returned with the errno of that refusal. Any other error of a lookup
- * ends the search: @out is the base path of the root that it occurred in,
- * and -1 is returned with that errno. Internal only.
+ * returned with the errno of that refusal: opening that path or its
+ * sibling tells which of them is refused. Any other error of a lookup
+ * ends the search: @out is the path that it occurred for, with @sibling
+ * if that is the one, and -1 is returned with that errno. Internal only.
  */
 int selinux_policy_resolve(const char *path, const char *sibling, char *out,
 			   size_t outlen);
