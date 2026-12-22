@@ -746,6 +746,70 @@ static void test_module_to_cil_linked_optional_else(void)
 	free(cil);
 }
 
+/*
+ * A range of categories is one item of the category list of a level and
+ * needs parentheses of its own, also where it is the only item. Without
+ * them, the CIL of a level with a range next to anything else does not
+ * compile. The levels of users and of range transitions in the policy built
+ * from the CIL have to be those of the expanded policy.
+ */
+static void test_module_to_cil_level_cat_range(void)
+{
+	/* lines of the policy.conf of the kernel policy */
+	static const char *const rules[] = {
+		"range_transition init_t exec_t:process s0 - s0:c0.c2,c4;",
+		"range_transition kernel_t exec_t:process s0:c1,c3.c5 - s0:c0.c5;",
+		"user first_u roles system_r level s0 range s0 - s0:c0.c2,c4;",
+		"user last_u roles system_r level s0:c1,c3.c5 range s0:c1,c3.c5 - s0:c0.c5;",
+		"user twice_u roles system_r level s0 range s0 - s0:c0,c1,c3.c5;",
+		"user only_u roles system_r level s0:c1.c3 range s0:c1.c3 - s0:c1.c3;",
+		"user single_u roles system_r level s0:c1 range s0:c1 - s0:c1,c3,c5;",
+	};
+	policydb_t basemod, expanded;
+	sepol_policydb_t *pdb = NULL;
+	char *cil = NULL, *direct, *via_cil;
+	size_t len = 0;
+	unsigned int i;
+
+	/* There are no levels to write without MLS. */
+	if (!mls)
+		return;
+
+	source_policy_to_cil("level-cat-range.conf", &cil, &len);
+	CU_ASSERT_FATAL(cil_to_policy(cil, len, 0, &pdb) == SEPOL_OK);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(pdb);
+
+	if (load_policy_quiet(&basemod, "level-cat-range.conf"))
+		CU_FAIL_FATAL("Failed to load policy");
+	if (link_modules(NULL, &basemod, NULL, 0, 0))
+		CU_FAIL_FATAL("Failed to link the base module");
+	if (policydb_init(&expanded))
+		CU_FAIL_FATAL("Failed to initialize the policy");
+	if (expand_module(NULL, &basemod, &expanded, 0, 0))
+		CU_FAIL_FATAL("Failed to expand the base module");
+
+	direct = kernel_policy_to_conf(&expanded);
+	via_cil = kernel_policy_to_conf(&pdb->p);
+
+	for (i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+		int in_direct = has_cil_line_with(direct, rules[i], "");
+		int in_via_cil = has_cil_line_with(via_cil, rules[i], "");
+
+		if (!in_direct || !in_via_cil)
+			printf("\"%s\": expanded %d, through CIL %d\n",
+			       rules[i], in_direct, in_via_cil);
+		CU_ASSERT(in_direct);
+		CU_ASSERT(in_via_cil);
+	}
+
+	free(via_cil);
+	free(direct);
+	policydb_destroy(&expanded);
+	policydb_destroy(&basemod);
+	sepol_policydb_free(pdb);
+	free(cil);
+}
+
 int module_to_cil_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "module_to_cil_negset_without_positive",
@@ -797,6 +861,12 @@ int module_to_cil_add_tests(CU_pSuite suite)
 
 	if (NULL == CU_add_test(suite, "module_to_cil_linked_optional_else",
 				test_module_to_cil_linked_optional_else)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+
+	if (NULL == CU_add_test(suite, "module_to_cil_level_cat_range",
+				test_module_to_cil_level_cat_range)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}

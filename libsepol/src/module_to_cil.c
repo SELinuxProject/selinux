@@ -549,7 +549,7 @@ static int semantic_level_to_cil(struct policydb *pdb,
 		if (cat->low == cat->high) {
 			cil_printf("%s", pdb->p_cat_val_to_name[cat->low - 1]);
 		} else {
-			cil_printf("range %s %s",
+			cil_printf("(range %s %s)",
 				   pdb->p_cat_val_to_name[cat->low - 1],
 				   pdb->p_cat_val_to_name[cat->high - 1]);
 		}
