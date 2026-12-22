@@ -56,6 +56,7 @@ clean distclean:
 	rm -f test-genhomedircon-context
 	rm -f test-copy-file-tmp
 	rm -f test-pending-user
+	rm -f test-failed-commit
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid test-genhomedircon-conflict
 	./$(EXECUTABLE)
@@ -71,6 +72,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-genhomedircon-default-root
 	./test-genhomedircon-conflict
 	./test-pending-user
+	./test-failed-commit
 	./test-failed-install
 	./test-ro-store-unreadable
 	./test-ro-store-cil-cache
@@ -106,6 +108,10 @@ test-read-lock-release: regression/test_read_lock_release.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test-pending-user: regression/test_pending_user.c ../src/libsemanage.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-failed-commit
+test-failed-commit: regression/test_failed_commit.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: test-failed-install
