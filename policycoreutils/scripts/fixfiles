@@ -394,7 +394,12 @@ case "$RESTORE_MODE" in
 	    else
 	        # we bind mount so we can fix the labels of files that have already been
 	        # mounted over
+	        local -i fs_index=0
 	        for m in "${FILESYSTEMS_TO_RELABEL[@]}"; do
+	            fs_index+=1
+	            if [ ${#FILESYSTEMS_TO_RELABEL[@]} -gt 1 ]; then
+	                echo "${OPTION}ing ${m} (${fs_index}/${#FILESYSTEMS_TO_RELABEL[@]})"
+	            fi
 	            TMP_MOUNT="$(mktemp -p /run -d fixfiles.XXXXXXXXXX)"
 	            export SETFILES VERBOSE FORCEFLAG DIGESTFLAG THREADS FC TMP_MOUNT m
 	            if type unshare &> /dev/null; then
