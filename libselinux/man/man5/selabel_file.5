@@ -110,6 +110,7 @@ Only the \fIfile_contexts\fR file is mandatory, the remainder are optional.
 An optional file is left out only if it does not exist.
 Any failure to open or read an optional file that exists makes \fBselabel_open\fR(3) fail, as for the \fIfile_contexts\fR file, so that no files are relabeled without the entries of that file.
 This includes a file that the caller is not permitted to read.
+The file that cannot be loaded and the error are reported through the \fBSELINUX_CB_LOG\fR callback (see \fBselinux_set_callback\fR(3)).
 The default files are looked up in \fI/etc/selinux\fR and then in \fI/usr/lib/selinux\fR: a file is taken from the second directory only if the first has no such file or has one that the caller is not permitted to read, and any other error of a lookup makes \fBselabel_open\fR(3) fail.
 An optional file that can be read but has a malformed or invalid entry makes \fBselabel_open\fR(3) fail as well, as does any error with a file given with \fBSELABEL_OPT_PATH\fR.
 .sp

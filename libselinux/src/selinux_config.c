@@ -668,8 +668,11 @@ int selinux_policy_resolve(const char *path, const char *sibling, char *out,
 			if (selinux_policy_readable(probe) == 0)
 				return 0;
 			if (errno != ENOENT && errno != EACCES &&
-			    errno != EPERM)
+			    errno != EPERM) {
+				/* Name the file that the error is about. */
+				strlcpy(out, probe, outlen);
 				return -1;
+			}
 			if (errno != ENOENT && !refused_errno) {
 				refused_errno = errno;
 				strlcpy(refused, out, sizeof(refused));
