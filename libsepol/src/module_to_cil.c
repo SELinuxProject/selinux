@@ -4470,9 +4470,9 @@ static int linked_block_to_cil(struct policydb *pdb, struct avrule_block *block,
 	}
 
 	if (!decl->enabled) {
-		if (decl->next != NULL) {
-			decl = decl->next;
-		} else {
+		/* The else branch, unless the block is in a disabled one. */
+		decl = decl->next;
+		if (decl == NULL || !decl->enabled) {
 			goto exit;
 		}
 	}

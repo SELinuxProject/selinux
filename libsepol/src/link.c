@@ -2223,7 +2223,8 @@ static void print_missing_requirements(link_state_t *state, avrule_block_t *cur,
  *    2b) If the decl is optional, disable the block and mark changed = 1
  * 3) If changed == 1 goto 2.
  * 4) Iterate through all blocks looking for those that have no enabled
- *    decl. If the block has an else decl, enable.
+ *    decl. If the block has an else decl whose requirements are met,
+ *    enable.
  *
  * This will correctly handle all dependencies, including mutual and
  * circular. The only downside is that it is slow.
@@ -2291,17 +2292,30 @@ static int enable_avrules(link_state_t *state, policydb_t *pol)
 	 *
 	 * Iterate through all of the blocks skipping the first (which is the
 	 * global block, is required to be present, and cannot have an else).
-	 * If the block is disabled and has an else decl, enable that.
+	 * If the block is disabled and has an else decl, enable that, unless
+	 * the block is nested in one that is disabled. An else decl cannot
+	 * require anything itself, but it has the requirements of the blocks
+	 * that it is nested in, as the first decl has: where those are not
+	 * met, neither branch applies. An else decl cannot declare anything
+	 * either, so enabling one does not change what another one has.
 	 *
 	 * This code assumes that the second block in the branch list is the else
 	 * block. This is currently supported by the compiler.
 	 */
 	for (block = pol->global->next; block != NULL; block = block->next) {
-		if (block->enabled == NULL) {
-			if (block->branch_list->next != NULL) {
-				block->enabled = block->branch_list->next;
-				block->branch_list->next->enabled = 1;
-			}
+		if (block->enabled != NULL)
+			continue;
+		decl = block->branch_list->next;
+		if (decl == NULL)
+			continue;
+		rc = is_decl_requires_met(state, decl, &req);
+		if (rc < 0) {
+			ret = SEPOL_ERR;
+			goto out;
+		}
+		if (rc > 0) {
+			block->enabled = decl;
+			decl->enabled = 1;
 		}
 	}
 
