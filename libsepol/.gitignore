@@ -8,3 +8,4 @@ libsepol.map
 tests/regression/test_conditional_count
 tests/regression/test_cil_context_cats
 tests/regression/test_cil_empty_allowx
+tests/regression/test_cil_permissionx_range

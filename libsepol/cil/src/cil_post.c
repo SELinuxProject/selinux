@@ -1372,9 +1372,16 @@ static int __cil_permissionx_expr_range_to_bitmap_helper(
 		goto exit;
 	}
 
+	if (v1 > v2) {
+		cil_log(CIL_ERR, "Invalid permissionx range %s %s\n", p1, p2);
+		rc = SEPOL_ERR;
+		goto exit;
+	}
+
 	if (ebitmap_init_range(bitmap, v1, v2)) {
 		cil_log(CIL_ERR, "Failed to set permissionx bits\n");
 		ebitmap_destroy(bitmap);
+		rc = SEPOL_ERR;
 		goto exit;
 	}
 

@@ -3,3 +3,4 @@ libsepol-tests
 /regression/test_conditional_order
 /regression/test_cil_context_cats
 /regression/test_cil_empty_allowx
+/regression/test_cil_permissionx_range
