@@ -2483,8 +2483,11 @@ static int avrule_xperm_partialdriver(struct av_xperm_range_list *rangelist,
 			if (!xperm_test(high, complete_driver->perms))
 				xperm_set(high, xperms->perms);
 		} else {
-			xperm_set(low, xperms->perms);
-			xperm_set(high, xperms->perms);
+			/*
+			 * No rule covers a whole driver code here, so each
+			 * one within the range needs a rule of its own.
+			 */
+			avrule_xperm_setrangebits(low, high, xperms);
 		}
 		r = r->next;
 	}
@@ -2559,19 +2562,16 @@ static int avrule_xperm_func(struct av_xperm_range_list *rangelist,
 	while (r) {
 		low = r->range.low;
 		high = r->range.high;
-		if ((driver != IOC_DRIV(low)) && (driver != IOC_DRIV(high))) {
+		if ((driver < IOC_DRIV(low)) || (driver > IOC_DRIV(high))) {
 			r = r->next;
 			continue;
 		}
 
-		if (driver == IOC_DRIV(low)) {
-			if (high > IOC_CMD(driver, 0xff))
-				high = IOC_CMD(driver, 0xff);
-
-		} else {
-			if (low < IOC_CMD(driver, 0))
-				low = IOC_CMD(driver, 0);
-		}
+		/* the part of the range that is within this driver code */
+		if (low < IOC_CMD(driver, 0))
+			low = IOC_CMD(driver, 0);
+		if (high > IOC_CMD(driver, 0xff))
+			high = IOC_CMD(driver, 0xff);
 
 		low = IOC_FUNC(low);
 		high = IOC_FUNC(high);
