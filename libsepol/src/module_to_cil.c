@@ -4254,7 +4254,11 @@ static int block_to_cil(struct policydb *pdb, struct avrule_block *block,
 	struct list *type_attr_list = NULL;
 	struct list *role_attr_list = NULL;
 
-	decl = block->branch_list;
+	/*
+	 * The declaration that the caller chose and pushed. For a linked
+	 * policy that is the else branch if the block is disabled.
+	 */
+	decl = stack_peek(stack);
 
 	rc = list_init(&type_attr_list);
 	if (rc != 0) {

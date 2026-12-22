@@ -603,28 +603,23 @@ static char *kernel_policy_to_conf(policydb_t *p)
  * enable its else branch, and the CIL of the linked policy has no rule of
  * either branch. An else branch applies where its block is not in a
  * disabled one.
- *
- * The CIL is only compared for the blocks without a branch that applies
- * here: for a block whose else branch applies, it has the rules of the
- * other one.
  */
 static void test_module_to_cil_linked_nested_else(void)
 {
 	static const struct {
 		const char *rule; /* the start of a line of the policy.conf */
 		int expected;
-		int in_cil;
 	} cases[] = {
-		{ "allow test1_t off_t", 0, 1 },
-		{ "allow test2_t off_t", 0, 1 },
-		{ "allow test3_t off_t", 0, 1 },
-		{ "allow test4_t on_t:file { read };", 1, 1 },
-		{ "allow test4_t on_t:process { transition };", 1, 0 },
-		{ "allow test4_t off_t", 0, 0 },
-		{ "allow test5_t on_t:file { read };", 1, 0 },
-		{ "allow test5_t off_t", 0, 0 },
-		{ "allow test6_t on_t:file { read };", 1, 0 },
-		{ "allow test6_t off_t", 0, 1 },
+		{ "allow test1_t off_t", 0 },
+		{ "allow test2_t off_t", 0 },
+		{ "allow test3_t off_t", 0 },
+		{ "allow test4_t on_t:file { read };", 1 },
+		{ "allow test4_t on_t:process { transition };", 1 },
+		{ "allow test4_t off_t", 0 },
+		{ "allow test5_t on_t:file { read };", 1 },
+		{ "allow test5_t off_t", 0 },
+		{ "allow test6_t on_t:file { read };", 1 },
+		{ "allow test6_t off_t", 0 },
 	};
 	policydb_t basemod, expanded;
 	sepol_policydb_t *pdb = NULL;
@@ -655,8 +650,87 @@ static void test_module_to_cil_linked_nested_else(void)
 		int in_direct = has_cil_line_with(direct, cases[i].rule, "");
 		int in_via_cil = has_cil_line_with(via_cil, cases[i].rule, "");
 
-		if (!cases[i].in_cil)
-			in_via_cil = expected;
+		if (in_direct != expected || in_via_cil != expected)
+			printf("\"%s\": expected %d, expanded %d, through CIL %d\n",
+			       cases[i].rule, expected, in_direct, in_via_cil);
+		CU_ASSERT(in_direct == expected);
+		CU_ASSERT(in_via_cil == expected);
+	}
+
+	free(via_cil);
+	free(direct);
+	policydb_destroy(&expanded);
+	policydb_destroy(&basemod);
+	sepol_policydb_free(pdb);
+	free(cil);
+}
+
+/*
+ * Linking enables the else branch of an optional block whose requirements
+ * are not met. The CIL of the linked policy must then have the rules of
+ * the else branch and none of the disabled one: the policy built from it
+ * has to have the rules that expanding the linked policy gives.
+ */
+static void test_module_to_cil_linked_optional_else(void)
+{
+	static const struct {
+		const char *rule; /* the start of a line of the policy.conf */
+		int expected;
+		int mls_only;
+	} cases[] = {
+		/* Test 1: the block is disabled */
+		{ "allow app_t on_t:file { write };", 1, 0 },
+		{ "allow app_t off_t:file", 0, 0 },
+		{ "type_transition app_t file_t:file on_t \"on\";", 1, 0 },
+		{ "type_transition app_t file_t:file off_t", 0, 0 },
+		{ "allow system_r on_r;", 1, 0 },
+		{ "allow system_r off_r", 0, 0 },
+		{ "role_transition system_r on_t:process on_r;", 1, 0 },
+		{ "role_transition system_r off_t", 0, 0 },
+		{ "range_transition app_t on_t:process s1", 1, 1 },
+		{ "range_transition app_t off_t", 0, 1 },
+		/* the rules of its conditional are indented */
+		{ "    allow app_t on_t:file { read };", 1, 0 },
+		{ "    allow app_t off_t:file", 0, 0 },
+		/* Test 2: the block is enabled */
+		{ "allow init_t on_t:file { write };", 1, 0 },
+		{ "allow init_t off_t:file", 0, 0 },
+		/* Test 3: the block is disabled and has no else branch */
+		{ "allow kernel_t off_t:file", 0, 0 },
+	};
+	policydb_t basemod, expanded;
+	sepol_policydb_t *pdb = NULL;
+	char *cil, *direct, *via_cil;
+	size_t len = 0;
+	unsigned int i;
+
+	if (test_load_policy(&basemod, POLICY_BASE, mls, "test-module-to-cil",
+			     "optional-else.conf"))
+		CU_FAIL_FATAL("Failed to load policy");
+	if (link_modules(NULL, &basemod, NULL, 0, 0))
+		CU_FAIL_FATAL("Failed to link the base module");
+
+	/*
+	 * The disabled branch also has a rule for the type it requires,
+	 * which the CIL compiler could not resolve.
+	 */
+	cil = module_to_cil_buf(&basemod, &len);
+	CU_ASSERT_FATAL(cil_to_policy(cil, len, 0, &pdb) == SEPOL_OK);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(pdb);
+
+	if (policydb_init(&expanded))
+		CU_FAIL_FATAL("Failed to initialize the policy");
+	if (expand_module(NULL, &basemod, &expanded, 0, 0))
+		CU_FAIL_FATAL("Failed to expand the base module");
+
+	direct = kernel_policy_to_conf(&expanded);
+	via_cil = kernel_policy_to_conf(&pdb->p);
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		int expected = cases[i].expected && (mls || !cases[i].mls_only);
+		int in_direct = has_cil_line_with(direct, cases[i].rule, "");
+		int in_via_cil = has_cil_line_with(via_cil, cases[i].rule, "");
+
 		if (in_direct != expected || in_via_cil != expected)
 			printf("\"%s\": expected %d, expanded %d, through CIL %d\n",
 			       cases[i].rule, expected, in_direct, in_via_cil);
@@ -717,6 +791,12 @@ int module_to_cil_add_tests(CU_pSuite suite)
 	}
 	if (NULL == CU_add_test(suite, "module_to_cil_linked_nested_else",
 				test_module_to_cil_linked_nested_else)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+
+	if (NULL == CU_add_test(suite, "module_to_cil_linked_optional_else",
+				test_module_to_cil_linked_optional_else)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
