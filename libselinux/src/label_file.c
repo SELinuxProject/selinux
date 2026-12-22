@@ -1317,6 +1317,21 @@ static FILE *open_file(const char *path, const char *suffix, char *save_path,
 		return NULL;
 	}
 
+	/*
+	 * A compiled file has a header at least. A .bin without data, found
+	 * next to the file that was asked for, was cut off at its start: it
+	 * is not a text file without entries, which would be loaded in place
+	 * of the text file. The caller tries that one next, if there is one.
+	 */
+	if (found == &fdetails[1] && sb->st_size == 0) {
+		COMPAT_LOG(SELINUX_INFO,
+			   "%s:  Empty compiled fcontext file, skipping\n",
+			   save_path);
+		fclose(fp);
+		errno = EINVAL;
+		return NULL;
+	}
+
 	return fp;
 }
 
@@ -1418,6 +1433,13 @@ static int process_file(const char *path, const char *suffix,
 			rc = errno == ENOENT ? FILE_MISSING : FILE_ERROR;
 			goto failed;
 		}
+
+		/*
+		 * open_file() looks for the file and for its .bin. If one of
+		 * them is not there, errno still says so, which is not what
+		 * is wrong with the other one if that cannot be loaded.
+		 */
+		errno = 0;
 
 		staged.root = calloc(1, sizeof(*staged.root));
 		if (!staged.root) {
