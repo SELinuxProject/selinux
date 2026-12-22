@@ -2385,6 +2385,11 @@ class fcontextRecords(semanageRecords):
         if substitute != "/" and substitute[-1] == "/":
             raise ValueError(_("Substitute %s is not valid. Substitute is not allowed to end with '/'") % substitute)
 
+        # libselinux only supports '*' as a whole path component and
+        # rejects file_contexts.subs otherwise, e.g. for a regular expression
+        if any("*" in c and c != "*" for c in target.split("/")):
+            raise ValueError(_("Target %s is not valid. '*' must be a whole path component, regular expressions are not supported") % target)
+
         if target in self.equiv.keys():
             print(_("Equivalence class for %s already exists, modifying instead") % target)
             self.equiv[target] = substitute
