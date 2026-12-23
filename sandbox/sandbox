@@ -40,6 +40,10 @@ import sepolicy
 SEUNSHARE = "/usr/sbin/seunshare"
 SANDBOXSH = "/usr/share/sandbox/sandboxX.sh"
 PROGNAME = "selinux-sandbox"
+# PyPy has no os.O_PATH.
+O_PATH = getattr(os, "O_PATH", None)
+if O_PATH is None:
+    O_PATH = selinux._O_PATH
 try:
     import gettext
     kwargs = {}
@@ -197,10 +201,10 @@ def create_file(path):
 
 def open_nofollow(path, flags):
     names = [name for name in path.split("/") if name]
-    dirfd = os.open("/", os.O_PATH | os.O_DIRECTORY)
+    dirfd = os.open("/", O_PATH | os.O_DIRECTORY)
     try:
         for name in names[:-1]:
-            fd = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW,
+            fd = os.open(name, O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW,
                          dir_fd=dirfd)
             os.close(dirfd)
             dirfd = fd
