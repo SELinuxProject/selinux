@@ -78,6 +78,19 @@ Relinking an existing .mod file or running
 on the installed package does not repair the stored declarations or
 requirements.  Modules installed directly from CIL source do not need
 this recompilation.
+.PP
+Older versions of
+.B checkmodule
+and
+.B checkpolicy
+also accepted an optional block in the else branch of another optional
+block.  Neither a policy nor a binary module records which branch a block
+is in, so the rules of such a block, or those of its own else branch, are
+in effect whether or not the else branch around it applies.  The compilers
+now refuse such source.  It has to be rewritten without an optional block
+in an else branch, and a binary module that was compiled from it has to be
+recompiled from the rewritten source, repackaged and reinstalled: until
+then it keeps these rules.
 
 .SH EXAMPLE
 .nf
