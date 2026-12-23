@@ -96,12 +96,16 @@ static int semanage_direct_get_module_info(semanage_handle_t *sh,
 					   semanage_module_info_t **modinfo);
 
 /* A vendor HLL cache has a regular writable CIL but no writable HLL
- * or language file. Missing metadata alone does not identify a cache. */
+ * or language file. Missing metadata alone does not identify a cache.
+ * It is an orphan when no read-only root has the module any more; a root
+ * where that cannot be told fails the call, the module may still be there. */
 static int orphan_cil_cache(semanage_handle_t *sh,
 			    const semanage_module_info_t *modinfo)
 {
 	struct stat st;
 	char path[PATH_MAX];
+	unsigned int i;
+	int ret;
 
 	if (semanage_module_get_path(sh, modinfo, SEMANAGE_MODULE_PATH_LANG_EXT,
 				     path, sizeof(path)) < 0)
@@ -122,14 +126,11 @@ static int orphan_cil_cache(semanage_handle_t *sh,
 	}
 	if (errno != ENOENT)
 		return -1;
-	if (semanage_module_find_path(sh, modinfo,
-				      SEMANAGE_MODULE_PATH_LANG_EXT, path,
-				      sizeof(path)) < 0)
-		return -1;
-	if (lstat(path, &st) == 0)
-		return 0;
-	if (errno != ENOENT)
-		return -1;
+	for (i = 0; i < semanage_ro_root_count(); i++) {
+		ret = semanage_module_in_ro_root(sh, i, modinfo);
+		if (ret != 0)
+			return ret < 0 ? -1 : 0;
+	}
 	if (semanage_module_get_path(sh, modinfo, SEMANAGE_MODULE_PATH_CIL,
 				     path, sizeof(path)) < 0)
 		return -1;
