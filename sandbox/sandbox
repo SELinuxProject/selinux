@@ -244,10 +244,17 @@ def savefile(new, orig, X_ind):
                 raise OSError(_("not a regular file"))
             if os.path.samestat(st, dst_st):
                 raise OSError(_("the copy and the original are the same file"))
+            # The file keeps its permissions, see below, and the kernel
+            # leaves these bits on a file that a privileged user writes to:
+            # what the sandboxed program wrote would run with them.
+            if dst_st.st_mode & (stat.S_ISUID | stat.S_ISGID):
+                raise OSError(_("it is a set-user-ID or set-group-ID file"))
             dst.truncate(0)
             shutil.copyfileobj(src, dst)
             dst.flush()
-            os.fchmod(dst.fileno(), st.st_mode & 0o777)
+            # The file keeps its permissions. Those of the copy are whatever
+            # the sandboxed program made them, and the user was asked about
+            # the changes to the file, not about who may read or write it.
             os.utime(dst.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
 
 

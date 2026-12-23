@@ -49,6 +49,7 @@ test: seunshare
 	@$(PYTHON) tests/test_seunshare_tmpdir.py -v
 	@$(PYTHON) tests/test_copyfile.py -v
 	@$(PYTHON) tests/test_o_path.py -v
+	@$(PYTHON) tests/test_savefile.py -v
 
 clean:
 	-rm -f seunshare *.o *~

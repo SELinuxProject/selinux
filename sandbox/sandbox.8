@@ -37,6 +37,10 @@ If you have the
 package installed, you can use the \-X option and the \-M option.
 .B sandbox \-X
 allows you to run X applications within a sandbox.  These applications will start up their own X Server and create a temporary home directory and /tmp.  The default SELinux policy does not allow any capabilities or network access.  It also prevents all access to the users other processes and files.  Files specified on the command that are in the home directory or /tmp will be copied into the sandbox directories.
+.PP
+When the application has changed its copy of such a file,
+.B sandbox
+asks after the application has ended whether to save the changes. Saving replaces the content of the file and sets its modification time. The permissions of the file stay as they are, whatever the application did to those of its copy. A file that is set-user-ID or set-group-ID is not saved.
 
 If directories are specified with \-H or \-T the directory will have its context modified with chcon(1) unless a level is specified with \-l.  If the MLS/MCS security level is specified, the user is responsible to set the correct labels.
 .PP
