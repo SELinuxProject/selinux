@@ -45,6 +45,7 @@ install: all
 
 test:
 	@$(PYTHON) test_sandbox.py -v
+	@$(PYTHON) tests/test_o_path.py -v
 
 clean:
 	-rm -f seunshare *.o *~
