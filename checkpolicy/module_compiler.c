@@ -1325,6 +1325,18 @@ int begin_optional(int pass)
 {
 	avrule_block_t *block = NULL;
 	avrule_decl_t *decl;
+
+	/* A block is tied to the blocks around it by their requirements
+	 * alone, which end_avrule_block() copies into it.  An else branch
+	 * applies when the requirements of its first branch are not met,
+	 * which no requirement can say, and nothing else in a block or in
+	 * the module format records the branch that a block is in: the
+	 * block would be enabled, or its own else branch would, whether
+	 * or not this else branch applies. */
+	if (stack_top->in_else) {
+		yyerror("an optional block cannot be in the else branch of an optional block");
+		return -1;
+	}
 	if (pass == 1) {
 		/* allocate a new avrule block for this optional block */
 		if ((block = avrule_block_create()) == NULL ||

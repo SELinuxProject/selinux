@@ -92,11 +92,14 @@ void append_filename_trans(filename_trans_rule_t *filename_trans_rules);
 int begin_optional(int pass);
 int end_optional(int pass);
 
-/* ELSE blocks are similar to normal blocks with the following two
+/* ELSE blocks are similar to normal blocks with the following
  * limitations:
  *   - no declarations are allowed within else branches
  *   - no REQUIRES are allowed; the else branch inherits the parent's
  *     requirements
+ *   - no optional blocks are allowed within else branches: a block
+ *     cannot require that the requirements of the first branch are
+ *     not met
  */
 int begin_optional_else(int pass);
 
