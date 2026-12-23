@@ -35,7 +35,11 @@ cleans up has no effect.
 Alternate homedir to be used by the application. Homedir must be owned by the user
 .TP
 \fB\-t\ tmpdir
-Use alternate temporary directory to mount on /tmp. tmpdir must be owned by the user
+Use alternate temporary directory to mount on /tmp. tmpdir must be owned by the user.
+What is mounted is a copy of tmpdir, which is copied back when the application
+has ended. The copy is kept in a directory in /tmp that only root and the user
+can search, so that the mode which the application gives its /tmp does not
+open the copy to other users.
 .TP
 \fB\-r\ runuserdir
 Use alternate temporary directory to mount on XDG_RUNTIME_DIR (/run/user/$UID). runuserdir must be owned by the user

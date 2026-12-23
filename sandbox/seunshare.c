@@ -673,16 +673,51 @@ static int setfsuid_checked(uid_t old, uid_t new)
 }
 
 /**
+ * Give the calling user @perm on the directory @fd through an ACL entry for
+ * its UID rather than through the group, which may have other members who
+ * must not be able to read or populate the sandbox /tmp. The owner keeps
+ * all access, the group and others get none. Fails if the file system does
+ * not support ACLs instead of falling back to the group.
+ */
+static int set_user_acl(int fd, uid_t uid, unsigned int perm)
+{
+	/* u::rwx,u:<caller>:<perm>,g::---,m::<perm>,o::--- */
+	const __le16 rwx = htole16(ACL_READ | ACL_WRITE | ACL_EXECUTE);
+	const __le32 no_id = htole32(ACL_UNDEFINED_ID);
+	const struct {
+		struct posix_acl_xattr_header hdr;
+		struct posix_acl_xattr_entry ent[5];
+	} acl = {
+		.hdr = { htole32(POSIX_ACL_XATTR_VERSION) },
+		.ent = {
+			{ htole16(ACL_USER_OBJ), rwx, no_id },
+			{ htole16(ACL_USER), htole16(perm), htole32(uid) },
+			{ htole16(ACL_GROUP_OBJ), htole16(0), no_id },
+			{ htole16(ACL_MASK), htole16(perm), no_id },
+			{ htole16(ACL_OTHER), htole16(0), no_id },
+		},
+	};
+
+	return fsetxattr(fd, "system.posix_acl_access", &acl, sizeof(acl), 0);
+}
+
+/* The name of the runtime temporary directory in its parent directory. */
+#define TMPDIR_NAME "tmp"
+
+/**
  * Clean up runtime temporary directory.  Returns 0 if no problem was detected,
  * >0 if some error was detected, but errors here are treated as non-fatal and
  * left to tmpwatch to finish incomplete cleanup.
  * If @copy_content is set, the content is first copied back to the
  * user-specified directory, which must be passed pinned as @src_fd.
+ * @parent_fd is the pinned parent directory of @tmpdir: what is removed is
+ * removed in it, whatever its name in /tmp refers to by now.
  */
-static int cleanup_tmpdir(const char *tmpdir, int src_fd, struct passwd *pwd,
-			  int copy_content)
+static int cleanup_tmpdir(const char *tmpdir, int parent_fd, int src_fd,
+			  struct passwd *pwd, int copy_content)
 {
 	char **args;
+	char *parent;
 	int rc = 0;
 
 	/* rsync files back */
@@ -720,24 +755,35 @@ static int cleanup_tmpdir(const char *tmpdir, int src_fd, struct passwd *pwd,
 			_("unable to switch to user for removing files under tmp dir\n"));
 		return ++rc;
 	}
-	if (!rm_rf(AT_FDCWD, tmpdir, 0, false)) {
+	if (!rm_rf(parent_fd, TMPDIR_NAME, 0, false)) {
 		fprintf(stderr,
 			_("Failed to recursively remove directory %s\n"),
 			tmpdir);
 		rc++;
 	}
 
-	/* Then remove the tmpdir itself as root */
+	/* Then remove the tmpdir itself and its parent as root */
 	if (setfsuid_checked(pwd->pw_uid, 0) < 0) {
 		fprintf(stderr,
 			_("unable to switch back to root to delete tmpdir\n"));
 		return ++rc;
 	}
-	if (rmdir(tmpdir) < 0) {
+	if (unlinkat(parent_fd, TMPDIR_NAME, AT_REMOVEDIR) < 0) {
 		fprintf(stderr, _("Failed to remove directory %s: %m\n"),
 			tmpdir);
 		rc++;
 	}
+	parent = strndup(tmpdir, strlen(tmpdir) - strlen("/" TMPDIR_NAME));
+	if (!parent) {
+		fprintf(stderr, _("Out of memory\n"));
+		return ++rc;
+	}
+	if (rmdir(parent) < 0) {
+		fprintf(stderr, _("Failed to remove directory %s: %m\n"),
+			parent);
+		rc++;
+	}
+	free(parent);
 
 	return rc;
 err:
@@ -751,33 +797,25 @@ err:
  * process waits for it child to exit to attempt to remove the directory.  If
  * it fails to remove the directory, we will need to rely on tmpreaper/tmpwatch
  * to clean it up.
+ *
+ * The tmpdir is mounted in the sandbox and has the context of the sandbox.
+ * Root ownership keeps the application from changing its mode, unless root
+ * is the caller.  The tmpdir is therefore not put in /tmp itself, but in a
+ * directory of its own there, which is neither mounted in the sandbox nor
+ * given its context, and which only root and the caller can search: the mode
+ * of the tmpdir then does not decide who reaches it.  That directory is
+ * returned pinned as @parent_fd, for cleanup_tmpdir().
  */
 static char *create_tmpdir(const char *src, struct stat *src_st,
-			   struct stat *out_st, struct passwd *pwd,
-			   const char *execcon)
+			   struct stat *out_st, int *parent_fd,
+			   struct passwd *pwd, const char *execcon)
 {
-	char *tmpdir = NULL;
+	char *parent = NULL, *tmpdir = NULL;
 	char **cmd = NULL;
-	int fd_t = -1, fd_s = -1;
+	int fd_p = -1, fd_t = -1, fd_s = -1;
 	struct stat tmp_st;
 	char *con = NULL;
-	bool created = false;
-	/* u::rwx,u:<caller>:rwx,g::---,m::rwx,o::--- */
-	const __le16 rwx = htole16(ACL_READ | ACL_WRITE | ACL_EXECUTE);
-	const __le32 no_id = htole32(ACL_UNDEFINED_ID);
-	const struct {
-		struct posix_acl_xattr_header hdr;
-		struct posix_acl_xattr_entry ent[5];
-	} acl = {
-		.hdr = { htole32(POSIX_ACL_XATTR_VERSION) },
-		.ent = {
-			{ htole16(ACL_USER_OBJ), rwx, no_id },
-			{ htole16(ACL_USER), rwx, htole32(pwd->pw_uid) },
-			{ htole16(ACL_GROUP_OBJ), htole16(0), no_id },
-			{ htole16(ACL_MASK), rwx, no_id },
-			{ htole16(ACL_OTHER), htole16(0), no_id },
-		},
-	};
+	bool created_parent = false, created = false;
 
 	/* get selinux context of source directory */
 	if (execcon) {
@@ -807,13 +845,49 @@ static char *create_tmpdir(const char *src, struct stat *src_st,
 	 * not used: it comes from the name service and need not be a single
 	 * path component.
 	 */
-	if (asprintf(&tmpdir, "/tmp/.sandbox-%u-XXXXXX",
+	if (asprintf(&parent, "/tmp/.sandbox-%u-XXXXXX",
 		     (unsigned int)pwd->pw_uid) == -1) {
+		fprintf(stderr, _("Out of memory\n"));
+		parent = NULL;
+		goto err;
+	}
+	if (mkdtemp(parent) == NULL) {
+		fprintf(stderr, _("Failed to create temporary directory: %s\n"),
+			strerror(errno));
+		goto err;
+	}
+
+	created_parent = true;
+
+	if (asprintf(&tmpdir, "%s/" TMPDIR_NAME, parent) == -1) {
 		fprintf(stderr, _("Out of memory\n"));
 		tmpdir = NULL;
 		goto err;
 	}
-	if (mkdtemp(tmpdir) == NULL) {
+
+	/* both directories must be owned by root:user */
+	fd_p = pin_dir(parent, &tmp_st);
+	if (fd_p < 0)
+		goto err;
+
+	if (check_owner_uid(0, parent, &tmp_st) < 0)
+		goto err;
+
+	if (check_owner_gid(getgid(), parent, &tmp_st) < 0)
+		goto err;
+
+	/*
+	 * The calling user only gets through the parent directory: what it
+	 * holds is created and removed by root. With the ACL, the mode is
+	 * 0710, and the group bits are the ACL mask, not the group's access.
+	 */
+	if (set_user_acl(fd_p, pwd->pw_uid, ACL_EXECUTE) == -1) {
+		fprintf(stderr, _("Unable to set ACL on %s: %s\n"), parent,
+			strerror(errno));
+		goto err;
+	}
+
+	if (mkdirat(fd_p, TMPDIR_NAME, 0700) == -1) {
 		fprintf(stderr, _("Failed to create temporary directory: %s\n"),
 			strerror(errno));
 		goto err;
@@ -821,10 +895,12 @@ static char *create_tmpdir(const char *src, struct stat *src_st,
 
 	created = true;
 
-	/* temporary directory must be owned by root:user */
-	fd_t = pin_dir(tmpdir, out_st);
-	if (fd_t < 0)
+	fd_t = openat(fd_p, TMPDIR_NAME,
+		      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd_t < 0 || fstat(fd_t, out_st) == -1) {
+		fprintf(stderr, _("Failed to open %s: %m\n"), tmpdir);
 		goto err;
+	}
 
 	if (check_owner_uid(0, tmpdir, out_st) < 0)
 		goto err;
@@ -832,14 +908,8 @@ static char *create_tmpdir(const char *src, struct stat *src_st,
 	if (check_owner_gid(getgid(), tmpdir, out_st) < 0)
 		goto err;
 
-	/*
-	 * Give the calling user access through an ACL entry for its UID
-	 * rather than through the group, which may have other members who
-	 * must not be able to read or populate the sandbox /tmp. Fail if
-	 * /tmp does not support ACLs instead of falling back to the group.
-	 */
-	if (fsetxattr(fd_t, "system.posix_acl_access", &acl, sizeof(acl), 0) ==
-	    -1) {
+	if (set_user_acl(fd_t, pwd->pw_uid,
+			 ACL_READ | ACL_WRITE | ACL_EXECUTE) == -1) {
 		fprintf(stderr, _("Unable to set ACL on %s: %s\n"), tmpdir,
 			strerror(errno));
 		goto err;
@@ -885,26 +955,33 @@ static char *create_tmpdir(const char *src, struct stat *src_st,
 	if (spawn_command(cmd, pwd->pw_uid, -1) != 0) {
 		fprintf(stderr,
 			_("Failed to populate runtime temporary directory\n"));
-		cleanup_tmpdir(tmpdir, -1, pwd, 0);
-		created = false;
+		cleanup_tmpdir(tmpdir, fd_p, -1, pwd, 0);
+		created_parent = false;
 		goto err;
 	}
 
+	*parent_fd = fd_p;
+	fd_p = -1;
 	goto good;
 err:
-	if (created) {
+	if (created_parent) {
 		/*
-		 * Best-effort removal of still-empty tmpdir.
+		 * Best-effort removal of the still-empty directories.
 		 * We do not use setfsuid_checked() here
 		 * because the fsuid is indeterminate on
 		 * some error paths.
 		 */
 		(void)setfsuid(0);
-		(void)rmdir(tmpdir);
+		if (created)
+			(void)unlinkat(fd_p, TMPDIR_NAME, AT_REMOVEDIR);
+		(void)rmdir(parent);
 	}
 	free(tmpdir);
 	tmpdir = NULL;
 good:
+	free(parent);
+	if (fd_p >= 0)
+		close(fd_p);
 	if (fd_t >= 0)
 		close(fd_t);
 	if (fd_s >= 0)
@@ -961,6 +1038,7 @@ struct sandbox_args {
 	const struct stat *st_homedir;
 	const struct stat *st_tmpdir_r;
 	const struct stat *st_runuserdir_s;
+	int fd_tmpdir_p;
 	const char *wayland_display;
 	const char *pipewire_socket;
 	const char *execcon;
@@ -1003,6 +1081,14 @@ static int sandbox_init(void *arg)
 	int fd_tmpdir_r = -1, fd_tmp = -1, fd_var_tmp = -1;
 	struct stat sb;
 	pid_t cmd_pid = -1;
+
+	/*
+	 * The parent of tmpdir_r is for the cleanup, which is not done here.
+	 * Do not hold it open in a process that the command may be able to
+	 * look at.
+	 */
+	if (args->fd_tmpdir_p >= 0)
+		close(args->fd_tmpdir_p);
 
 	/*
 	 * PID 1 of the new namespace. The handlers of seunshare are not for
@@ -1324,6 +1410,7 @@ int main(int argc, char **argv)
 
 	int fd;
 	int fd_tmpdir_s = -1;
+	int fd_tmpdir_p = -1; /* parent directory of tmpdir_r */
 	struct sandbox_args args;
 	char *stack;
 
@@ -1484,7 +1571,7 @@ int main(int argc, char **argv)
 	/* create runtime tmpdir */
 	if (tmpdir_s) {
 		tmpdir_r = create_tmpdir(tmpdir_s, &st_tmpdir_s, &st_tmpdir_r,
-					 pwd, execcon);
+					 &fd_tmpdir_p, pwd, execcon);
 		if (!tmpdir_r) {
 			fprintf(stderr,
 				_("Failed to create runtime temporary directory\n"));
@@ -1501,6 +1588,7 @@ int main(int argc, char **argv)
 	args.st_homedir = &st_homedir;
 	args.st_tmpdir_r = &st_tmpdir_r;
 	args.st_runuserdir_s = &st_runuserdir_s;
+	args.fd_tmpdir_p = fd_tmpdir_p;
 	args.wayland_display = wayland_display;
 	args.pipewire_socket = pipewire_socket;
 	args.execcon = execcon;
@@ -1554,14 +1642,16 @@ int main(int argc, char **argv)
 			execcon);
 
 	if (tmpdir_r)
-		cleanup_tmpdir(tmpdir_r, fd_tmpdir_s, pwd, 1);
+		cleanup_tmpdir(tmpdir_r, fd_tmpdir_p, fd_tmpdir_s, pwd, 1);
 	goto out;
 
 err:
 	/* No command has run to its end: there is nothing to copy back. */
 	if (tmpdir_r)
-		cleanup_tmpdir(tmpdir_r, fd_tmpdir_s, pwd, 0);
+		cleanup_tmpdir(tmpdir_r, fd_tmpdir_p, fd_tmpdir_s, pwd, 0);
 out:
+	if (fd_tmpdir_p >= 0)
+		close(fd_tmpdir_p);
 	if (fd_tmpdir_s >= 0)
 		close(fd_tmpdir_s);
 	free(tmpdir_r);
