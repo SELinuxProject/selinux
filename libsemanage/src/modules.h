@@ -111,6 +111,16 @@ int semanage_module_find_path(semanage_handle_t *sh,
 			      size_t len);
 
 /*
+ * Tell whether the ro-store-root modules root @idx has the module: its
+ * directory there holds a language or an HLL file.
+ *
+ * Returns 1 if it has, 0 if it has no such directory or one with neither
+ * file, which is at most a CIL cache, and -1 if that could not be told.
+ */
+int semanage_module_in_ro_root(semanage_handle_t *sh, unsigned int idx,
+			       const semanage_module_info_t *modinfo);
+
+/*
  * Look for the disabled file of the module in the writable, unless @ro_only
  * is set, and in any ro-store-root modules root.
  *

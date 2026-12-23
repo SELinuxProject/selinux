@@ -609,6 +609,48 @@ int semanage_module_find_path(semanage_handle_t *sh,
 					  modinfo, type, path, len);
 }
 
+int semanage_module_in_ro_root(semanage_handle_t *sh, unsigned int idx,
+			       const semanage_module_info_t *modinfo)
+{
+	static const enum semanage_module_path_type files[] = {
+		SEMANAGE_MODULE_PATH_LANG_EXT,
+		SEMANAGE_MODULE_PATH_HLL,
+	};
+	const char *root = semanage_ro_active_path(idx, SEMANAGE_MODULES);
+	char path[PATH_MAX];
+	struct stat st;
+	size_t i;
+
+	if (semanage_module_build_path(sh, root, modinfo,
+				       SEMANAGE_MODULE_PATH_NAME, path,
+				       sizeof(path)) != 0)
+		return -1;
+	if (lstat(path, &st) < 0) {
+		if (errno == ENOENT)
+			return 0;
+		goto err;
+	}
+	/* A link that leads nowhere is not the same as no module. */
+	if (stat(path, &st) < 0)
+		goto err;
+
+	for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		if (semanage_module_build_path(sh, root, modinfo, files[i],
+					       path, sizeof(path)) != 0)
+			return -1;
+		if (lstat(path, &st) == 0)
+			return 1;
+		if (errno != ENOENT)
+			goto err;
+	}
+	return 0;
+
+err:
+	ERR(sh, "Unable to access module %s at priority %u in %s.",
+	    modinfo->name, modinfo->priority, root);
+	return -1;
+}
+
 /*
  * Unlike semanage_module_find_path(), tell a disabled file that does not exist
  * from one that might: a module must not be enabled because the file that
