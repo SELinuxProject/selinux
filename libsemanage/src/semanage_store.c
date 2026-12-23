@@ -1039,10 +1039,11 @@ int semanage_copy_file(semanage_handle_t *sh, const char *src, const char *dst,
 		retval = -1;
 	}
 
-	if (!retval && rename(tmp, dst) == -1)
-		return -1;
-
-	semanage_setfiles(sh, dst);
+	if (!retval) {
+		if (rename(tmp, dst) == -1)
+			return -1;
+		semanage_setfiles(sh, dst);
+	}
 out:
 	errno = errsv;
 	return retval;
