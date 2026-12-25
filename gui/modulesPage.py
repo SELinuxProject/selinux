@@ -106,7 +106,8 @@ class modulesPage(semanagePage):
             l = fd.readlines()
             fd.close()
             for i in l:
-                priority, module, kind = i.decode('utf-8').split()
+                # a disabled module carries one more field, "disabled"
+                priority, module, kind = i.decode('utf-8').split()[:3]
                 if not (self.match(module, filter) or self.match(priority, filter)):
                     continue
                 iter = self.store.append()
