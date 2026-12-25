@@ -384,43 +384,69 @@ static uint64_t exclude_non_seclabel_mounts(void)
 	return nfile * 1.05;
 }
 
+/*
+ * Returns the path whose specfile entries the digest of the directory
+ * @pathname has to cover. This is the path looked up by restorecon_sb(),
+ * i.e. @pathname without the alternate rootpath if one is set. Returns NULL
+ * if @pathname is not located in the alternate rootpath.
+ */
+static const char *digest_lookup_path(const char *pathname)
+{
+	if (!rootpath)
+		return pathname;
+
+	if (strncmp(rootpath, pathname, rootpathlen) != 0)
+		return NULL;
+
+	pathname += rootpathlen;
+
+	/* An empty path is actually the root dir of the alt root. */
+	return pathname[0] == '\0' ? "/" : pathname;
+}
+
 /* Called by selinux_restorecon_xattr(3) to build a linked list of entries. */
 static int add_xattr_entry(const char *directory, bool delete_nonmatch,
 			   bool delete_all)
 {
 	char *sha1_buf = NULL;
-	size_t i, digest_len = 0;
+	size_t i;
 	int rc;
 	enum digest_result digest_result;
 	bool match;
 	struct dir_xattr *new_entry;
-	uint8_t *xattr_digest = NULL;
-	uint8_t *calculated_digest = NULL;
+	uint8_t xattr_digest[SHA1_HASH_SIZE];
+	uint8_t calculated_digest[SHA1_HASH_SIZE];
+	const char *lookup_path;
 
 	if (!directory) {
 		errno = EINVAL;
 		return -1;
 	}
 
-	match = selabel_get_digests_all_partial_matches(fc_sehandle, directory,
-							&calculated_digest,
-							&xattr_digest,
-							&digest_len);
-
-	if (!xattr_digest || !digest_len) {
-		free(calculated_digest);
-		return 1;
+	lookup_path = digest_lookup_path(directory);
+	if (!lookup_path) {
+		selinux_log(SELINUX_ERROR,
+			    "%s is not located in alt_rootpath %s\n", directory,
+			    rootpath);
+		errno = EINVAL;
+		return -1;
 	}
+
+	/* The digest is stored on the directory but covers the lookup path. */
+	if (getxattr(directory, RESTORECON_PARTIAL_MATCH_DIGEST, xattr_digest,
+		     SHA1_HASH_SIZE) != SHA1_HASH_SIZE)
+		return 1;
+
+	match = selabel_hash_all_partial_matches(fc_sehandle, lookup_path,
+						 calculated_digest) &&
+		memcmp(xattr_digest, calculated_digest, SHA1_HASH_SIZE) == 0;
 
 	/* Convert entry to a hex encoded string. */
-	sha1_buf = malloc(digest_len * 2 + 1);
-	if (!sha1_buf) {
-		free(xattr_digest);
-		free(calculated_digest);
+	sha1_buf = malloc(SHA1_HASH_SIZE * 2 + 1);
+	if (!sha1_buf)
 		goto oom;
-	}
 
-	for (i = 0; i < digest_len; i++)
+	for (i = 0; i < SHA1_HASH_SIZE; i++)
 		sprintf((&sha1_buf[i * 2]), "%02x", xattr_digest[i]);
 
 	digest_result = match ? MATCH : NOMATCH;
@@ -436,8 +462,6 @@ static int add_xattr_entry(const char *directory, bool delete_nonmatch,
 			digest_result = ERROR;
 		}
 	}
-	free(xattr_digest);
-	free(calculated_digest);
 
 	/* Now add entries to link list. */
 	new_entry = malloc(sizeof(struct dir_xattr));
@@ -939,35 +963,33 @@ static bool check_context_match_for_dir(const char *pathname,
 					uint8_t digest_out[SHA1_HASH_SIZE],
 					bool *have_digest, bool *stale_digest)
 {
-	bool status;
-	size_t digest_len = 0;
-	uint8_t *read_digest = NULL;
-	uint8_t *calculated_digest = NULL;
+	uint8_t read_digest[SHA1_HASH_SIZE];
+	const char *lookup_path;
+	bool have_read;
 
 	*have_digest = false;
 	*stale_digest = false;
 
-	/* status = true if digests match, false otherwise. */
-	status = selabel_get_digests_all_partial_matches(fc_sehandle, pathname,
-							 &calculated_digest,
-							 &read_digest,
-							 &digest_len);
-	if (status)
-		goto free;
+	/* restorecon_sb() reports a path outside of the alternate rootpath. */
+	lookup_path = digest_lookup_path(pathname);
+	if (!lookup_path)
+		return false;
 
-	*stale_digest = read_digest != NULL;
+	/* The digest is stored on the directory but covers the lookup path. */
+	have_read = getxattr(pathname, RESTORECON_PARTIAL_MATCH_DIGEST,
+			     read_digest, SHA1_HASH_SIZE) == SHA1_HASH_SIZE;
 
 	/* Save digest of all matched contexts for the current directory. */
-	if (calculated_digest) {
-		assert(digest_len == SHA1_HASH_SIZE);
-		memcpy(digest_out, calculated_digest, SHA1_HASH_SIZE);
+	if (selabel_hash_all_partial_matches(fc_sehandle, lookup_path,
+					     digest_out)) {
+		if (have_read &&
+		    memcmp(read_digest, digest_out, SHA1_HASH_SIZE) == 0)
+			return true;
 		*have_digest = true;
 	}
 
-free:
-	free(calculated_digest);
-	free(read_digest);
-	return status;
+	*stale_digest = have_read;
+	return false;
 }
 
 struct walk_level {

@@ -80,6 +80,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-raw-context-to-color
 	./test-digest-none
 	./test-digest-rule-order
+	./test-restorecon-alt-rootpath
 
 clean:
 	rm -f test-context-level
@@ -122,6 +123,7 @@ clean:
 	rm -f test-raw-context-to-color
 	rm -f test-digest-none
 	rm -f test-digest-rule-order
+	rm -f test-restorecon-alt-rootpath
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -276,3 +278,8 @@ test-digest-none: test_digest_none.c ../src/libselinux.a
 test: test-digest-rule-order
 test-digest-rule-order: test_digest_rule_order.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
+
+ALT_ROOTPATH_WRAPS = $(ERROR_WRAPS) getxattr fsetxattr fremovexattr statfs statfs64 fstatfs fstatfs64
+test: test-restorecon-alt-rootpath
+test-restorecon-alt-rootpath: test_restorecon_alt_rootpath.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ALT_ROOTPATH_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread

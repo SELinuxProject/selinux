@@ -49,3 +49,4 @@ test-restorecon-digest
 /test-raw-context-to-color
 /test-digest-none
 /test-digest-rule-order
+/test-restorecon-alt-rootpath
