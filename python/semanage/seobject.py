@@ -144,7 +144,13 @@ try:
 
             self.log_list = []
             self.log_change_list = []
+
+    def encode_nv_string(name, value):
+        return audit.audit_encode_nv_string(name, value, 0)
 except (OSError, ImportError):
+    def encode_nv_string(name, value):
+        return '%s="%s"' % (name, value)
+
     class logger:
 
         def __init__(self):
@@ -2413,7 +2419,7 @@ class fcontextRecords(semanageRecords):
             print(_("Equivalence class for %s already exists, modifying instead") % target)
             self.equiv[target] = substitute
             self.equal_ind = True
-            self.mylog.log_change("resrc=fcontext op=modify-equal %s %s" % (audit.audit_encode_nv_string("sglob", target, 0), audit.audit_encode_nv_string("tglob", substitute, 0)))
+            self.mylog.log_change("resrc=fcontext op=modify-equal %s %s" % (encode_nv_string("sglob", target), encode_nv_string("tglob", substitute)))
             self.commit()
             return
 
@@ -2424,7 +2430,7 @@ class fcontextRecords(semanageRecords):
                 if i.startswith(target + "/"):
                     raise ValueError(_("File spec %s conflicts with equivalency rule '%s %s'") % (target, i, fdict[i]))
 
-        self.mylog.log_change("resrc=fcontext op=add-equal %s %s" % (audit.audit_encode_nv_string("sglob", target, 0), audit.audit_encode_nv_string("tglob", substitute, 0)))
+        self.mylog.log_change("resrc=fcontext op=add-equal %s %s" % (encode_nv_string("sglob", target), encode_nv_string("tglob", substitute)))
 
         self.equiv[target] = substitute
         self.equal_ind = True
@@ -2437,7 +2443,7 @@ class fcontextRecords(semanageRecords):
         self.equiv[target] = substitute
         self.equal_ind = True
 
-        self.mylog.log_change("resrc=fcontext op=modify-equal %s %s" % (audit.audit_encode_nv_string("sglob", target, 0), audit.audit_encode_nv_string("tglob", substitute, 0)))
+        self.mylog.log_change("resrc=fcontext op=modify-equal %s %s" % (encode_nv_string("sglob", target), encode_nv_string("tglob", substitute)))
 
         self.commit()
 
@@ -2530,7 +2536,7 @@ class fcontextRecords(semanageRecords):
         if not seuser:
             seuser = "system_u"
 
-        self.mylog.log_change("resrc=fcontext op=add %s ftype=%s tcontext=%s:%s:%s:%s" % (audit.audit_encode_nv_string("tglob", target, 0), ftype_to_audit[ftype], seuser, "object_r", type, serange))
+        self.mylog.log_change("resrc=fcontext op=add %s ftype=%s tcontext=%s:%s:%s:%s" % (encode_nv_string("tglob", target), ftype_to_audit[ftype], seuser, "object_r", type, serange))
 
     def add(self, target, type, ftype="", serange="", seuser="system_u"):
         self.begin()
@@ -2623,7 +2629,7 @@ class fcontextRecords(semanageRecords):
         if not seuser:
             seuser = "system_u"
 
-        self.mylog.log_change("resrc=fcontext op=modify %s ftype=%s tcontext=%s:%s:%s:%s" % (audit.audit_encode_nv_string("tglob", target, 0), ftype_to_audit[ftype], seuser, "object_r", setype, serange))
+        self.mylog.log_change("resrc=fcontext op=modify %s ftype=%s tcontext=%s:%s:%s:%s" % (encode_nv_string("tglob", target), ftype_to_audit[ftype], seuser, "object_r", setype, serange))
 
     def modify(self, target, setype, ftype, serange, seuser):
         self.begin()
@@ -2650,7 +2656,7 @@ class fcontextRecords(semanageRecords):
                 raise ValueError(_("Could not delete the file context %s") % target)
             semanage_fcontext_key_free(k)
 
-            self.mylog.log_change("resrc=fcontext op=delete %s ftype=%s" % (audit.audit_encode_nv_string("tglob", target, 0), ftype_to_audit[file_type_str_to_option[ftype_str]]))
+            self.mylog.log_change("resrc=fcontext op=delete %s ftype=%s" % (encode_nv_string("tglob", target), ftype_to_audit[file_type_str_to_option[ftype_str]]))
 
         self.equiv = {}
         self.equal_ind = True
@@ -2661,7 +2667,7 @@ class fcontextRecords(semanageRecords):
             self.equiv.pop(target)
             self.equal_ind = True
 
-            self.mylog.log_change("resrc=fcontext op=delete-equal %s" % (audit.audit_encode_nv_string("tglob", target, 0)))
+            self.mylog.log_change("resrc=fcontext op=delete-equal %s" % (encode_nv_string("tglob", target)))
 
             return
 
@@ -2687,7 +2693,7 @@ class fcontextRecords(semanageRecords):
 
         semanage_fcontext_key_free(k)
 
-        self.mylog.log_change("resrc=fcontext op=delete %s ftype=%s" % (audit.audit_encode_nv_string("tglob", target, 0), ftype_to_audit[ftype]))
+        self.mylog.log_change("resrc=fcontext op=delete %s ftype=%s" % (encode_nv_string("tglob", target), ftype_to_audit[ftype]))
 
     def delete(self, target, ftype):
         self.begin()
