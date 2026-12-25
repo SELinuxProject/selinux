@@ -37,3 +37,4 @@ test-restorecon-digest
 /test-label-read-error
 /test-default-lookup-error
 /test-label-cmp
+/test-literal-order

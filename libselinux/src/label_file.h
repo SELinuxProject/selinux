@@ -103,6 +103,7 @@ struct literal_spec {
 	struct selabel_lookup_rec lr; /* contexts for lookup result */
 	char *regex_str; /* original regular expression string for diagnostics */
 	char *literal_match; /* simplified string from regular expression */
+	uint32_t order; /* Position in source file (higher means added later) */
 	uint16_t prefix_len; /* length of fixed path prefix, i.e. length of the literal match */
 	uint8_t inputno; /* Input number of source file */
 	uint8_t file_kind; /* file type */
@@ -380,6 +381,14 @@ static inline int compare_literal_spec(const void *p1, const void *p2)
 
 	/* Order by input number (higher number means added later, means higher priority) */
 	ret = spaceship_cmp(l1->inputno, l2->inputno);
+	if (ret)
+		return -ret;
+
+	/*
+	 * Order by position within the input (later means higher priority),
+	 * like regex specs, which are matched in reverse input order.
+	 */
+	ret = spaceship_cmp(l1->order, l2->order);
 	return -ret;
 }
 
@@ -831,6 +840,7 @@ static int insert_spec(const struct selabel_handle *rec,
 			.regex_str = regex,
 			.prefix_len = prefix_len,
 			.literal_match = literal_regex,
+			.order = lineno,
 			.inputno = inputno,
 			.file_kind = file_kind,
 			.any_matches = false,
