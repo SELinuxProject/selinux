@@ -74,6 +74,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-avc-netlink-handover
 	./test-digest-none
 	./test-digest-rule-order
+	./test-restorecon-alt-rootpath
 	./test-restorecon-foreign-proc
 	./test-avc-open-setenforce
 	./test-context-check-failure
@@ -121,6 +122,7 @@ clean:
 	rm -f test-avc-netlink-handover
 	rm -f test-digest-none
 	rm -f test-digest-rule-order
+	rm -f test-restorecon-alt-rootpath
 	rm -f test-restorecon-foreign-proc
 	rm -f test-compare-order
 	rm -f test-validate-lifetime
@@ -261,6 +263,11 @@ test-digest-none: test_digest_none.c ../src/libselinux.a
 test: test-digest-rule-order
 test-digest-rule-order: test_digest_rule_order.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
+
+ALT_ROOTPATH_WRAPS = $(ERROR_WRAPS) getxattr fsetxattr fremovexattr statfs statfs64 fstatfs fstatfs64
+test: test-restorecon-alt-rootpath
+test-restorecon-alt-rootpath: test_restorecon_alt_rootpath.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ALT_ROOTPATH_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-avc-open-setenforce
 test-avc-open-setenforce: test_avc_open_setenforce.c ../src/libselinux.a
