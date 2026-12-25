@@ -63,6 +63,7 @@ clean:
 	rm -f regression/test_cil_empty_allowx
 	rm -f regression/test_cil_permissionx_range
 	rm -f regression/test_netifcon_order
+	rm -f regression/test_cil_hashtab_failure
 	rm -f $(policies)
 	rm -f policies/test-downgrade/policy.hi policies/test-downgrade/policy.lo
 
@@ -113,4 +114,15 @@ regression/test_netifcon_order: regression/test_netifcon_order.c $(LIBSEPOL)
 test-netifcon-order: regression/test_netifcon_order
 	./regression/test_netifcon_order
 
-.PHONY: all policies clean test test-conditional-count test-conditional-order test-cil-context-cats test-cil-empty-allowx test-cil-permissionx-range test-netifcon-order
+regression/test_cil_hashtab_failure: regression/test_cil_hashtab_failure.c $(LIBSEPOL)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< -Wl,--wrap=hashtab_create $(LIBSEPOL)
+
+test-cil-hashtab-failure: regression/test_cil_hashtab_failure
+	./regression/test_cil_hashtab_failure
+
+# With link time optimization the calls inside libsepol.a are not wrapped.
+ifeq (,$(findstring -flto,$(CFLAGS) $(LDFLAGS)))
+test: test-cil-hashtab-failure
+endif
+
+.PHONY: all policies clean test test-conditional-count test-conditional-order test-cil-context-cats test-cil-empty-allowx test-cil-permissionx-range test-netifcon-order test-cil-hashtab-failure

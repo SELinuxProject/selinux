@@ -5,3 +5,4 @@ libsepol-tests
 /regression/test_cil_empty_allowx
 /regression/test_cil_permissionx_range
 /regression/test_netifcon_order
+/regression/test_cil_hashtab_failure
