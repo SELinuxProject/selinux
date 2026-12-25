@@ -43,6 +43,7 @@ clean distclean:
 	rm -f test-port-legacy-range
 	rm -f test-hll-filter
 	rm -f test-ro-store-commit-num
+	rm -f test-genhomedircon-ignoredirs
 	rm -f test-check-ext-changes
 	rm -f test-activedb-flush
 	rm -f test-setfiles-link
@@ -81,6 +82,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-verify-kernel
 	./test-verify-linked
 	./test-ro-store-commit-num
+	./test-genhomedircon-ignoredirs
 	./test-check-ext-changes
 	./test-activedb-flush
 	./test-active-modules-error
@@ -137,6 +139,10 @@ test-check-ext-changes: regression/test_check_ext_changes.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: test-activedb-flush
+
+test: test-genhomedircon-ignoredirs
+test-genhomedircon-ignoredirs: regression/test_genhomedircon_ignoredirs.c ../src/genhomedircon.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(LDLIBS)
 test-activedb-flush: regression/test_activedb_flush.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
