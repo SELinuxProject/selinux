@@ -469,6 +469,7 @@ void cil_db_init(struct cil_db **db)
 	(*db)->qualified_names = CIL_FALSE;
 	(*db)->target_platform = SEPOL_TARGET_SELINUX;
 	(*db)->policy_version = POLICYDB_VERSION_MAX;
+	(*db)->genfs_wildcard = CIL_FALSE;
 }
 
 static void cil_declared_strings_list_destroy(struct cil_list **strings)

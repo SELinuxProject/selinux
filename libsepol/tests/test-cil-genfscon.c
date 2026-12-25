@@ -276,6 +276,80 @@ static void test_cil_genfscon_conflict_report(void)
 					     "genfscon.cil:1\n");
 }
 
+/* The proc entries of the policy in their order, separated by spaces */
+static void genfs_names(const sepol_policydb_t *pdb, char *names, size_t size)
+{
+	const ocontext_t *c;
+
+	names[0] = '\0';
+	for (c = pdb->p.genfs->head; c; c = c->next) {
+		if (strcmp(c->u.name, "/") == 0 || strcmp(c->u.name, "/*") == 0)
+			continue;
+		if (names[0])
+			strncat(names, " ", size - strlen(names) - 1);
+		strncat(names, c->u.name, size - strlen(names) - 1);
+	}
+}
+
+/*
+ * With genfs_seclabel_wildcard the first of the patterns of one length that
+ * matches a path gives the label: a pattern is stored before the patterns
+ * of its length that match all that it matches and more, in whatever order
+ * the rules are written.
+ */
+static void test_cil_genfscon_wildcard_order(void)
+{
+	static const struct {
+		const char *paths[4];
+		const char *order;
+	} cases[] = {
+		{ { "/usb/xhci", "/usb/?hci" }, "/usb/xhci* /usb/?hci*" },
+		{ { "/a/b?", "/a/bc" }, "/a/bc* /a/b?*" },
+		{ { "/a/?*", "/a/b?", "/a/bc", "/a/**" },
+		  "/a/bc* /a/b?* /a/?** /a/***" },
+		/* the '*' that is added counts: "/ab" is within "/a*" */
+		{ { "/a*", "/ab" }, "/ab* /a**" },
+		{ { "/a*b", "/ab*", "/abb" }, "/abb* /ab** /a*b*" },
+		{ { "/?b?d", "/ab?d", "/abcd", "/a??d" },
+		  "/abcd* /ab?d* /?b?d* /a??d*" },
+		/* other lengths are not compared: the longest is tried first */
+		{ { "/usb/?hci/", "/usb/xhci" }, "/usb/?hci/* /usb/xhci*" },
+	};
+	char rules[512], names[128];
+	sepol_policydb_t *pdb;
+	size_t i, j, n, first;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		for (n = 0; n < 4 && cases[i].paths[n]; n++)
+			;
+		/* every rule comes first once */
+		for (first = 0; first < n; first++) {
+			strcpy(rules, "(policycap genfs_seclabel_wildcard)\n");
+			for (j = 0; j < n; j++) {
+				snprintf(rules + strlen(rules),
+					 sizeof(rules) - strlen(rules),
+					 "(genfscon proc \"%s\" " SYSCTL_T
+					 ")\n",
+					 cases[i].paths[(first + j) % n]);
+			}
+			pdb = compile_genfscon(rules, 0);
+			CU_ASSERT_PTR_NOT_NULL_FATAL(pdb);
+			genfs_names(pdb, names, sizeof(names));
+			CU_ASSERT_STRING_EQUAL(names, cases[i].order);
+			sepol_policydb_free(pdb);
+		}
+	}
+
+	/* Without the capability the paths are no patterns: as before */
+	pdb = compile_genfscon("(genfscon proc \"/usb/xhci\" " SYSCTL_T ")\n"
+			       "(genfscon proc \"/usb/?hci\" " SYSCTL_T ")\n",
+			       0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(pdb);
+	genfs_names(pdb, names, sizeof(names));
+	CU_ASSERT_STRING_EQUAL(names, "/usb/?hci /usb/xhci");
+	sepol_policydb_free(pdb);
+}
+
 int cil_genfscon_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "cil_genfscon_file_types",
@@ -295,6 +369,11 @@ int cil_genfscon_add_tests(CU_pSuite suite)
 	}
 	if (NULL == CU_add_test(suite, "cil_genfscon_any_file_type",
 				test_cil_genfscon_any_file_type)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "cil_genfscon_wildcard_order",
+				test_cil_genfscon_wildcard_order)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}

@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #include <sepol/policydb/conditional.h>
+#include <sepol/policydb/polcaps.h>
 #include <sepol/errcodes.h>
 
 #include "cil_internal.h"
@@ -357,6 +358,69 @@ int cil_post_genfscon_compare(const void *a, const void *b)
 	}
 
 	return rc;
+}
+
+/*
+ * With the genfs_seclabel_wildcard policy capability the paths are patterns,
+ * each with a '*' added at its end, and of the entries of a file system
+ * whose patterns have the same length the first one that matches is used.
+ * A pattern must therefore be ordered before every pattern of its length
+ * that matches a superset of its names. Such a superset never has more
+ * literal characters; with as many literal characters it never has more
+ * '?', and with as many '?' as well it never has fewer '*', where wildcards
+ * that are not separated by a literal character count as one '*' at most,
+ * the added one included.
+ */
+static int cil_post_genfscon_wildcard_compare(const void *a, const void *b)
+{
+	const struct cil_genfscon *genfscons[2] = {
+		*(struct cil_genfscon **)a, *(struct cil_genfscon **)b
+	};
+	size_t literals[2] = { 0, 0 };
+	size_t questions[2] = { 0, 0 };
+	size_t stars[2] = { 0, 0 };
+	const char *p;
+	int i, in_star;
+	int rc;
+
+	rc = strcmp(genfscons[0]->fs_str, genfscons[1]->fs_str);
+	if (rc)
+		return rc;
+
+	for (i = 0; i < 2; i++) {
+		in_star = 0;
+		for (p = genfscons[i]->path_str; *p; p++) {
+			if (*p == '?') {
+				questions[i]++;
+			} else if (*p == '*') {
+				stars[i] += !in_star;
+				in_star = 1;
+			} else {
+				literals[i]++;
+				in_star = 0;
+			}
+		}
+		/* the '*' that is added at the end */
+		stars[i] += !in_star;
+	}
+
+	/* order by decreasing number of literal characters */
+	rc = spaceship_cmp(literals[0], literals[1]);
+	if (rc)
+		return -rc;
+
+	/* order by decreasing number of '?' */
+	rc = spaceship_cmp(questions[0], questions[1]);
+	if (rc)
+		return -rc;
+
+	/* order by increasing number of '*' */
+	rc = spaceship_cmp(stars[0], stars[1]);
+	if (rc)
+		return rc;
+
+	/* the same path: the same numbers */
+	return cil_post_genfscon_compare(a, b);
 }
 
 int cil_post_netifcon_compare(const void *a, const void *b)
@@ -763,6 +827,12 @@ static int __cil_post_db_count_helper(struct cil_tree_node *node,
 		}
 		break;
 	}
+	case CIL_POLICYCAP:
+		if (sepol_polcap_getnum(DATUM(node->data)->fqn) ==
+		    POLICYDB_CAP_GENFS_SECLABEL_WILDCARD) {
+			db->genfs_wildcard = CIL_TRUE;
+		}
+		break;
 	case CIL_NETIFCON:
 		db->netifcon->count++;
 		break;
@@ -2622,10 +2692,12 @@ static int __cil_post_process_genfscon_rules(struct cil_db *db)
 	int rc;
 	enum cil_log_level log_level = cil_get_log_level();
 
-	rc = __cil_post_process_context_rules(sort, cil_post_genfscon_compare,
-					      cil_post_genfscon_context_compare,
-					      db, CIL_GENFSCON,
-					      CIL_KEY_GENFSCON);
+	rc = __cil_post_process_context_rules(
+		sort,
+		db->genfs_wildcard ? cil_post_genfscon_wildcard_compare :
+				     cil_post_genfscon_compare,
+		cil_post_genfscon_context_compare, db, CIL_GENFSCON,
+		CIL_KEY_GENFSCON);
 	if (rc != SEPOL_OK) {
 		return rc;
 	}
@@ -2675,6 +2747,8 @@ static int __cil_post_process_genfscon_rules(struct cil_db *db)
 static int cil_post_db(struct cil_db *db)
 {
 	int rc = SEPOL_ERR;
+
+	db->genfs_wildcard = CIL_FALSE;
 
 	rc = cil_tree_walk(db->ast->root, __cil_post_db_count_helper, NULL,
 			   NULL, db);
