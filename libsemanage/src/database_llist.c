@@ -46,6 +46,7 @@ int dbase_llist_cache_prepend(semanage_handle_t *handle, dbase_llist_t *dbase,
 
 	entry->prev = NULL;
 	entry->next = dbase->cache;
+	entry->modified = 0;
 
 	/* Link */
 	if (dbase->cache != NULL)
@@ -145,6 +146,7 @@ int dbase_llist_add(semanage_handle_t *handle, dbase_llist_t *dbase,
 	if (dbase_llist_cache_prepend(handle, dbase, data) < 0)
 		goto err;
 
+	dbase->cache->modified = 1;
 	dbase->modified = 1;
 	return STATUS_SUCCESS;
 
@@ -171,6 +173,7 @@ int dbase_llist_set(semanage_handle_t *handle, dbase_llist_t *dbase,
 			goto err;
 		dbase->rtable->free(entry->data);
 		entry->data = replacement;
+		entry->modified = 1;
 	}
 
 	dbase->modified = 1;
@@ -194,11 +197,13 @@ int dbase_llist_modify(semanage_handle_t *handle, dbase_llist_t *dbase,
 	if (status == STATUS_NODATA) {
 		if (dbase_llist_cache_prepend(handle, dbase, data) < 0)
 			goto err;
+		dbase->cache->modified = 1;
 	} else {
 		if (dbase->rtable->clone(handle, data, &replacement) < 0)
 			goto err;
 		dbase->rtable->free(entry->data);
 		entry->data = replacement;
+		entry->modified = 1;
 	}
 
 	dbase->modified = 1;

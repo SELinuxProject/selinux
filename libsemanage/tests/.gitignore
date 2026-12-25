@@ -25,3 +25,4 @@ test-genhomedircon-default-root
 /test-ro-store-commit-num
 /test-genhomedircon-ignoredirs
 /test-check-ext-changes
+/test-activedb-flush

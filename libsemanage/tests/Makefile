@@ -45,6 +45,7 @@ clean distclean:
 	rm -f test-ro-store-commit-num
 	rm -f test-genhomedircon-ignoredirs
 	rm -f test-check-ext-changes
+	rm -f test-activedb-flush
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid
 	./$(EXECUTABLE)
@@ -73,6 +74,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-ro-store-commit-num
 	./test-genhomedircon-ignoredirs
 	./test-check-ext-changes
+	./test-activedb-flush
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -118,6 +120,10 @@ test-genhomedircon-libuser: regression/test_genhomedircon_libuser.c ../src/genho
 
 test: test-check-ext-changes
 test-check-ext-changes: regression/test_check_ext_changes.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-activedb-flush
+test-activedb-flush: regression/test_activedb_flush.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: test-genhomedircon-ignoredirs
