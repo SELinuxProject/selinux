@@ -40,6 +40,7 @@ clean distclean:
 	rm -f test-verify-linked
 	rm -f test-genhomedircon-shells
 	rm -f test-genhomedircon-libuser
+	rm -f test-genhomedircon-slashes
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid
 	./$(EXECUTABLE)
@@ -63,6 +64,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-verify-linked
 	./test-genhomedircon-shells
 	./test-genhomedircon-libuser
+	./test-genhomedircon-slashes
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -101,6 +103,11 @@ test-genhomedircon-shells: regression/test_genhomedircon_shells.c ../src/genhome
 test: test-genhomedircon-libuser
 test-genhomedircon-libuser: regression/test_genhomedircon_libuser.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< ../src/libsemanage.a -Wl,--wrap=fopen -Wl,--wrap=stat $(LDLIBS)
+
+test: test-genhomedircon-slashes
+SLASHES_WRAPS = semanage_findval sepol_context_check getpwent setpwent endpwent getpwnam_r fopen stat semanage_fcontext_iterate
+test-genhomedircon-slashes: regression/test_genhomedircon_slashes.c ../src/genhomedircon.c ../src/path_subs.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/path_subs.c ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(SLASHES_WRAPS)) $(LDLIBS)
 
 test-ro-store-policydb: regression/test_ro_store_policydb.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)

@@ -20,3 +20,4 @@ test-genhomedircon-default-root
 /test-verify-linked
 /test-genhomedircon-shells
 /test-genhomedircon-libuser
+/test-genhomedircon-slashes

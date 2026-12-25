@@ -199,6 +199,25 @@ static int ignore(const char *homedir)
 	return 0;
 }
 
+/* Remove repeated and trailing slashes from a home directory path in
+ * place.  libselinux does the same to every path it looks up, so a file
+ * context entry generated from a path that still has them never matches. */
+static void normalize_homedir(char *path)
+{
+	char *src = path, *dst = path;
+
+	while (*src) {
+		*dst++ = *src;
+		if (*src++ == '/') {
+			while (*src == '/')
+				src++;
+		}
+	}
+	if (dst > path + 1 && dst[-1] == '/')
+		dst--;
+	*dst = '\0';
+}
+
 /* Turn the canonical home directory of a user, in place, into the home
  * root that holds it, without trailing slashes, which a rule target may
  * add.  Returns false if the home is not an absolute path or its root
@@ -662,8 +681,12 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 
 	*out = NULL;
 
+	/* As for the homes of passwd entries below, the root directory
+	 * is never used as a home root. */
 	path = semanage_findval(PATH_ETC_USERADD, "HOME", "=");
-	if (path && *path) {
+	if (path)
+		normalize_homedir(path);
+	if (path && *path && strcmp(path, "/") != 0) {
 		if (semanage_list_push(&homedir_list, path))
 			goto fail;
 	}
@@ -706,7 +729,10 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 			}
 		}
 
-		if (*tmpl && semanage_list_push(&homedir_list, tmpl))
+		if (*tmpl)
+			normalize_homedir(tmpl);
+		if (*tmpl && strcmp(tmpl, "/") != 0 &&
+		    semanage_list_push(&homedir_list, tmpl))
 			goto fail;
 	}
 	free(path);
@@ -783,15 +809,12 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 			continue;
 		if (!semanage_list_find(shells, pwbuf->pw_shell))
 			continue;
+		normalize_homedir(pwbuf->pw_dir);
 		if (pwbuf->pw_dir[0] != '/' || !is_fc_safe(pwbuf->pw_dir)) {
 			WARN(s->h_semanage,
 			     "user %s has an invalid home directory, ignoring",
 			     pwbuf->pw_name);
 			continue;
-		}
-		int len = strlen(pwbuf->pw_dir) - 1;
-		for (; len > 0 && pwbuf->pw_dir[len] == '/'; len--) {
-			pwbuf->pw_dir[len] = '\0';
 		}
 		if (strcmp(pwbuf->pw_dir, "/") == 0)
 			continue;
@@ -814,10 +837,7 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 			if (canonical) {
 				free(path);
 				path = canonical;
-				len = strlen(path) - 1;
-				for (; len > 0 && path[len] == '/'; len--) {
-					path[len] = '\0';
-				}
+				normalize_homedir(path);
 				if (path[0] != '/' ||
 				    semanage_str_count(path, '/') <= 1 ||
 				    ignore(path)) {
@@ -1533,10 +1553,7 @@ retry:
 		goto cleanup;
 	}
 
-	int len = strlen(pwent->pw_dir) - 1;
-	for (; len > 0 && pwent->pw_dir[len] == '/'; len--) {
-		pwent->pw_dir[len] = '\0';
-	}
+	normalize_homedir(pwent->pw_dir);
 
 	if (pwent->pw_dir[0] != '/' || !is_fc_safe(pwent->pw_dir)) {
 		/* an empty (or otherwise relative) home directory would
@@ -1564,7 +1581,7 @@ retry:
 		goto cleanup;
 	}
 
-	len = snprintf(uid, sizeof(uid), "%u", pwent->pw_uid);
+	int len = snprintf(uid, sizeof(uid), "%u", pwent->pw_uid);
 	if (len < 0 || len >= (int)sizeof(uid)) {
 		goto cleanup;
 	}
