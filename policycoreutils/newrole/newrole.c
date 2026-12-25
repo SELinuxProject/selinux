@@ -1018,6 +1018,9 @@ static int parse_command_line_arguments(int argc, char **argv, char *ttyn,
 				if (fgetfilecon(STDIN_FILENO, &tty_con) >= 0) {
 					if (selinux_check_securetty_context(
 						    tty_con) < 0) {
+						send_audit_message(0,
+								   old_context,
+								   NULL, ttyn);
 						fprintf(stderr,
 							_("Error: you are not allowed to change levels on a non secure terminal \n"));
 						freecon(tty_con);
@@ -1025,6 +1028,8 @@ static int parse_command_line_arguments(int argc, char **argv, char *ttyn,
 					}
 					freecon(tty_con);
 				} else if (enforcing) {
+					send_audit_message(0, old_context, NULL,
+							   ttyn);
 					fprintf(stderr,
 						_("Error: could not determine the security context of the terminal, not allowed to change levels\n"));
 					return -1;
