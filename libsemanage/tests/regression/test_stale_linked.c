@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <semanage/semanage.h>
 
@@ -283,10 +284,25 @@ int main(void)
 {
 	unsigned int cases = 0;
 
-	/* With and without a read-only store root; remove or disable. */
+	/*
+	 * With and without a read-only store root; remove or disable.
+	 * libsemanage works out the paths of the store once in a process, so
+	 * each case, which has a root of its own, runs in its own process.
+	 */
 	for (int layered = 0; layered < 2; layered++) {
 		for (int disable = 0; disable < 2; disable++) {
-			run_case(layered, disable);
+			int status;
+			pid_t pid;
+
+			fflush(NULL);
+			pid = fork();
+			assert(pid >= 0);
+			if (pid == 0) {
+				run_case(layered, disable);
+				exit(0);
+			}
+			assert(waitpid(pid, &status, 0) == pid);
+			assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 			cases++;
 		}
 	}
