@@ -35,6 +35,7 @@ test:
 	@$(PYTHON) test-permissive-store.py
 	@$(PYTHON) test-login-import.py
 	@$(PYTHON) test-boolean-import.py
+	@$(PYTHON) test-boolean-store.py
 	@$(PYTHON) test-port-zero.py
 	@$(PYTHON) test-semanage.py -a
 clean:
