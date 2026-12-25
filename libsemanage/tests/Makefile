@@ -53,6 +53,7 @@ clean distclean:
 	rm -f test-check-ext-changes
 	rm -f test-activedb-flush
 	rm -f test-genhomedircon-login-defs
+	rm -f test-record-read-error
 	rm -f test-setfiles-link
 	rm -f test-refresh-cil-checksum
 	rm -f test-genhomedircon-group
@@ -97,6 +98,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-check-ext-changes
 	./test-activedb-flush
 	./test-genhomedircon-login-defs
+	./test-record-read-error
 	./test-active-modules-error
 	./test-commit-last-module
 	./test-port-legacy-range
@@ -226,6 +228,10 @@ PYTHON ?= python3
 .PHONY: test-python-module-buffer test-python-module-strings test-python-compare
 test-python-module-buffer:
 	$(PYTHON) regression/test_module_buffer.py
+
+test: test-record-read-error
+test-record-read-error: regression/test_record_read_error.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test-python-module-strings:
 	$(PYTHON) regression/test_module_strings.py

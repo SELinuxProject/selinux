@@ -27,6 +27,7 @@ test-genhomedircon-default-root
 /test-check-ext-changes
 /test-activedb-flush
 /test-genhomedircon-login-defs
+/test-record-read-error
 /test-port-legacy-range
 /test-setfiles-link
 /test-refresh-cil-checksum
