@@ -861,6 +861,11 @@ def handleImport(args):
         importHelper(deleteCommands)
         trans.finish()
         trans.start()
+        # The policy has the default values of the booleans only now
+        # that the removal of their customizations is committed. A
+        # boolean record among the commands overrides what is set here.
+        if seobject.booleanRecords.reset_pending:
+            seobject.booleanRecords(args).reset_deleted()
 
     importHelper(commands)
     trans.finish()
