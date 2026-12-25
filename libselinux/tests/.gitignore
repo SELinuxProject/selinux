@@ -53,3 +53,4 @@ test-restorecon-digest
 /test-restorecon-foreign-proc
 /test-avc-open-setenforce
 /test-context-check-failure
+/test-restorecon-xattr-symlink

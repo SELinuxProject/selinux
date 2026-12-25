@@ -84,8 +84,10 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-restorecon-foreign-proc
 	./test-avc-open-setenforce
 	./test-context-check-failure
+	./test-restorecon-xattr-symlink
 
 clean:
+	rm -f test-restorecon-xattr-symlink
 	rm -f test-avc-open-setenforce
 	rm -f test-context-check-failure
 	rm -f test-context-level
@@ -285,7 +287,7 @@ test: test-digest-rule-order
 test-digest-rule-order: test_digest_rule_order.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
 
-ALT_ROOTPATH_WRAPS = $(ERROR_WRAPS) getxattr fsetxattr fremovexattr statfs statfs64 fstatfs fstatfs64
+ALT_ROOTPATH_WRAPS = $(ERROR_WRAPS) getxattr fgetxattr fsetxattr fremovexattr statfs statfs64 fstatfs fstatfs64
 test: test-restorecon-alt-rootpath
 test-restorecon-alt-rootpath: test_restorecon_alt_rootpath.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ALT_ROOTPATH_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -293,6 +295,11 @@ test-restorecon-alt-rootpath: test_restorecon_alt_rootpath.c ../src/libselinux.a
 test: test-avc-open-setenforce
 test-avc-open-setenforce: test_avc_open_setenforce.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=security_getenforce,--wrap=security_compute_av_flags_raw $(PCRE_LDLIBS) -ldl -pthread
+
+XATTR_WRAPS = getxattr fgetxattr removexattr fremovexattr statfs statfs64
+test: test-restorecon-xattr-symlink
+test-restorecon-xattr-symlink: test_restorecon_xattr_symlink.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(XATTR_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-context-check-failure
 test-context-check-failure: test_context_check_failure.c ../src/libselinux.a

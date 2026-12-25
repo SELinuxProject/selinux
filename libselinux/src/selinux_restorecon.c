@@ -410,8 +410,13 @@ static const char *digest_lookup_path(const char *pathname)
 	return pathname[0] == '\0' ? "/" : pathname;
 }
 
-/* Called by selinux_restorecon_xattr(3) to build a linked list of entries. */
-static int add_xattr_entry(const char *directory, bool delete_nonmatch,
+/*
+ * Called by selinux_restorecon_xattr(3) to build a linked list of entries.
+ * The digest is read and removed through @fd, which the caller opened on
+ * @directory without following symlinks, as the path may have been replaced
+ * since and name another directory by now.
+ */
+static int add_xattr_entry(int fd, const char *directory, bool delete_nonmatch,
 			   bool delete_all)
 {
 	char *sha1_buf = NULL;
@@ -439,8 +444,8 @@ static int add_xattr_entry(const char *directory, bool delete_nonmatch,
 	}
 
 	/* The digest is stored on the directory but covers the lookup path. */
-	if (getxattr(directory, RESTORECON_PARTIAL_MATCH_DIGEST, xattr_digest,
-		     SHA1_HASH_SIZE) != SHA1_HASH_SIZE)
+	if (fgetxattr(fd, RESTORECON_PARTIAL_MATCH_DIGEST, xattr_digest,
+		      SHA1_HASH_SIZE) != SHA1_HASH_SIZE)
 		return 1;
 
 	match = selabel_hash_all_partial_matches(fc_sehandle, lookup_path,
@@ -459,7 +464,7 @@ static int add_xattr_entry(const char *directory, bool delete_nonmatch,
 
 	if ((delete_nonmatch && !match) || delete_all) {
 		digest_result = match ? DELETED_MATCH : DELETED_NOMATCH;
-		rc = removexattr(directory, RESTORECON_PARTIAL_MATCH_DIGEST);
+		rc = fremovexattr(fd, RESTORECON_PARTIAL_MATCH_DIGEST);
 		if (rc) {
 			selinux_log(
 				SELINUX_ERROR,
@@ -2167,6 +2172,29 @@ int selinux_restorecon_set_alt_rootpath(const char *alt_rootpath)
 	return 0;
 }
 
+/*
+ * Open the directory @path for selinux_restorecon_xattr(3) without following
+ * a symlink in any component, as selinux_restorecon(3) does for the tree it
+ * walks, so that a path replaced since it was examined cannot lead elsewhere.
+ * Fails with ENOTDIR if @path is not a directory.
+ */
+static int open_dir_nofollow(const char *path)
+{
+	struct stat sb;
+	int fd, rdfd, saved_errno;
+
+	fd = safe_open(path, &sb);
+	if (fd < 0)
+		return -1;
+
+	/* f*xattr(2) cannot be used with O_PATH descriptors. */
+	rdfd = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	saved_errno = errno;
+	close(fd);
+	errno = saved_errno;
+	return rdfd;
+}
+
 /* selinux_restorecon_xattr(3)
  * Find RESTORECON_PARTIAL_MATCH_DIGEST entries.
  */
@@ -2188,7 +2216,7 @@ int selinux_restorecon_xattr(const char *pathname, unsigned int xattr_flags,
 				true :
 				false;
 
-	int rc, fts_flags;
+	int rc, fd, fts_flags, saved_errno;
 	struct stat sb;
 	struct statfs sfsb;
 	struct dir_xattr *current, *next;
@@ -2213,13 +2241,26 @@ int selinux_restorecon_xattr(const char *pathname, unsigned int xattr_flags,
 	dir_xattr_list = NULL;
 	dir_xattr_last = NULL;
 
-	if (lstat(pathname, &sb) < 0) {
+	/*
+	 * As in selinux_restorecon(3), no symlink in pathname is followed, so
+	 * that every digest read or removed belongs to the tree it names.
+	 */
+	fd = safe_open(pathname, &sb);
+	if (fd < 0) {
 		if (errno == ENOENT)
 			return 0;
 
-		selinux_log(SELINUX_ERROR, "lstat(%s) failed: %m\n", pathname);
+		if (errno == ELOOP)
+			selinux_log(
+				SELINUX_ERROR,
+				"%s: an intermediate path component is a symbolic link (not followed)\n",
+				pathname);
+		else
+			selinux_log(SELINUX_ERROR, "open(%s) failed: %m\n",
+				    pathname);
 		return -1;
 	}
+	close(fd);
 
 	if (!recurse) {
 		if (statfs(pathname, &sfsb) == 0) {
@@ -2231,7 +2272,21 @@ int selinux_restorecon_xattr(const char *pathname, unsigned int xattr_flags,
 		if (check_excluded(pathname))
 			return 0;
 
-		rc = add_xattr_entry(pathname, delete_nonmatch, delete_all);
+		fd = open_dir_nofollow(pathname);
+		if (fd < 0) {
+			/* Only directories carry a digest. */
+			if (errno == ENOENT || errno == ENOTDIR)
+				return 0;
+
+			selinux_log(SELINUX_ERROR, "Could not open %s: %m.\n",
+				    pathname);
+			return -1;
+		}
+
+		rc = add_xattr_entry(fd, pathname, delete_nonmatch, delete_all);
+		saved_errno = errno;
+		close(fd);
+		errno = saved_errno;
 
 		if (!rc && dir_xattr_list)
 			*xattr_list = &dir_xattr_list;
@@ -2266,8 +2321,28 @@ int selinux_restorecon_xattr(const char *pathname, unsigned int xattr_flags,
 				continue;
 			}
 
-			rc = add_xattr_entry(ftsent->fts_path, delete_nonmatch,
-					     delete_all);
+			/*
+			 * fts(3) walks by path, and the owner of a directory
+			 * can replace it with a symlink after fts has listed
+			 * it. Do not touch or descend into anything that
+			 * cannot be opened as a directory without following
+			 * symlinks.
+			 */
+			fd = open_dir_nofollow(ftsent->fts_path);
+			if (fd < 0) {
+				if (errno != ENOENT)
+					selinux_log(SELINUX_ERROR,
+						    "Could not open %s: %m.\n",
+						    ftsent->fts_path);
+				fts_set(fts, ftsent, FTS_SKIP);
+				continue;
+			}
+
+			rc = add_xattr_entry(fd, ftsent->fts_path,
+					     delete_nonmatch, delete_all);
+			saved_errno = errno;
+			close(fd);
+			errno = saved_errno;
 			if (rc == 1)
 				continue;
 			else if (rc == -1)
