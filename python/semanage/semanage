@@ -852,10 +852,18 @@ def handleImport(args):
     commands = []
     # separate commands for deletion from the rest so they can be
     # applied in a separate transaction
+    commandParser = createCommandParser(importing=True)
     for l in sys.stdin.readlines():
         if len(l.strip()) == 0:
             continue
+        deletion = False
         if "-d" in l or "-D" in l:
+            # The text can also be a part of a name or of a path, as in
+            # '/srv/pg-data(/.*)?': only the parsed command tells whether
+            # it is the option (-d is --disable for a module).
+            cmd = commandParser.parse_args(mkargv(l))
+            deletion = cmd.action in ("delete", "deleteall") or getattr(cmd, "action_disable", None)
+        if deletion:
             deleteCommands.append(l)
         else:
             commands.append(l)
