@@ -395,13 +395,13 @@ class ImportDeletionsTests(unittest.TestCase):
             "login -m -s test_u alice\n"
             "login -m -r 's0' alice\n"
             "port -m -t test_data_t -p tcp 8089\n"
-            "port -m -t test_data_t -r 's0:c0' -p tcp 8089\n"
+            "port -m -r 's0:c0' -p tcp 8089\n"
             "ibpkey -m -t test_data_t -x fe80:: 0x10\n"
-            "ibpkey -m -t test_data_t -r 's0:c0' -x fe80:: 0x10\n"
+            "ibpkey -m -r 's0:c0' -x fe80:: 0x10\n"
             "ibendport -m -t test_data_t -z mlx5_0 2\n"
-            "ibendport -m -t test_data_t -r 's0:c0' -z mlx5_0 2\n"
+            "ibendport -m -r 's0:c0' -z mlx5_0 2\n"
             "node -m -M 255.255.255.0 -p ipv4 -t test_data_t 10.0.0.0\n"
-            "node -m -M 255.255.255.0 -p ipv4 -t test_data_t -r 's0:c0' 10.0.0.0\n"
+            "node -m -M 255.255.255.0 -p ipv4 -r 's0:c0' 10.0.0.0\n"
             "interface -m -t test_t -r 's0:c0' eth9\n"
             "interface -m -t test_data_t eth9\n"
             "fcontext -m -f a -t test_t -r 's0:c0' '/opt(/.*)?'\n"
@@ -420,7 +420,7 @@ class ImportDeletionsTests(unittest.TestCase):
         # A record that is added by an import can be modified by it
         self.do_import(
             "port -a -t test_t -r 's0' -p tcp 8090\n"
-            "port -m -t test_t -r 's0:c0' -p tcp 8090\n", lambda: None)
+            "port -m -r 's0:c0' -p tcp 8090\n", lambda: None)
         self.assertEqual(seobject.portRecords().customized(),
                          ["-a -t test_t -r 's0:c0' -p tcp 8090"])
 
