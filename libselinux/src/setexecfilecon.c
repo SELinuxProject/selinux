@@ -13,15 +13,21 @@ int setexecfilecon(const char *filename, const char *fallback_type)
 	if (is_selinux_enabled() < 1)
 		return 0;
 
-	rc = getcon(&mycon);
+	/*
+	 * Use raw contexts throughout: they are only compared with each
+	 * other and handed back to the kernel. Translated contexts are
+	 * not canonical, since each translation request may independently
+	 * fall back to the raw context.
+	 */
+	rc = getcon_raw(&mycon);
 	if (rc < 0)
 		goto out;
 
-	rc = getfilecon(filename, &fcon);
+	rc = getfilecon_raw(filename, &fcon);
 	if (rc < 0)
 		goto out;
 
-	rc = security_compute_create(
+	rc = security_compute_create_raw(
 		mycon, fcon, string_to_security_class("process"), &newcon);
 	if (rc < 0)
 		goto out;
@@ -40,7 +46,7 @@ int setexecfilecon(const char *filename, const char *fallback_type)
 			goto out;
 	}
 
-	rc = setexeccon(newcon);
+	rc = setexeccon_raw(newcon);
 out:
 
 	if (rc < 0 && security_getenforce() == 0)

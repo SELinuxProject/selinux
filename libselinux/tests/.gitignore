@@ -50,6 +50,7 @@ test-restorecon-digest
 /test-avc-open-setenforce
 /test-context-check-failure
 /test-restorecon-xattr-symlink
+/test-setexecfilecon
 /test-label-init-failure
 /test-compare-order
 /test-validate-lifetime
