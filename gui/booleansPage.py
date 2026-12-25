@@ -107,7 +107,6 @@ class booleansPage:
 
         self.revertButton = xml.get_object("booleanRevertButton")
         self.revertButton.set_sensitive(self.local)
-        self.revertButton.connect("clicked", self.on_revert_clicked)
         listStore = Gtk.ListStore(GObject.TYPE_STRING)
         cell = Gtk.CellRendererText()
 
@@ -231,13 +230,6 @@ class booleansPage:
         rc, out = getstatusoutput(setsebool)
         if rc != 0:
             self.error(out)
-        self.load(self.filter)
-        self.ready()
-
-    def on_revert_clicked(self, button):
-        self.wait()
-        setsebool = "semanage boolean --deleteall"
-        getstatusoutput(setsebool)
         self.load(self.filter)
         self.ready()
 
