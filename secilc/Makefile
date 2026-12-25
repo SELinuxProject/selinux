@@ -44,6 +44,7 @@ test: $(SECILC) $(SECILCHECK)
 	$(CHECKPOLICY) -b -C -M -o opt-actual.cil opt-actual.bin >/dev/null
 	$(DIFF) test/opt-expected.cil opt-actual.cil
 	sh ./test/test_pipe_input.sh
+	CHECKPOLICY="$(CHECKPOLICY)" sh ./test/test_expanded_attribute.sh
 
 $(SECIL2CONF): $(SECIL2CONF_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
