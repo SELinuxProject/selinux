@@ -251,6 +251,18 @@ class BooleanImportTests(unittest.TestCase):
         self.assertEqual(self.customized(), {"test_on": 0})
         self.assertEqual([values["test_on"] for values in seen], [0, 0])
 
+    def test_import_fails(self):
+        # The customization that the import has removed is there again
+        self.customize("test_off", "on")
+        with mock.patch.object(sys, "stderr", io.StringIO()) as stderr, \
+                self.assertRaises(SystemExit) as cm:
+            self.do_import("boolean -D\nboolean -m -1 test_other\nboolean -m -1 nosuch_bool\n")
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("restoring the local customizations", stderr.getvalue())
+        self.assertEqual(self.customized(), {"test_off": 1})
+        self.assertEqual(self.active("test_off"), 1)
+        self.assertDefault("test_other")
+
     def test_import_other(self):
         self.customize("test_off", "on")
         self.do_import("boolean -D\nboolean -m -1 test_other\n")
