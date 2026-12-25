@@ -22,6 +22,7 @@ classes and algorithms for the generation of SELinux policy.
 """
 
 import itertools
+import os
 import textwrap
 
 import selinux.audit2why as audit2why
@@ -85,6 +86,8 @@ class PolicyGenerator:
         self.dontaudit = False
         self.xperms = False
 
+        self.write_hint = True
+        self.policy_path = None
         self.policy = None
         self.domains = None
         self.gen_cil = False
@@ -137,6 +140,18 @@ class PolicyGenerator:
             self.comment_start = ';'
         else:
             self.comment_start = '#'
+
+    def set_policy_path(self, path):
+        """Set the binary policy file that the access vectors were
+        analyzed against. The hints on types that the source type can
+        already write to are looked up in the same file. None, the
+        default, means the loaded or installed policy.
+        """
+        self.policy_path = path
+        self.policy = None
+        # The analysis has read the policy by now. A regular file can
+        # be opened a second time; a pipe is empty or would block.
+        self.write_hint = not path or os.path.isfile(path)
 
     def __set_module_style(self):
         if self.ifgen:
@@ -207,15 +222,20 @@ class PolicyGenerator:
                 rule.comment += "\n%s" % self.comment_start
                 rule.comment += "\tPossible cause is the source %s and target %s are different." % reason
 
-        if ( setools and
+        if ( setools and self.write_hint and
              av.type == audit2why.TERULE and
              "write" in av.perms and
              ( "dir" in av.obj_class or "open" in av.perms )):
             try:
                 if not self.policy:
-                    self.policy = setools.SELinuxPolicy()
+                    # One attempt only: no hint unless the policy and
+                    # its domains can be read.
+                    self.write_hint = False
+                    policy = setools.SELinuxPolicy(self.policy_path)
                     self.domains = set(str(t) for t in
-                                       self.policy.lookup_typeattr("domain").expand())
+                                       policy.lookup_typeattr("domain").expand())
+                    self.policy = policy
+                    self.write_hint = True
                 q = setools.TERuleQuery(self.policy,
                                         ruletype=[setools.TERuletype.allow],
                                         source=av.src_type,
@@ -230,7 +250,11 @@ class PolicyGenerator:
                     rule.comment += "\n%s!!!! The source type '%s' can write to a '%s' of the following type:\n%s %s\n" % (self.comment_start, av.src_type, av.obj_class, self.comment_start, ", ".join(types))
                 elif len(types) >= 1:
                     rule.comment += "\n%s!!!! The source type '%s' can write to a '%s' of the following types:\n%s %s\n" % (self.comment_start, av.src_type, av.obj_class, self.comment_start, ", ".join(types))
-            except setools.exception.SEToolsException:
+            except (setools.exception.SEToolsException, RuntimeError,
+                    OSError, UnicodeError):
+                # No policy to open (RuntimeError), one that cannot be
+                # read, or a name that setools cannot decode: the rule
+                # goes without the hint.
                 pass
 
         self.module.children.append(rule)
