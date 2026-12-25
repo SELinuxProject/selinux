@@ -172,6 +172,37 @@ static void test_cil_genfscon_file_types(void)
 }
 
 /*
+ * A rule keeps its file type where it is copied: in a macro that is called,
+ * a block that is inherited, an in-statement and a tunableif.
+ */
+static void test_cil_genfscon_copied(void)
+{
+	static const char *const rules[] = {
+		"(macro m () (genfscon proc /sys dir " SYSCTL_T "))\n"
+		"(call m)\n",
+		"(block b (blockabstract b)\n"
+		" (genfscon proc /sys dir " SYSCTL_T "))\n"
+		"(block c (blockinherit b))\n",
+		"(block b)\n"
+		"(in b (genfscon proc /sys dir " SYSCTL_T "))\n",
+		"(tunable t true)\n"
+		"(tunableif t (true (genfscon proc /sys dir " SYSCTL_T ")))\n",
+	};
+	sepol_policydb_t *pdb;
+	size_t i;
+
+	for (i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+		pdb = compile_genfscon(rules[i], 0);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(pdb);
+		CU_ASSERT_EQUAL(genfs_count(pdb), 1);
+		CU_ASSERT_STRING_EQUAL(genfs_type(pdb, "/sys", "dir"),
+				       "sysctl_t");
+		CU_ASSERT_STRING_EQUAL(genfs_type(pdb, "/sys", NULL), "");
+		sepol_policydb_free(pdb);
+	}
+}
+
+/*
  * Rules for the same path and file type are duplicates: reduced to one with
  * multiple declarations allowed and equal contexts, a conflict otherwise.
  */
@@ -249,6 +280,11 @@ int cil_genfscon_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "cil_genfscon_file_types",
 				test_cil_genfscon_file_types)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "cil_genfscon_copied",
+				test_cil_genfscon_copied)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
