@@ -33,6 +33,7 @@ install: all
 
 test:
 	@$(PYTHON) test-permissive-store.py
+	@$(PYTHON) test-import-audit.py
 	@$(PYTHON) test-login-import.py
 	@$(PYTHON) test-boolean-import.py
 	@$(PYTHON) test-boolean-delete.py

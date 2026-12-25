@@ -180,6 +180,8 @@ except (OSError, ImportError):
             for l in self.log_list:
                 syslog.syslog(syslog.LOG_INFO, message + l)
 
+            self.log_list = []
+
 
 class nulllogger:
 
@@ -242,6 +244,7 @@ def untranslate(trans, prepend=1):
 
 class semanageRecords:
     transaction = False
+    transaction_log = None
     handle = None
     store = None
     args = None
@@ -266,6 +269,10 @@ class semanageRecords:
             sepolicy.load_store_policy(self.store)
             selinux.selinux_set_policy_root("%s%s" % (selinux.selinux_path(), self.store))
             self.mylog = nulllogger()
+
+        if semanageRecords.transaction:
+            # finish() commits the transaction and writes its records
+            self.mylog = semanageRecords.transaction_log
 
     def set_reload(self, load):
         self.noreload = not load
@@ -314,6 +321,7 @@ class semanageRecords:
             raise ValueError(_("Semanage transaction already in progress"))
         self.begin()
         semanageRecords.transaction = True
+        semanageRecords.transaction_log = self.mylog
 
     def begin(self):
         if semanageRecords.transaction:
