@@ -3533,9 +3533,13 @@ void semanage_setfiles(semanage_handle_t *sh, const char *path)
 	selinux_set_callback(SELINUX_CB_LOG, cb);
 
 	/* Fix the user and role portions of the context, ignore errors
-	 * since this is not a critical operation */
+	 * since this is not a critical operation. A directory on the way to
+	 * the store or to the policy can be a symbolic link, which libselinux
+	 * follows only if it is asked to. The file is then labeled as
+	 * restorecon labels it, by the path of the place where it is. */
 	selinux_restorecon(path, SELINUX_RESTORECON_SET_SPECFILE_CTX |
-					 SELINUX_RESTORECON_IGNORE_NOENTRY);
+					 SELINUX_RESTORECON_IGNORE_NOENTRY |
+					 SELINUX_RESTORECON_REALPATH);
 	/* restore log_logging */
 	selinux_set_callback(SELINUX_CB_LOG, cb_orig);
 	/* Make sure "path" is owned by root */

@@ -29,3 +29,4 @@ test-genhomedircon-default-root
 /test-genhomedircon-login-defs
 /test-record-read-error
 /test-port-legacy-range
+/test-setfiles-link
