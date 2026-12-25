@@ -1916,6 +1916,67 @@ static int add_cache_from_raw(domain_t *domain, char *raw, char *trans)
 	return rc;
 }
 
+/*
+ * Compare two raw levels by value.  Return 1 if they are the same level,
+ * 0 if they are different levels and -1 if either is not a raw level.
+ */
+static int same_level(const char *raw1, const char *raw2)
+{
+	unsigned int saved_maxbit = maxbit;
+	mls_level_t *l1, *l2;
+	int same = -1;
+
+	if (!strcmp(raw1, raw2))
+		return 1;
+
+	/* a configured translation may use categories at or above maxbit */
+	l1 = parse_raw(raw1, true);
+	l2 = parse_raw(raw2, true);
+	maxbit = saved_maxbit;
+
+	if (l1 && l2)
+		same = mls_level_eq(l1, l2);
+	mls_level_destroy(l1);
+	mls_level_destroy(l2);
+	free(l1);
+	free(l2);
+	return same;
+}
+
+/*
+ * A label is chosen by level but read by text, and one text may stand for
+ * more than one level, e.g. when two modifier groups share a word.  Tell
+ * whether untrans_context() reads the translated context as another low or
+ * high level than those of range.  Text that it does not read as a raw
+ * level at all is not another level.
+ */
+static bool reads_as_other_range(const char *con, char *range)
+{
+	char *rawcon = NULL, *raw = NULL, *dashp, *rawdashp;
+	bool other;
+
+	if (untrans_context(con, &rawcon) == 0 && rawcon)
+		raw = extract_range(rawcon);
+	free(rawcon);
+	/* not known: do not display the label */
+	if (!raw)
+		return true;
+
+	dashp = strchr(range, '-');
+	if (dashp)
+		*dashp = 0;
+	rawdashp = strchr(raw, '-');
+	if (rawdashp)
+		*rawdashp = 0;
+	other = same_level(range, raw) == 0 ||
+		same_level(dashp ? dashp + 1 : range,
+			   rawdashp ? rawdashp + 1 : raw) == 0;
+	if (dashp)
+		*dashp = '-';
+	free(raw);
+	return other;
+}
+
 int trans_context(const char *incon, char **rcon)
 {
 	char *trans = NULL;
@@ -2041,6 +2102,10 @@ int trans_context(const char *incon, char **rcon)
 	if (trans) {
 		*rcon = new_context_str(incon, trans);
 		free(trans);
+		if (*rcon && reads_as_other_range(*rcon, range)) {
+			free(*rcon);
+			*rcon = new_context_str(incon, range);
+		}
 	} else {
 		*rcon = new_context_str(incon, range);
 	}
