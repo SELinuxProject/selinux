@@ -59,6 +59,11 @@ If no such socket descriptor exists,
 will first call
 .BR avc_netlink_open (3)
 and then return the resulting fd.
+A netlink socket delivers only the events sent after it was opened.
+Therefore, when the userspace AVC is running, the first call of
+.BR avc_netlink_acquire_fd ()
+for a given socket processes the events pending on the kernel status page.
+Callbacks for policyload and enforcing changes will be called for them.
 
 .BR avc_netlink_release_fd ()
 returns control of the netlink socket to the userspace AVC, re-enabling
@@ -96,6 +101,13 @@ the application is responsible for draining the socket from a single
 thread (or under its own lock), and should not mix direct netlink
 draining with concurrent calls to
 .BR selinux_status_updated (3).
+
+Since
+.BR avc_netlink_acquire_fd ()
+can itself process events, through
+.BR selinux_status_updated (3),
+do not call it from a callback that the userspace AVC invokes for
+such an event.
 .
 .SH "AUTHOR"
 Originally KaiGai Kohei. Updated by Mike Palmiotto <mike.palmiotto@crunchydata.com>
