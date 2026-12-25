@@ -189,6 +189,19 @@ class UserModifyTests(unittest.TestCase):
         self.run_semanage("user", "-m", "-P", "user", "staff_u")
         self.assertEqual(self.get_user("staff_u"), ("user", "s0", "s0-s1:c0.c2", "staff_r"))
 
+    def test_prefix_not_storable(self):
+        # users_extra holds "user NAME prefix VALUE;" on one line: a prefix
+        # that could not be read back from there must be refused, not be
+        # written to a store that can then no longer be read.
+        for prefix in ("a;b", ";", " staff", "a\nb"):
+            with self.subTest(prefix=prefix):
+                with self.assertRaises((ValueError, OSError)):
+                    self.run_semanage("user", "-m", "-P", prefix, "staff_u")
+                with self.assertRaises((ValueError, OSError)):
+                    self.run_semanage("user", "-a", "-R", "staff_r", "-P", prefix, "test_u")
+                self.assertNotIn("test_u", seobject.seluserRecords().get_all())
+                self.assertEqual(self.get_user("staff_u"), ("staff", "s1", "s0-s1:c0.c2", "staff_r"))
+
     def test_modify_nothing(self):
         with self.assertRaises(ValueError):
             self.run_semanage("user", "-m", "staff_u")

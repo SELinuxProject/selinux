@@ -17,6 +17,7 @@ typedef semanage_user_key_t record_key_t;
 #define DBASE_RECORD_DEFINED
 
 #include <semanage/handle.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include "user_internal.h"
@@ -105,7 +106,19 @@ int semanage_user_extra_set_prefix(semanage_handle_t *handle,
 				   semanage_user_extra_t *user_extra,
 				   const char *prefix)
 {
-	char *tmp_prefix = strdup(prefix);
+	char *tmp_prefix;
+
+	/* users_extra holds "prefix <value>;" on one line and its parser
+	 * skips the whitespace in front of the value: refuse what could
+	 * not be read back from there */
+	if (!*prefix || isspace((unsigned char)*prefix) ||
+	    strpbrk(prefix, ";\n")) {
+		errno = EINVAL;
+		ERR(handle, "invalid user prefix \"%s\"", prefix);
+		return STATUS_ERR;
+	}
+
+	tmp_prefix = strdup(prefix);
 	if (!tmp_prefix) {
 		ERR(handle,
 		    "out of memory, could not set prefix %s "

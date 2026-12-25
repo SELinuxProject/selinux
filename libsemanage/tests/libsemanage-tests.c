@@ -29,6 +29,7 @@
 #include "test_node.h"
 #include "test_port.h"
 #include "test_user.h"
+#include "test_user_prefix.h"
 #include "test_other.h"
 #include "test_path_subs.h"
 #include "test_compressed_file.h"
@@ -83,6 +84,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(node);
 	DECLARE_SUITE(port);
 	DECLARE_SUITE(user);
+	DECLARE_SUITE(user_prefix);
 	DECLARE_SUITE(other);
 	DECLARE_SUITE(path_subs);
 	DECLARE_SUITE(compressed_file);
