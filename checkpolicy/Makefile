@@ -70,6 +70,7 @@ test: checkpolicy checkmodule tests/test-type-enabled
 	sh ./tests/test_bool_after_require.sh
 	sh ./tests/test_handle_unknown.sh
 	sh ./tests/test_checkmodule_handle_unknown.sh
+	sh ./tests/test_role_self_dominance.sh
 	sh ./tests/test_nested_attributes.sh
 	sh ./tests/test_user_optional_range.sh
 
