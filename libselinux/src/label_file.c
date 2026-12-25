@@ -111,16 +111,17 @@ static int nodups_spec_node(const struct selabel_handle *rec,
 {
 	int rc = 0;
 
-	if (node->literal_specs_num > 1) {
-		for (uint32_t i = 0; i < node->literal_specs_num - 1; i++) {
+	for (uint32_t i = 0; i < node->literal_specs_num; i++) {
+		for (uint32_t j = i + 1; j < node->literal_specs_num; j++) {
 			const struct literal_spec *node1 =
 				&node->literal_specs[i];
 			const struct literal_spec *node2 =
-				&node->literal_specs[i + 1];
+				&node->literal_specs[j];
 
+			/* Equal paths are contiguous, equal kinds are not */
 			if (strcmp(node1->literal_match,
 				   node2->literal_match) != 0)
-				continue;
+				break;
 
 			if (node1->file_kind != LABEL_FILE_KIND_ALL &&
 			    node2->file_kind != LABEL_FILE_KIND_ALL &&
