@@ -39,7 +39,9 @@
 #define RAW_CONTEXT_TO_COLOR 4
 #define MAX_DATA_BUF 4096
 #define MAX_DESCRIPTORS 8192
+#ifndef MAX_CLIENTS /* the tests set a small number */
 #define MAX_CLIENTS (MAX_DESCRIPTORS - 32)
+#endif
 
 #ifdef DEBUG
 //#define log_debug(fmt, ...) syslog(LOG_DEBUG, fmt, __VA_ARGS__)
@@ -321,9 +323,20 @@ static int process_events(struct pollfd **ufds, int *nfds)
 				}
 				last_accept_err = 0;
 
+				/*
+				 * A client is not expected to keep its
+				 * connection open. When the table is full,
+				 * make room instead of turning the new client
+				 * away: the clients follow the listening
+				 * socket in the order they were accepted, so
+				 * close the oldest one.
+				 */
 				if (*nfds > MAX_CLIENTS) {
-					close(connfd);
-					continue;
+					log_debug("Closing oldest fd (%d)\n",
+						  (*ufds)[1].fd);
+					close((*ufds)[1].fd);
+					(*ufds)[1].fd = -1;
+					adj_pollfds(ufds, nfds);
 				}
 
 				if (setsockopt(connfd, SOL_SOCKET, SO_RCVTIMEO,
