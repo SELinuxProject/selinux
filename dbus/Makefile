@@ -1,3 +1,4 @@
+PYTHON ?= python3
 PREFIX ?= /usr
 
 all:
@@ -17,4 +18,5 @@ install:
 relabel:
 
 test:
+	@$(PYTHON) tests/test_change_default_policy.py -v
 	@$(PYTHON) tests/test_config_fallback.py -v
