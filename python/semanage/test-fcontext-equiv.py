@@ -1,9 +1,9 @@
 #!/usr/bin/python3
 #
-# Exercise the checks seobject.fcontextRecords makes of a path equivalence
-# (file_contexts.subs), using a private, throw-away policy store. This needs
-# neither root nor an SELinux enabled system, only the semanage bindings and
-# seobject importable.
+# Exercise the checks seobject.fcontextRecords makes of a file specification
+# against the path equivalences (file_contexts.subs and subs_dist), using a
+# private, throw-away policy store. This needs neither root nor an SELinux
+# enabled system, only the semanage bindings and seobject importable.
 
 import os
 import shutil
@@ -66,6 +66,29 @@ BASE_CIL = b"""
 """
 
 STORE = "store"
+
+# Specifications which only match paths that are substituted because of the
+# equivalence "/srv/tenants /var/tenants", and the ones to use instead.
+SHADOWED = {
+    "/srv/tenants": "/var/tenants",
+    "/srv/tenants(/.*)?": "/var/tenants(/.*)?",
+    "/srv/tenants(/closed)?": "/var/tenants(/closed)?",
+    "/srv/tenants/closed": "/var/tenants/closed",
+    "/srv/tenants/closed(/.*)?": "/var/tenants/closed(/.*)?",
+}
+
+# Specifications which match paths that are not substituted.
+NOT_SHADOWED = [
+    "/srv",
+    "/srv(/.*)?",
+    "/srv/tenants2",
+    "/srv/tenants2(/.*)?",
+    "/srv/tenants-old/closed",
+    "/srv/tenants(2)?",
+    "/srv/tenants.*",
+    "/var/tenants",
+    "/var/tenants(/.*)?",
+]
 
 
 class FcontextEquivTests(unittest.TestCase):
@@ -133,6 +156,59 @@ class FcontextEquivTests(unittest.TestCase):
     def commit(self):
         self.records.equal_ind = False
         seobject.semanageRecords.commit(self.records)
+
+    def local_specs(self):
+        return sorted(spec for spec, ftype in self.records.get_all(True))
+
+    def set_equiv(self, name):
+        self.records.equiv = {}
+        self.records.equiv_dist = {}
+        setattr(self.records, name, {"/srv/tenants": "/var/tenants"})
+
+    def test_validate(self):
+        for name in ("equiv", "equiv_dist"):
+            self.set_equiv(name)
+            for spec, instead in SHADOWED.items():
+                with self.assertRaises(ValueError, msg=spec) as cm:
+                    self.records.validate(spec)
+                self.assertIn("conflicts with equivalency rule '/srv/tenants /var/tenants'", str(cm.exception))
+                self.assertIn("Try adding '%s' instead" % instead, str(cm.exception))
+            for spec in NOT_SHADOWED:
+                self.records.validate(spec)
+
+    def test_add(self):
+        for name in ("equiv", "equiv_dist"):
+            self.set_equiv(name)
+            for spec in SHADOWED:
+                with self.assertRaises(ValueError, msg=spec):
+                    self.records.add(spec, "<<none>>")
+            self.assertEqual(self.local_specs(), [])
+
+        for spec in NOT_SHADOWED:
+            self.records.add(spec, "<<none>>")
+        self.assertEqual(self.local_specs(), sorted(NOT_SHADOWED))
+
+    def test_modify(self):
+        # A specification stored before the equivalence was defined can
+        # still be deleted, but no longer be modified.
+        self.records.add("/srv/tenants(/.*)?", "<<none>>")
+        self.set_equiv("equiv")
+        with self.assertRaises(ValueError):
+            self.records.modify("/srv/tenants(/.*)?", "<<none>>", "", "", "")
+        self.records.delete("/srv/tenants(/.*)?", "")
+        self.assertEqual(self.local_specs(), [])
+
+    def test_add_equal(self):
+        # An equivalence of the distribution can be replaced by a local one
+        # for the same path, but there can be none below it.
+        self.set_equiv("equiv_dist")
+        self.records.add_equal("/srv/tenants", "/var/archive")
+        self.assertEqual(self.records.equiv, {"/srv/tenants": "/var/archive"})
+
+        self.set_equiv("equiv_dist")
+        with self.assertRaises(ValueError):
+            self.records.add_equal("/srv/tenants/closed", "/var/archive")
+        self.assertEqual(self.records.equiv, {})
 
     def test_modify_equal(self):
         # As when it is added, an equivalence must not get a substitute
