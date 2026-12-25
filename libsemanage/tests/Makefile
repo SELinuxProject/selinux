@@ -36,6 +36,7 @@ clean distclean:
 	rm -f test-genhomedircon-minuid
 	rm -f test-ro-store-records
 	rm -f test-verify-kernel
+	rm -f test-verify-linked
 	rm -f test-port-legacy-range
 	rm -f test-hll-filter
 	rm -f test-ro-store-commit-num
@@ -68,6 +69,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-genhomedircon-minuid
 	./test-ro-store-records
 	./test-verify-kernel
+	./test-verify-linked
 	./test-ro-store-commit-num
 	./test-check-ext-changes
 	./test-port-legacy-range
@@ -101,6 +103,10 @@ test: test-check-ext-changes
 
 test: test-verify-kernel
 test-verify-kernel: regression/test_verify_kernel.c ../src/libsemanage.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-verify-linked
+test-verify-linked: regression/test_verify_linked.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 test-check-ext-changes: regression/test_check_ext_changes.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
