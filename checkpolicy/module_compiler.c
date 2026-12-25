@@ -986,7 +986,7 @@ int require_user(int pass)
 	user_datum_t *user = NULL;
 	int ret;
 
-	if (pass == 1) {
+	if (pass == 2) {
 		free(queue_remove(id_queue));
 		return 0;
 	}
