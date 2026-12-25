@@ -85,8 +85,10 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-avc-open-setenforce
 	./test-context-check-failure
 	./test-restorecon-xattr-symlink
+	./test-setexecfilecon
 
 clean:
+	rm -f test-setexecfilecon
 	rm -f test-restorecon-xattr-symlink
 	rm -f test-avc-open-setenforce
 	rm -f test-context-check-failure
@@ -295,6 +297,11 @@ test-restorecon-alt-rootpath: test_restorecon_alt_rootpath.c ../src/libselinux.a
 test: test-avc-open-setenforce
 test-avc-open-setenforce: test_avc_open_setenforce.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=security_getenforce,--wrap=security_compute_av_flags_raw $(PCRE_LDLIBS) -ldl -pthread
+
+SETEXECFILECON_WRAPS = is_selinux_enabled security_getenforce string_to_security_class getcon getcon_raw getfilecon getfilecon_raw security_compute_create security_compute_create_raw setexeccon setexeccon_raw
+test: test-setexecfilecon
+test-setexecfilecon: test_setexecfilecon.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SETEXECFILECON_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 XATTR_WRAPS = getxattr fgetxattr removexattr fremovexattr statfs statfs64
 test: test-restorecon-xattr-symlink

@@ -54,3 +54,4 @@ test-restorecon-digest
 /test-avc-open-setenforce
 /test-context-check-failure
 /test-restorecon-xattr-symlink
+/test-setexecfilecon
