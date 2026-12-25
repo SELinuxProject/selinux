@@ -347,7 +347,7 @@ class childWindow:
                 iter = self.admin_store.append()
                 self.admin_store.set_value(iter, 0, a)
         except ValueError as e:
-            self.error(e.message)
+            self.error(str(e))
 
     def confine_application(self):
         return self.get_type() in sepolicy.generate.APPLICATIONS
@@ -541,7 +541,7 @@ class childWindow:
             self.info(my_policy.generate(outputdir))
             return False
         except ValueError as e:
-            self.error(e.message)
+            self.error(str(e))
 
     def delete(self, args):
         store, iter = self.view.get_selection().get_selected()
@@ -709,7 +709,7 @@ class childWindow:
             sepolicy.generate.verify_ports(self.in_tcp_entry.get_text())
             sepolicy.generate.verify_ports(self.in_udp_entry.get_text())
         except ValueError as e:
-            self.error(e.message)
+            self.error(str(e))
             return True
 
     def on_out_net_page_next(self, *args):
@@ -717,7 +717,7 @@ class childWindow:
             sepolicy.generate.verify_ports(self.out_tcp_entry.get_text())
             sepolicy.generate.verify_ports(self.out_udp_entry.get_text())
         except ValueError as e:
-            self.error(e.message)
+            self.error(str(e))
             return True
 
     def on_select_type_page_next(self, *args):
