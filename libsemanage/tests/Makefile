@@ -34,8 +34,9 @@ clean distclean:
 	rm -f test-failed-commit
 	rm -f test-ro-store-unreadable
 	rm -f test-ro-store-cil-cache
+	rm -f test-genhomedircon-minuid
 
-test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user
+test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid
 	./$(EXECUTABLE)
 	./test-config-empty
 	./test-genhomedircon-parent
@@ -51,6 +52,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-failed-commit
 	./test-ro-store-unreadable
 	./test-ro-store-cil-cache
+	./test-genhomedircon-minuid
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -100,6 +102,10 @@ test-genhomedircon-user-home: regression/test_genhomedircon_user_home.c ../src/g
 DEFAULT_ROOT_WRAPS = semanage_findval sepol_context_check stat asprintf
 test-genhomedircon-default-root: regression/test_genhomedircon_default_root.c ../src/genhomedircon.c ../src/path_subs.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/path_subs.c ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(DEFAULT_ROOT_WRAPS)) $(LDLIBS)
+
+MINUID_WRAPS = getpwent setpwent endpwent fopen stat semanage_fcontext_iterate
+test-genhomedircon-minuid: regression/test_genhomedircon_minuid.c ../src/genhomedircon.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(MINUID_WRAPS)) $(LDLIBS)
 
 # Requires SWIG, Python development headers and the built shared library.
 PYTHON ?= python3

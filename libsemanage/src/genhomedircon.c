@@ -583,6 +583,13 @@ static bool parse_uid_config(const char *file, const char *key, const char *sep,
 	errno = 0;
 	const unsigned long val = strtoul(uid_str, &endptr, 0);
 
+	/* White space after the number is not part of the value: shadow
+	   strips it from the lines of login.defs as well.  */
+	if (endptr != uid_str) {
+		while (isspace((unsigned char)*endptr))
+			endptr++;
+	}
+
 	if (endptr != uid_str && *endptr == '\0' && errno != ERANGE) {
 		*out = (uid_t)val;
 		free(uid_str);
