@@ -184,15 +184,20 @@ static gboolean stdin_callback(GIOChannel *source, GIOCondition condition,
 {
 	char buffer[256];
 	gsize bytes_read;
+	GIOStatus status;
 
 	if (condition & G_IO_IN) {
 		/* Data is available. */
-		while (g_io_channel_read_chars(source, buffer, sizeof(buffer),
-					       &bytes_read,
-					       NULL) == G_IO_STATUS_NORMAL &&
-		       bytes_read > 0)
-			;
-		if (bytes_read == 0)
+		do {
+			status = g_io_channel_read_chars(source, buffer,
+							 sizeof(buffer),
+							 &bytes_read, NULL);
+		} while (status == G_IO_STATUS_NORMAL && bytes_read > 0);
+		/*
+		 * The input is not blocking: that there is no more of it for
+		 * now (G_IO_STATUS_AGAIN) is not its end.
+		 */
+		if (status == G_IO_STATUS_EOF || status == G_IO_STATUS_ERROR)
 			exit(0);
 	}
 
