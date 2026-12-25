@@ -568,10 +568,14 @@ const char *semanage_policydb_path(int in_transaction,
 
 /*
  * First-existing of the writable ACTIVE path and each RO ACTIVE path,
- * for read-side lookups. TMP also falls back for local record files;
- * generated policy files and PREVIOUS never fall back. An existing empty
- * writable file shadows the read-only file, including after deleting
- * the last local record.
+ * for read-side lookups. TMP also falls back for local record files and
+ * for file_contexts.homedirs, which a commit without genhomedircon does
+ * not write. For the other record files that a commit generates, TMP
+ * falls back as long as it has no kernel policy: the records are then
+ * those of the read-only policy that semanage_policydb_path() selects.
+ * Other generated policy files and PREVIOUS never fall back. An existing
+ * empty writable file shadows the read-only file, including after
+ * deleting the last local record.
  */
 const char *semanage_path_read(enum semanage_store_defs store,
 			       enum semanage_sandbox_defs file)
@@ -591,6 +595,16 @@ const char *semanage_path_read(enum semanage_store_defs store,
 		case SEMANAGE_USERS_BASE_LOCAL:
 		case SEMANAGE_USERS_EXTRA_LOCAL:
 		case SEMANAGE_STORE_FC_LOCAL:
+		case SEMANAGE_STORE_FC_HOMEDIRS:
+			break;
+		case SEMANAGE_USERS_EXTRA:
+		case SEMANAGE_STORE_FC:
+		case SEMANAGE_STORE_SEUSERS:
+			/* A sandbox with a kernel policy has its records. */
+			if (access(semanage_path(store, SEMANAGE_STORE_KERNEL),
+				   F_OK) == 0 ||
+			    errno != ENOENT)
+				return path;
 			break;
 		default:
 			return path;
