@@ -34,3 +34,4 @@ test-genhomedircon-default-root
 /test-genhomedircon-group
 /test-seuser-duplicate
 /test-final-stat-error
+/test-split-fc

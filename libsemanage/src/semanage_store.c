@@ -1818,9 +1818,14 @@ int semanage_split_fc(semanage_handle_t *sh)
 	}
 
 	while (fgets_unlocked(buf, PATH_MAX, file_con)) {
+		/*
+		 * Divert only the lines that genhomedircon selects (see its
+		 * *_PRED() functions). ROLE is substituted within those lines
+		 * but does not select a line, so a line that merely contains
+		 * it is a regular entry and would otherwise be lost.
+		 */
 		if (!strncmp(buf, "HOME_DIR", 8) ||
-		    !strncmp(buf, "HOME_ROOT", 9) || strstr(buf, "ROLE") ||
-		    strstr(buf, "USER")) {
+		    !strncmp(buf, "HOME_ROOT", 9) || strstr(buf, "USER")) {
 			/* This contains one of the template variables, write it to homedir.template */
 			if (write_full(hd, buf, strlen(buf)) < 0) {
 				ERR(sh, "Write to %s failed.",
