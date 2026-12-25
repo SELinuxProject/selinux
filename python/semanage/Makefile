@@ -36,6 +36,7 @@ test:
 	@$(PYTHON) test-ibendport-store.py
 	@$(PYTHON) test-login-import.py
 	@$(PYTHON) test-boolean-import.py
+	@$(PYTHON) test-boolean-delete.py
 	@$(PYTHON) test-boolean-store.py
 	@$(PYTHON) test-import-deletions.py
 	@$(PYTHON) test-fcontext-no-audit.py

@@ -2,7 +2,7 @@
 .SH "NAME"
 semanage\-boolean \- SELinux Policy Management boolean tool
 .SH "SYNOPSIS"
-.B semanage boolean [\-h] [\-n] [\-N] [\-S STORE] [  \-\-extract  | \-\-deleteall  | \-\-list [\-C] | \-\-modify ( \-\-on | \-\-off ) boolean  ]
+.B semanage boolean [\-h] [\-n] [\-N] [\-S STORE] [ \-\-delete boolean | \-\-extract  | \-\-deleteall  | \-\-list [\-C] | \-\-modify ( \-\-on | \-\-off ) boolean  ]
 
 .SH "DESCRIPTION"
 semanage is used to configure certain elements of
@@ -31,6 +31,9 @@ List local customizations
 .I  \-m, \-\-modify
 Modify a record of the specified object type
 .TP
+.I  \-d, \-\-delete
+Remove the local customization of the specified boolean
+.TP
 .I  \-l, \-\-list
 List records of the specified object type
 .TP
@@ -53,6 +56,9 @@ Turn on the "apache can send mail" boolean (persistent version of #setsebool htt
 
 List customized booleans
 # semanage boolean \-l \-C
+
+Revert the "apache can send mail" boolean to its default value
+# semanage boolean \-d httpd_can_sendmail
 
 .SH "SEE ALSO"
 .BR selinux (8),
