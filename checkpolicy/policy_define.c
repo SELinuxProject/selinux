@@ -4791,6 +4791,22 @@ int define_user(void)
 		hashtab_search(policydbp->p_users.table, (hashtab_key_t)id);
 	free(id);
 
+	if (mlspol && usrdatum == usr_global &&
+	    ebitmap_is_empty(&usrdatum->roles.roles)) {
+		/* Only a declaration outside of the optional blocks gives
+		 * roles to the global datum, so this is the first one. The
+		 * blocks have all been parsed by now, and the level and
+		 * range in the datum are what their declarations have left
+		 * there, see below. Drop them: the categories of this
+		 * declaration would be added to those of blocks that may
+		 * be disabled. An enabled block that states another level
+		 * or range is an error during expansion. */
+		mls_semantic_level_destroy(&usrdatum->dfltlevel);
+		mls_semantic_level_init(&usrdatum->dfltlevel);
+		mls_semantic_range_destroy(&usrdatum->range);
+		mls_semantic_range_init(&usrdatum->range);
+	}
+
 	while ((id = queue_remove(id_queue))) {
 		if (set_user_roles(&usrdatum->roles, id))
 			return -1;
