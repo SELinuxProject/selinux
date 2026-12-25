@@ -3001,7 +3001,8 @@ class booleanRecords(semanageRecords):
         ddict = self.get_all(True)
         for k in sorted(ddict.keys()):
             if ddict[k]:
-                l.append("-m -%s %s" % (ddict[k][2], k))
+                # the value kept in the store, not the one active in the kernel
+                l.append("-m -%s %s" % (ddict[k][0], k))
         return l
 
     def list(self, heading=True, locallist=False, use_file=False):
