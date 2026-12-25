@@ -31,6 +31,7 @@
 #include "test-module-to-cil.h"
 #include "test-kernel-to-conf.h"
 #include "test-ocontext.h"
+#include "test-iface.h"
 #include "test-cil-blockabstract.h"
 #include "test-cil-declared-string.h"
 #include "test-cil.h"
@@ -98,6 +99,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(module_to_cil);
 	DECLARE_SUITE(kernel_to_conf);
 	DECLARE_SUITE(ocontext);
+	DECLARE_SUITE(iface);
 	DECLARE_SUITE(cil_blockabstract);
 	DECLARE_SUITE(cil_declared_string);
 	DECLARE_SUITE(cil);
