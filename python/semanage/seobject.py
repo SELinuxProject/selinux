@@ -2441,6 +2441,9 @@ class fcontextRecords(semanageRecords):
 
     def modify_equal(self, target, substitute):
         self.begin()
+        if substitute != "/" and substitute[-1] == "/":
+            raise ValueError(_("Substitute %s is not valid. Substitute is not allowed to end with '/'") % substitute)
+
         if target not in self.equiv.keys():
             raise ValueError(_("Equivalence class for %s does not exist") % target)
         self.equiv[target] = substitute

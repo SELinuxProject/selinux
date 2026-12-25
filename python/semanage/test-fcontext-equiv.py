@@ -210,6 +210,25 @@ class FcontextEquivTests(unittest.TestCase):
             self.records.add_equal("/srv/tenants/closed", "/var/archive")
         self.assertEqual(self.records.equiv, {})
 
+    def test_modify_equal(self):
+        # As when it is added, an equivalence must not get a substitute
+        # that ends with '/': libselinux would look "/srv/chroot/etc/shadow"
+        # up as "/etc//shadow", which only the entries for all of /etc match.
+        self.records.equiv = {"/srv/chroot/etc": "/etc", "/srv/chroot": "/mnt"}
+        for substitute in ("/etc/", "/usr/etc/", "//"):
+            with self.assertRaises(ValueError, msg=substitute) as cm:
+                self.records.modify_equal("/srv/chroot/etc", substitute)
+            self.assertIn("not allowed to end with '/'", str(cm.exception))
+            self.assertEqual(self.records.equiv["/srv/chroot/etc"], "/etc")
+            self.assertFalse(self.records.equal_ind)
+
+        self.records.modify_equal("/srv/chroot/etc", "/usr/etc")
+        self.assertEqual(self.records.equiv["/srv/chroot/etc"], "/usr/etc")
+        # the root directory stays a valid substitute
+        self.records.modify_equal("/srv/chroot", "/")
+        self.assertEqual(self.records.equiv["/srv/chroot"], "/")
+
+
 
 if __name__ == "__main__":
     unittest.main()
