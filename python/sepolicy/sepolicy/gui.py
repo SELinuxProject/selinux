@@ -2453,9 +2453,11 @@ class SELinuxGui():
         try:
             self.dbus.semanage(update_buffer)
         except dbus.exceptions.DBusException as e:
-            print(e)
+            # The update was refused: say so and keep the changes pending
+            self.error(str(e))
+        else:
+            self.init_cur()
         self.ready_mouse()
-        self.init_cur()
 
     def ipage_value_lookup(self, lookup):
         ipage_values = {"Executable Files": 0, "Writable Files": 1, "Application File Type": 2, "Inbound": 1, "Outbound": 0}
