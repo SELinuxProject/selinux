@@ -89,8 +89,10 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-selinuxmnt-oom
 	./test-substitution-oom
 	./test-netlink-overrun
+	./test-config-mode
 
 clean:
+	rm -f test-config-mode
 	rm -f test-netlink-overrun
 	rm -f test-substitution-oom
 	rm -f test-selinuxmnt-oom
@@ -313,6 +315,10 @@ SELINUXMNT_WRAPS = strdup free statfs statfs64 statvfs statvfs64 access
 test: test-selinuxmnt-oom
 test-selinuxmnt-oom: test_selinuxmnt_oom.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SELINUXMNT_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-config-mode
+test-config-mode: test_config_mode.c ../src/selinux_config.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libselinux.a $(PCRE_LDLIBS) -ldl -pthread
 
 NETLINK_WRAPS = socket bind poll __poll_chk recv recvfrom __recvfrom_chk security_getenforce security_compute_av_flags_raw
 test: test-netlink-overrun

@@ -117,40 +117,53 @@ static FILE *open_selinux_config(void)
 int selinux_getenforcemode(int *enforce)
 {
 	FILE *cfg = open_selinux_config();
+	char *buf = NULL;
+	size_t buf_len = 0;
+	int ret = -1, mode;
+	const size_t len = sizeof(SELINUXTAG) - 1;
+
 	if (!cfg)
 		return -1;
 
-	char *buf = malloc(selinux_page_size);
-	if (!buf) {
-		fclose(cfg);
-		return -1;
-	}
+	__fsetlocking(cfg, FSETLOCKING_BYCALLER);
 
-	int ret = -1;
-	const int len = sizeof(SELINUXTAG) - 1;
-	while (fgets_unlocked(buf, selinux_page_size, cfg)) {
-		if (strncmp(buf, SELINUXTAG, len))
-			continue;
+	/*
+	 * The first line that begins with the tag as it is written here
+	 * decides.  Only a file without such a line is read as for
+	 * SELINUXTYPE=, where white space before the tag and any case are
+	 * accepted: its first line of that kind decides then.
+	 */
+	while (getline(&buf, &buf_len, cfg) > 0) {
+		const bool exact = !strncmp(buf, SELINUXTAG, len);
+		const char *tag = buf;
 
-		char *tag = buf + len;
+		if (!exact) {
+			if (ret == 0)
+				continue;
+			while (isspace((unsigned char)*tag))
+				tag++;
+			if (strncasecmp(tag, SELINUXTAG, len))
+				continue;
+		}
+
+		tag += len;
 		while (isspace((unsigned char)*tag))
 			tag++;
 
-		if (!strncasecmp(tag, "enforcing", sizeof("enforcing") - 1)) {
-			*enforce = 1;
-			ret = 0;
+		if (!strncasecmp(tag, "enforcing", sizeof("enforcing") - 1))
+			mode = 1;
+		else if (!strncasecmp(tag, "permissive",
+				      sizeof("permissive") - 1))
+			mode = 0;
+		else if (!strncasecmp(tag, "disabled", sizeof("disabled") - 1))
+			mode = -1;
+		else
+			continue;
+
+		*enforce = mode;
+		ret = 0;
+		if (exact)
 			break;
-		} else if (!strncasecmp(tag, "permissive",
-					sizeof("permissive") - 1)) {
-			*enforce = 0;
-			ret = 0;
-			break;
-		} else if (!strncasecmp(tag, "disabled",
-					sizeof("disabled") - 1)) {
-			*enforce = -1;
-			ret = 0;
-			break;
-		}
 	}
 
 	fclose(cfg);

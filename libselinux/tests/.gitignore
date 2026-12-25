@@ -58,3 +58,4 @@ test-restorecon-digest
 /test-selinuxmnt-oom
 /test-substitution-oom
 /test-netlink-overrun
+/test-config-mode
