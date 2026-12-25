@@ -1586,11 +1586,14 @@ static bool selabel_sub_match_wild(const struct selabel_sub *sub,
 	return true;
 }
 
-static char *selabel_apply_subs(const struct selabel_sub *subs, uint32_t num,
-				const char *src, size_t slen)
+/* Stores the rewritten path in *out; NULL there means no entry matched. */
+static int selabel_apply_subs(const struct selabel_sub *subs, uint32_t num,
+			      const char *src, size_t slen, char **out)
 {
 	char *dst, *tmp;
 	size_t len;
+
+	*out = NULL;
 
 	for (uint32_t i = 0; i < num; i++) {
 		const struct selabel_sub *ptr = &subs[i];
@@ -1610,15 +1613,16 @@ static char *selabel_apply_subs(const struct selabel_sub *subs, uint32_t num,
 
 		dst = malloc(ptr->dlen + slen - len + 1);
 		if (!dst)
-			return NULL;
+			return -1;
 
 		tmp = mempcpy(dst, ptr->dst, ptr->dlen);
 		tmp = mempcpy(tmp, &src[len], slen - len);
 		*tmp = '\0';
-		return dst;
+		*out = dst;
+		break;
 	}
 
-	return NULL;
+	return 0;
 }
 
 #if !defined(BUILD_HOST) && !defined(ANDROID)
@@ -1806,25 +1810,30 @@ err:
 }
 #endif
 
-static char *selabel_sub_key(const struct saved_data *data, const char *key,
-			     size_t key_len)
+static int selabel_sub_key(const struct saved_data *data, const char *key,
+			   size_t key_len, char **out)
 {
 	char *ptr, *dptr;
 
-	ptr = selabel_apply_subs(data->subs, data->subs_num, key, key_len);
+	if (selabel_apply_subs(data->subs, data->subs_num, key, key_len, &ptr))
+		return -1;
 	if (ptr) {
-		dptr = selabel_apply_subs(data->dist_subs, data->dist_subs_num,
-					  ptr, strlen(ptr));
+		if (selabel_apply_subs(data->dist_subs, data->dist_subs_num,
+				       ptr, strlen(ptr), &dptr)) {
+			free(ptr);
+			return -1;
+		}
 		if (dptr) {
 			free(ptr);
 			ptr = dptr;
 		}
-	} else {
-		ptr = selabel_apply_subs(data->dist_subs, data->dist_subs_num,
-					 key, key_len);
+	} else if (selabel_apply_subs(data->dist_subs, data->dist_subs_num, key,
+				      key_len, &ptr)) {
+		return -1;
 	}
 
-	return ptr;
+	*out = ptr;
+	return 0;
 }
 
 static void closef(struct selabel_handle *rec);
@@ -2754,7 +2763,8 @@ FUZZ_EXTERN struct lookup_result *lookup_all(struct selabel_handle *rec,
 		len--;
 	}
 
-	sub = selabel_sub_key(data, key, len);
+	if (selabel_sub_key(data, key, len, &sub))
+		goto finish;
 	if (sub)
 		key = sub;
 

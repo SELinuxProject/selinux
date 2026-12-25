@@ -56,3 +56,4 @@ test-restorecon-digest
 /test-restorecon-xattr-symlink
 /test-setexecfilecon
 /test-selinuxmnt-oom
+/test-substitution-oom
