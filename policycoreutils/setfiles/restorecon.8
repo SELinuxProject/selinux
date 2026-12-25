@@ -294,6 +294,24 @@ longer describes the labels. Use
 .B \-D \-I
 to check all the labels and to bring the digests up to date.
 .sp
+A run with
+.B \-D
+also stores the digest of a directory when it has left something below it
+unchecked:
+a directory excluded with
+.BR \-e ,
+another file system with
+.BR \-x ,
+a file with more than one link with
+.BR \-j ,
+or a file on a read-only file system.
+A later run with
+.B \-D
+that finds the digest skips the directory with all that is below it, so what
+the earlier run left out is not checked then either. Add
+.B \-I
+to that run to have everything checked.
+.sp
 The
 .B \-I
 option will ignore the SHA1 digest from each directory specified in
