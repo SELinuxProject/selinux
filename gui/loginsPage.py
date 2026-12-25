@@ -88,14 +88,14 @@ class loginsPage(semanagePage):
         self.view.get_selection().select_path((0,))
 
     def __dialogSetup(self):
-        if self.firstTime:
-            return
-        self.firstTime = True
+        # The dialog serves both Add and Properties, so every opening gets its own list
         liststore = Gtk.ListStore(GObject.TYPE_STRING)
         self.loginsSelinuxUserCombo.set_model(liststore)
-        cell = Gtk.CellRendererText()
-        self.loginsSelinuxUserCombo.pack_start(cell, True)
-        self.loginsSelinuxUserCombo.add_attribute(cell, 'text', 0)
+        if not self.firstTime:
+            self.firstTime = True
+            cell = Gtk.CellRendererText()
+            self.loginsSelinuxUserCombo.pack_start(cell, True)
+            self.loginsSelinuxUserCombo.add_attribute(cell, 'text', 0)
 
         selusers = seobject.seluserRecords().get_all(0)
         for k in sorted(selusers.keys()):
@@ -103,7 +103,7 @@ class loginsPage(semanagePage):
                 self.loginsSelinuxUserCombo.append_text(k)
 
         iter = liststore.get_iter_first()
-        while liststore.get_value(iter, 0) != "user_u":
+        while iter != None and liststore.get_value(iter, 0) != "user_u":
             iter = liststore.iter_next(iter)
         self.loginsSelinuxUserCombo.set_active_iter(iter)
 
@@ -119,8 +119,10 @@ class loginsPage(semanagePage):
         iter = liststore.get_iter_first()
         while iter != None and liststore.get_value(iter, 0) != seuser:
             iter = liststore.iter_next(iter)
-        if iter != None:
-            self.loginsSelinuxUserCombo.set_active_iter(iter)
+        if iter == None:
+            iter = liststore.append()
+            liststore.set_value(iter, 0, seuser)
+        self.loginsSelinuxUserCombo.set_active_iter(iter)
 
     def dialogClear(self):
         self.__dialogSetup()
