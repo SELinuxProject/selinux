@@ -113,6 +113,10 @@ static ssize_t bunzip(semanage_handle_t *sh, FILE *f, void **data)
 	size_t total = 0;
 	uint8_t *uncompress = NULL;
 	uint8_t *tmpalloc = NULL;
+	void *unused;
+	int nUnused;
+	int nStreams = 0;
+	int c;
 	ssize_t ret = -1;
 
 	buf = malloc(bufsize);
@@ -148,6 +152,15 @@ static ssize_t bunzip(semanage_handle_t *sh, FILE *f, void **data)
 
 	while (bzerror == BZ_OK) {
 		nBuf = BZ2_bzRead(&bzerror, b, buf, bufsize);
+		if (bzerror == BZ_DATA_ERROR_MAGIC && nStreams > 0) {
+			/*
+			 * Like bzip2(1), ignore data after the last stream
+			 * that does not start another stream.
+			 */
+			WARN(sh, "Ignoring trailing garbage in bz2 archive.");
+			bzerror = BZ_STREAM_END;
+			break;
+		}
 		if ((bzerror == BZ_OK) || (bzerror == BZ_STREAM_END)) {
 			if (nBuf > (size_t)SSIZE_MAX - total) {
 				ERR(sh, "Decompressed data too large.");
@@ -169,6 +182,35 @@ static ssize_t bunzip(semanage_handle_t *sh, FILE *f, void **data)
 			memcpy(&uncompress[total], buf, nBuf);
 			total += nBuf;
 		}
+		if (bzerror != BZ_STREAM_END)
+			continue;
+		nStreams++;
+
+		/*
+		 * A bzip2 file may consist of several concatenated streams.
+		 * Unless the end of the file has been reached, continue with
+		 * the next stream, which starts with the bytes that were read
+		 * from the file but not consumed by the current one.
+		 */
+		BZ2_bzReadGetUnused(&bzerror, b, &unused, &nUnused);
+		if (bzerror != BZ_OK)
+			break;
+		memcpy(buf, unused, nUnused);
+		BZ2_bzReadClose(&bzerror, b);
+		b = NULL;
+		if (nUnused == 0) {
+			c = fgetc(f);
+			if (c == EOF) {
+				if (ferror(f))
+					bzerror = BZ_IO_ERROR;
+				else
+					bzerror = BZ_STREAM_END;
+				break;
+			}
+			ungetc(c, f);
+		}
+		b = BZ2_bzReadOpen(&bzerror, f, 0, sh->conf->bzip_small, buf,
+				   nUnused);
 	}
 	if (bzerror != BZ_STREAM_END) {
 		ERR(sh, "Failure reading bz2 archive.");
