@@ -810,6 +810,89 @@ static void test_module_to_cil_level_cat_range(void)
 	free(cil);
 }
 
+/* What stands for the module in the name of a generated type attribute */
+static char *typeattr_prefix(const char *cil)
+{
+	const char *end = strstr(cil, "_typeattr_");
+	const char *start = end;
+
+	CU_ASSERT_PTR_NOT_NULL_FATAL(end);
+	while (start > cil && start[-1] != ' ' && start[-1] != '(')
+		start--;
+
+	return strndup(start, end - start);
+}
+
+/*
+ * The generated names start with the name of the module and are numbered
+ * from 1 in each module that hll/pp converts. They must not start the same
+ * for module names that differ only in characters that a CIL name cannot
+ * have, since CIL can merge two type attributes of the same name. In this
+ * program the numbers go on from one conversion to the next, so the test
+ * looks at the start of the names.
+ */
+static void test_module_to_cil_module_names(void)
+{
+	static const struct {
+		const char *policy;
+		const char *name;
+		const char *prefix;
+	} mods[] = {
+		/* a name of letters, digits and '_' is used as it is */
+		{ "name-underscore.conf", "site_keys", "site_keys" },
+		{ "name-hyphen.conf", "site-keys", "site-2Dkeys" },
+		{ "name-dot.conf", "site.keys", "site-2Ekeys" },
+	};
+	char *base_cil, *cil, *prefix;
+	size_t base_len, len;
+	sepol_policydb_t *pdb = NULL;
+	cil_db_t *db = NULL;
+	policydb_t mod;
+	FILE *out;
+	unsigned int i;
+
+	base_cil = policy_to_cil(POLICY_BASE, "base-metreq.conf", &base_len);
+
+	cil_db_init(&db);
+	cil_set_mls(db, mls);
+	CU_ASSERT_FATAL(cil_add_file(db, "base", base_cil, base_len) ==
+			SEPOL_OK);
+
+	for (i = 0; i < sizeof(mods) / sizeof(mods[0]); i++) {
+		if (test_load_policy(&mod, POLICY_MOD, mls,
+				     "test-module-to-cil", mods[i].policy))
+			CU_FAIL_FATAL("Failed to load policy");
+
+		cil = NULL;
+		out = open_memstream(&cil, &len);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(out);
+		CU_ASSERT(sepol_module_policydb_to_cil(out, &mod, 0) == 0);
+		CU_ASSERT_FATAL(fclose(out) == 0);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(cil);
+
+		/* the module itself keeps its name */
+		CU_ASSERT_STRING_EQUAL(mod.name, mods[i].name);
+		policydb_destroy(&mod);
+
+		prefix = typeattr_prefix(cil);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(prefix);
+		CU_ASSERT_STRING_EQUAL(prefix, mods[i].prefix);
+		free(prefix);
+
+		CU_ASSERT_FATAL(cil_add_file(db, mods[i].policy, cil, len) ==
+				SEPOL_OK);
+		free(cil);
+	}
+
+	/* the generated names are valid in CIL */
+	CU_ASSERT(cil_compile(db) == SEPOL_OK);
+	CU_ASSERT(cil_build_policydb(db, &pdb) == SEPOL_OK);
+
+	sepol_policydb_free(pdb);
+	cil_db_destroy(&db);
+	free(base_cil);
+}
+
 int module_to_cil_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "module_to_cil_negset_without_positive",
@@ -867,6 +950,12 @@ int module_to_cil_add_tests(CU_pSuite suite)
 
 	if (NULL == CU_add_test(suite, "module_to_cil_level_cat_range",
 				test_module_to_cil_level_cat_range)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+
+	if (NULL == CU_add_test(suite, "module_to_cil_module_names",
+				test_module_to_cil_module_names)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
