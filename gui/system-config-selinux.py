@@ -103,7 +103,7 @@ class childWindow:
                 self.add_page(modulesPage.modulesPage(xml))  # modules
                 self.add_page(domainsPage.domainsPage(xml))  # domains
             except ValueError as e:
-                self.error(e.message)
+                self.error(str(e))
 
         self.add_menu = xml.get_object("add_menu_item")
         self.properties_menu = xml.get_object("properties_menu_item")
