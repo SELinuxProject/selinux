@@ -60,6 +60,7 @@ clean distclean:
 	rm -f test-seuser-duplicate test-seuser-audit
 	rm -f test-final-stat-error
 	rm -f test-split-fc
+	rm -f test-findval-indent
 	rm -f test-install-file-ext
 	rm -f test-genhomedircon-null-user
 	rm -f test-genhomedircon-member-name
@@ -110,6 +111,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-seuser-audit
 	./test-final-stat-error
 	./test-split-fc
+	./test-findval-indent
 	./test-install-file-ext
 	./test-genhomedircon-null-user
 	./test-genhomedircon-member-name
@@ -256,6 +258,10 @@ test-port-legacy-range: regression/test_port_legacy_range.c ../src/libsemanage.a
 
 test: test-setfiles-link
 test-setfiles-link: regression/test_setfiles_link.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-findval-indent
+test-findval-indent: regression/test_findval_indent.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: test-split-fc

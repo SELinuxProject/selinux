@@ -28,6 +28,15 @@
 #include <unistd.h>
 #include <assert.h>
 
+/* A line that is split on white space may start with some, as in login.defs;
+ * semanage_split_on_space() skips it as well. */
+static const char *skip_indent(const char *line, const char *delim)
+{
+	if (!delim || !(*delim))
+		line += strspn(line, " \t");
+	return line;
+}
+
 char *semanage_findval(const char *file, const char *var, const char *delim)
 {
 	FILE *fd;
@@ -42,8 +51,10 @@ char *semanage_findval(const char *file, const char *var, const char *delim)
 		return NULL;
 
 	while (getline(&buff, &buff_len, fd) > 0) {
-		if (semanage_is_prefix(buff, var)) {
-			retval = semanage_split(buff, delim);
+		const char *line = skip_indent(buff, delim);
+
+		if (semanage_is_prefix(line, var)) {
+			retval = semanage_split(line, delim);
 			if (retval)
 				semanage_rtrim(retval, '\n');
 			break;
@@ -70,17 +81,18 @@ char *semanage_findval_last(const char *file, const char *var,
 		return NULL;
 
 	while (getline(&buff, &buff_len, fd) > 0) {
+		const char *line = skip_indent(buff, delim);
 		char *val;
 		char end;
 
-		if (!semanage_is_prefix(buff, var))
+		if (!semanage_is_prefix(line, var))
 			continue;
 		/* A longer name that begins with var is another variable. */
-		end = buff[strlen(var)];
+		end = line[strlen(var)];
 		if (!isspace((unsigned char)end) &&
 		    !(delim && end && strchr(delim, end)))
 			continue;
-		val = semanage_split(buff, delim);
+		val = semanage_split(line, delim);
 		if (val)
 			semanage_rtrim(val, '\n');
 		/* A line without a value does not replace an earlier one. */
