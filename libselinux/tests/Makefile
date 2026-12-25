@@ -88,6 +88,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-restorecon-xattr-symlink
 	./test-setexecfilecon
 	./test-selinuxmnt-oom
+	./test-substitution-oom
 	./test-label-init-failure
 	./test-context-new
 	./test-boolean-sub
@@ -99,6 +100,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-class-cache-flush
 
 clean:
+	rm -f test-substitution-oom
 	rm -f test-selinuxmnt-oom
 	rm -f test-setexecfilecon
 	rm -f test-restorecon-xattr-symlink
@@ -325,6 +327,10 @@ SELINUXMNT_WRAPS = strdup free statfs statfs64 statvfs statvfs64 access
 test: test-selinuxmnt-oom
 test-selinuxmnt-oom: test_selinuxmnt_oom.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SELINUXMNT_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-substitution-oom
+test-substitution-oom: test_substitution_oom.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=malloc,--wrap=free $(PCRE_LDLIBS) -ldl -pthread
 
 XATTR_WRAPS = getxattr fgetxattr removexattr fremovexattr statfs statfs64
 test: test-restorecon-xattr-symlink

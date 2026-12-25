@@ -55,6 +55,7 @@ test-restorecon-digest
 /test-restorecon-xattr-symlink
 /test-setexecfilecon
 /test-selinuxmnt-oom
+/test-substitution-oom
 /test-label-init-failure
 /test-context-new
 /test-boolean-sub
