@@ -1209,6 +1209,10 @@ struct extra_checksum_params {
 	int preserve_tunables;
 	int target_platform;
 	int policyvers;
+	int handle_unknown;
+	int expand_check;
+	int multiple_decls;
+	int optimize_policy;
 };
 
 static int semanage_module_external_hll(semanage_handle_t *sh,
@@ -1235,7 +1239,7 @@ semanage_compile_hll_modules(semanage_handle_t *sh,
 			     char *cil_checksum)
 {
 	/* to be incremented when checksum input data format changes */
-	static const size_t CHECKSUM_EPOCH = 2;
+	static const size_t CHECKSUM_EPOCH = 3;
 
 	int i, status;
 	char cil_path[PATH_MAX];
@@ -1256,6 +1260,10 @@ semanage_compile_hll_modules(semanage_handle_t *sh,
 	update_checksum_with_bool(&context, !!extra->preserve_tunables);
 	update_checksum_with_len(&context, (size_t)extra->target_platform);
 	update_checksum_with_len(&context, (size_t)extra->policyvers);
+	update_checksum_with_len(&context, (size_t)extra->handle_unknown);
+	update_checksum_with_bool(&context, !!extra->expand_check);
+	update_checksum_with_bool(&context, !!extra->multiple_decls);
+	update_checksum_with_bool(&context, !!extra->optimize_policy);
 
 	/* prefix with module count to avoid collisions */
 	update_checksum_with_len(&context, num_modinfos);
@@ -1562,6 +1570,10 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 				sepol_get_preserve_tunables(sh->sepolh),
 			.target_platform = sh->conf->target_platform,
 			.policyvers = sh->conf->policyvers,
+			.handle_unknown = sh->conf->handle_unknown,
+			.expand_check = sh->conf->expand_check,
+			.multiple_decls = sh->conf->multiple_decls,
+			.optimize_policy = sh->conf->optimize_policy,
 		};
 		retval = semanage_compile_hll_modules(
 			sh, modinfos, num_modinfos, &extra, modules_checksum);
