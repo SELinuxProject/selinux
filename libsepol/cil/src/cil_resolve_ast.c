@@ -4732,6 +4732,7 @@ static int __cil_resolve_name_with_parents(struct cil_tree_node *node,
 {
 	int rc = SEPOL_ERR;
 	symtab_t *symtab = NULL;
+	int declared_in_macro = CIL_FALSE;
 
 	while (node != NULL && rc != SEPOL_OK) {
 		switch (node->flavor) {
@@ -4765,11 +4766,18 @@ static int __cil_resolve_name_with_parents(struct cil_tree_node *node,
 		case CIL_CALL: {
 			struct cil_call *call = node->data;
 			struct cil_macro *macro = call->macro;
+			if (declared_in_macro) {
+				/* Declared in a nested macro, so look on
+				 * the call side of the outermost call
+				 */
+				break;
+			}
 			symtab = &macro->symtab[sym_index];
 			rc = cil_symtab_get_datum(symtab, name, datum);
 			if (rc == SEPOL_OK) {
 				/* If the name was declared in the macro, just look on the call side */
 				rc = SEPOL_ERR;
+				declared_in_macro = CIL_TRUE;
 			} else {
 				rc = cil_resolve_name_call_args(
 					call, name, sym_index, datum);
