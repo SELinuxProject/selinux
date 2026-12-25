@@ -24,6 +24,17 @@ restorecon: setfiles
 
 restorecon_xattr: restorecon_xattr.o restore.o
 
+TEST_WRAPS = main is_selinux_enabled selabel_open selabel_close \
+	selinux_restorecon_set_sehandle selinux_restorecon_parallel \
+	selinux_restorecon_get_relabeled_files
+COMMA := ,
+
+tests/test-restorecon-count: tests/test_restorecon_count.c setfiles.c restore.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(TEST_WRAPS)) $(LDLIBS)
+
+test: tests/test-restorecon-count
+	./tests/test-restorecon-count
+
 install: all
 	[ -d $(DESTDIR)$(MANDIR)/man8 ] || mkdir -p $(DESTDIR)$(MANDIR)/man8
 	-mkdir -p $(DESTDIR)$(SBINDIR)
@@ -41,7 +52,7 @@ install: all
 	done
 
 clean:
-	rm -f setfiles restorecon restorecon_xattr *.o
+	rm -f setfiles restorecon restorecon_xattr *.o tests/test-restorecon-count
 
 relabel: install
 	$(DESTDIR)$(SBINDIR)/restorecon $(DESTDIR)$(SBINDIR)/setfiles $(DESTDIR)$(SBINDIR)/restorecon_xattr

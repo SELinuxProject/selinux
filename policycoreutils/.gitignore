@@ -11,6 +11,7 @@ sestatus/sestatus
 setfiles/restorecon
 setfiles/restorecon_xattr
 setfiles/setfiles
+setfiles/tests/test-restorecon-count
 setsebool/setsebool
 unsetfiles/unsetfiles
 hll/pp/pp

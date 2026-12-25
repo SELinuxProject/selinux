@@ -777,12 +777,10 @@ int main(int argc, char **argv)
 
 	/* Output relabeled file count if requested */
 	if (r_opts.count_relabeled) {
-		long unsigned relabeled_count =
-			selinux_restorecon_get_relabeled_files();
-		printf("Relabeled %lu files\n", relabeled_count);
+		printf("Relabeled %lu files\n", relabeled_files);
 
 		/* Set exit code to 0 if at least one file was relabeled */
-		exit(errors ? -1 : relabeled_count ? 0 : 1);
+		exit(errors ? -1 : relabeled_files ? 0 : 1);
 	}
 
 	exit(errors ? -1 : skipped_errors ? 1 : 0);
