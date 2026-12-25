@@ -42,3 +42,4 @@ test-restorecon-digest
 /test-mutex-init-missing
 /test-restorecon-relabeled
 /test-restorecon-xdev-overlay
+/test-literal-duplicates
