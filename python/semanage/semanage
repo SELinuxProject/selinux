@@ -75,7 +75,7 @@ usage_interface = "semanage interface [-h] [-n] [-N] [-S STORE] ["
 usage_interface_dict = {' --add': ('-t TYPE', '-r RANGE', 'interface'), ' --modify': ('-t TYPE', '-r RANGE', 'interface'), ' --delete': ('interface',), ' --list': ('-C',), ' --extract': ('',), ' --deleteall': ('',)}
 
 usage_boolean = "semanage boolean [-h] [-n] [-N] [-S STORE] ["
-usage_boolean_dict = {' --modify': ('(', '--on', '|', '--off', ')', 'boolean'), ' --list': ('-C',), '  --extract': ('',), ' --deleteall': ('',)}
+usage_boolean_dict = {' --modify': ('(', '--on', '|', '--off', ')', 'boolean'), ' --delete': ('boolean',), ' --list': ('-C',), '  --extract': ('',), ' --deleteall': ('',)}
 
 class CheckRole(argparse.Action):
 
@@ -680,7 +680,7 @@ def setupNodeParser(subparsers):
 
 
 def handleBoolean(args):
-    boolean_args = {'list': [('state', 'boolean'), ('')], 'modify': [('localist'), ('boolean', 'state')], 'extract': [('locallist', 'state', 'boolean'), ('')], 'deleteall': [('locallist'), ('')], 'state': [('locallist', 'list', 'extract', 'deleteall'), ('modify')]}
+    boolean_args = {'list': [('state', 'boolean'), ('')], 'modify': [('localist'), ('boolean', 'state')], 'delete': [('locallist', 'state'), ('boolean',)], 'extract': [('locallist', 'state', 'boolean'), ('')], 'deleteall': [('locallist'), ('')], 'state': [('locallist', 'list', 'extract', 'deleteall'), ('modify')]}
 
     handle_opts(args, boolean_args, args.action)
 
@@ -689,6 +689,8 @@ def handleBoolean(args):
     if args.action == "modify":
         if args.boolean:
             OBJECT.modify(args.boolean, args.state, False)
+    if args.action == "delete":
+        OBJECT.delete(args.boolean)
     if args.action == "list":
         OBJECT.list(args.noheading, args.locallist)
     if args.action == "deleteall":
@@ -710,6 +712,7 @@ def setupBooleanParser(subparsers):
     boolean_action = booleanParser.add_mutually_exclusive_group(required=True)
     #add_add(boolean_action)
     parser_add_modify(boolean_action, "boolean")
+    parser_add_delete(boolean_action, "boolean")
     parser_add_list(boolean_action, "boolean")
     parser_add_extract(boolean_action, "boolean")
     parser_add_deleteall(boolean_action, "boolean")
