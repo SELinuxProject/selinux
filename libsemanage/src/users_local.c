@@ -26,17 +26,20 @@ int semanage_user_modify_local(semanage_handle_t *handle,
 static int lookup_seuser(semanage_handle_t *handle,
 			 const semanage_user_key_t *k)
 {
-	semanage_user_t *user;
 	semanage_seuser_t **records;
 	const char *name;
 	const char *sename;
 	unsigned int count;
 	size_t i;
+	int exists;
 	int rc = 0;
-	if (semanage_user_query(handle, k, &user) < 0)
+	if (semanage_user_exists(handle, k, &exists) < 0)
+		return -1;
+	if (!exists)
 		return 0;
-	name = semanage_user_get_name(user);
-	semanage_seuser_list_local(handle, &records, &count);
+	if (semanage_seuser_list_local(handle, &records, &count) < 0)
+		return -1;
+	semanage_user_key_unpack(k, &name);
 	for (i = 0; i < count; i++) {
 		sename = semanage_seuser_get_sename(records[i]);
 		if (strcmp(name, sename) == 0) {
@@ -49,7 +52,6 @@ static int lookup_seuser(semanage_handle_t *handle,
 	for (i = 0; i < count; i++)
 		semanage_seuser_free(records[i]);
 	free(records);
-	semanage_user_free(user);
 	if (rc)
 		errno = EINVAL;
 	return rc;

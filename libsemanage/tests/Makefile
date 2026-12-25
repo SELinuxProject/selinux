@@ -47,6 +47,7 @@ clean distclean:
 	rm -f test-check-ext-changes
 	rm -f test-activedb-flush
 	rm -f test-genhomedircon-login-defs
+	rm -f test-record-read-error
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid
 	./$(EXECUTABLE)
@@ -77,6 +78,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-check-ext-changes
 	./test-activedb-flush
 	./test-genhomedircon-login-defs
+	./test-record-read-error
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -187,3 +189,7 @@ PYTHON ?= python3
 .PHONY: test-python-module-buffer
 test-python-module-buffer:
 	$(PYTHON) regression/test_module_buffer.py
+
+test: test-record-read-error
+test-record-read-error: regression/test_record_read_error.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)

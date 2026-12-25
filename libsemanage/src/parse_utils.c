@@ -123,6 +123,13 @@ int parse_skip_space(semanage_handle_t *handle, parse_info_t *info)
 	free(buffer);
 	buffer = NULL;
 
+	/* getline() also returns -1 when reading or allocating fails */
+	if (info->file_stream &&
+	    (ferror(info->file_stream) || !feof(info->file_stream))) {
+		ERR(handle, "could not read file %s.", info->filename);
+		return STATUS_ERR;
+	}
+
 	return STATUS_SUCCESS;
 
 omem:
