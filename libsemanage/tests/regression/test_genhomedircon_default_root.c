@@ -33,6 +33,14 @@ char *__wrap_semanage_findval(const char *file, const char *key,
 	return !strcmp(key, "HOME") ? strdup(default_root) : NULL;
 }
 
+char *__wrap_semanage_findval_last(const char *file, const char *key,
+				   const char *sep);
+char *__wrap_semanage_findval_last(const char *file, const char *key,
+				   const char *sep)
+{
+	return __wrap_semanage_findval(file, key, sep);
+}
+
 int __wrap_stat(const char *path, struct stat *sb);
 int __real_stat(const char *path, struct stat *sb);
 int __wrap_stat(const char *path, struct stat *sb)

@@ -55,6 +55,17 @@ char *semanage_findval(const char *file, const char *var,
 		       const char *delim) WARN_UNUSED;
 
 /**
+ * Same as semanage_findval(), but for the last instance of var in the file
+ * that has a value.  To be used for files whose owner lets a later setting
+ * of a variable replace an earlier one, like shadow does for /etc/login.defs
+ * and /etc/default/useradd.
+ *
+ * @return NULL if no line gives var a value, or for error
+ */
+char *semanage_findval_last(const char *file, const char *var,
+			    const char *delim) WARN_UNUSED;
+
+/**
  * @param str   string to test
  * @param	 val   prefix
  * @return  1 if val is the prefix of str

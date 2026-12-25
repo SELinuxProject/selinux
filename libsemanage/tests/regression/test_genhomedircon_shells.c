@@ -24,6 +24,14 @@ char *__wrap_semanage_findval(const char *file, const char *key,
 	return !strcmp(key, "HOME") ? strdup("/home") : NULL;
 }
 
+char *__wrap_semanage_findval_last(const char *file, const char *key,
+				   const char *sep);
+char *__wrap_semanage_findval_last(const char *file, const char *key,
+				   const char *sep)
+{
+	return __wrap_semanage_findval(file, key, sep);
+}
+
 void __wrap_setpwent(void);
 void __wrap_endpwent(void);
 struct passwd *__wrap_getpwent(void);

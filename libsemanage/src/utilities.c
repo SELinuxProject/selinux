@@ -55,6 +55,48 @@ char *semanage_findval(const char *file, const char *var, const char *delim)
 	return retval;
 }
 
+char *semanage_findval_last(const char *file, const char *var,
+			    const char *delim)
+{
+	FILE *fd;
+	char *buff = NULL;
+	char *retval = NULL;
+	size_t buff_len = 0;
+
+	assert(file);
+	assert(var);
+
+	if ((fd = fopen(file, "re")) == NULL)
+		return NULL;
+
+	while (getline(&buff, &buff_len, fd) > 0) {
+		char *val;
+		char end;
+
+		if (!semanage_is_prefix(buff, var))
+			continue;
+		/* A longer name that begins with var is another variable. */
+		end = buff[strlen(var)];
+		if (!isspace((unsigned char)end) &&
+		    !(delim && end && strchr(delim, end)))
+			continue;
+		val = semanage_split(buff, delim);
+		if (val)
+			semanage_rtrim(val, '\n');
+		/* A line without a value does not replace an earlier one. */
+		if (!val || !*val) {
+			free(val);
+			continue;
+		}
+		free(retval);
+		retval = val;
+	}
+	free(buff);
+	fclose(fd);
+
+	return retval;
+}
+
 int semanage_is_prefix(const char *str, const char *prefix)
 {
 	if (!str) {

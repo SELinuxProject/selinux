@@ -37,6 +37,14 @@ char *__wrap_semanage_findval(const char *file, const char *key,
 	return value ? strdup(value) : NULL;
 }
 
+char *__wrap_semanage_findval_last(const char *file, const char *key,
+				   const char *sep);
+char *__wrap_semanage_findval_last(const char *file, const char *key,
+				   const char *sep)
+{
+	return __wrap_semanage_findval(file, key, sep);
+}
+
 static struct passwd *carol(void)
 {
 	static char directory[256], name[] = "carol", shell[] = "/bin/bash";
