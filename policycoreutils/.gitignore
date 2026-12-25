@@ -5,6 +5,7 @@ newrole/tests/test_securetty_audit
 newrole/tests/test_tty_access
 newrole/tests/test_tty_class
 newrole/tests/test_tty_label
+newrole/tests/test_tty_restore
 newrole/tests/test_controlling_tty
 run_init/open_init_pty
 run_init/run_init
