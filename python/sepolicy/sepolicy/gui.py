@@ -1975,8 +1975,11 @@ class SELinuxGui():
 
     def update_to_file_equiv(self, *args):
         self.close_popup()
-        dest = self.file_equiv_dest_entry.get_text()
-        src = self.file_equiv_source_entry.get_text()
+        # "Path" (file_equiv_source_entry) is the new path, the target of
+        # semanage fcontext -e; "Equivalence Path" (file_equiv_dest_entry)
+        # is the existing path whose labeling it is given.
+        dest = self.file_equiv_source_entry.get_text()
+        src = self.file_equiv_dest_entry.get_text()
         if self.modify:
             iter = self.get_selected_iter()
             olddest = self.unmarkup(self.liststore.set_value(iter, 0))
