@@ -75,11 +75,13 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-digest-none
 	./test-digest-rule-order
 	./test-restorecon-foreign-proc
+	./test-avc-open-setenforce
 	./test-label-init-failure
 	./test-compare-order ../utils/sefcontext_compile
 	./test-validate-lifetime
 
 clean:
+	rm -f test-avc-open-setenforce
 	rm -f test-context-level
 	rm -f test-restorecon-digest test-restorecon-errors test-restorecon-errno test-restorecon-exclude test-restorecon-xdev test-label-init-oom test-label-merge test-substitution-hash test-substitution-restorecon test-readable-fallback test-digest-inputs
 	rm -f test-restorecon-stale-digest
@@ -253,6 +255,10 @@ test-digest-none: test_digest_none.c ../src/libselinux.a
 test: test-digest-rule-order
 test-digest-rule-order: test_digest_rule_order.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-avc-open-setenforce
+test-avc-open-setenforce: test_avc_open_setenforce.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=security_getenforce,--wrap=security_compute_av_flags_raw $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-label-init-failure
 test-label-init-failure: test_label_init_failure.c android-label.o android-backend.o ../src/libselinux.a

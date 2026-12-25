@@ -223,6 +223,15 @@ static int avc_init_internal(const char *prefix,
 	}
 
 	if (!avc_setenforce) {
+		int unknown = -1;
+
+		/*
+		 * Another thread may handle a setenforce event after the mode
+		 * is read and before it is stored. Mark the mode as unknown
+		 * first: selinux_status_updated() then cannot take the event
+		 * for one already applied, and a mode set meanwhile is kept.
+		 */
+		__atomic_store_n(&avc_enforcing, unknown, __ATOMIC_SEQ_CST);
 		enforcing = security_getenforce();
 		if (enforcing < 0) {
 			avc_log(SELINUX_ERROR,
@@ -231,7 +240,10 @@ static int avc_init_internal(const char *prefix,
 			rc = -1;
 			goto err_status;
 		}
-		avc_enforcing = enforcing;
+		(void)__atomic_compare_exchange_n(&avc_enforcing, &unknown,
+						  enforcing, 0,
+						  __ATOMIC_SEQ_CST,
+						  __ATOMIC_SEQ_CST);
 	}
 	avc_running = 1;
 	return rc;
