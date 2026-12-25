@@ -453,6 +453,7 @@ void cil_db_init(struct cil_db **db)
 	(*db)->num_roles = 0;
 	(*db)->num_users = 0;
 	(*db)->num_cats = 0;
+	(*db)->max_ast_nodes = SIZE_MAX;
 	(*db)->val_to_type = NULL;
 	(*db)->val_to_role = NULL;
 	(*db)->val_to_user = NULL;

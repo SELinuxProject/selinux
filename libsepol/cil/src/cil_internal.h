@@ -53,6 +53,9 @@
 	(0x01 << CIL_DEGENERATE_INHERITANCE_DEPTH)
 #define CIL_DEGENERATE_INHERITANCE_GROWTH 10UL
 
+#define CIL_DEGENERATE_AST_MINIMUM (0x01UL << 20)
+#define CIL_DEGENERATE_AST_GROWTH 10UL
+
 enum cil_pass {
 	CIL_PASS_INIT = 0,
 
@@ -322,6 +325,7 @@ struct cil_db {
 	int num_types;
 	int num_roles;
 	int num_users;
+	size_t max_ast_nodes;
 	struct cil_type **val_to_type;
 	struct cil_role **val_to_role;
 	struct cil_user **val_to_user;

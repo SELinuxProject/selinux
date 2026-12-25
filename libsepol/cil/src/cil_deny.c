@@ -1462,6 +1462,23 @@ exit:
 	return rc;
 }
 
+static int __cil_count_nodes(struct cil_tree_node *node, uint32_t *finished,
+			     void *extra_args)
+{
+	size_t *num_nodes = extra_args;
+
+	if (node->flavor == CIL_BLOCK) {
+		struct cil_block *block = node->data;
+		if (block->is_abstract == CIL_TRUE) {
+			*finished = CIL_TREE_SKIP_HEAD;
+		}
+	} else if (node->flavor == CIL_MACRO) {
+		*finished = CIL_TREE_SKIP_HEAD;
+	}
+	(*num_nodes)++;
+	return SEPOL_OK;
+}
+
 static int cil_process_deny_rules(struct cil_db *db,
 				  struct cil_tree_node *start,
 				  struct cil_list *deny_rules)
@@ -1471,11 +1488,25 @@ static int cil_process_deny_rules(struct cil_db *db,
 
 	cil_list_for_each(item, deny_rules) {
 		struct cil_tree_node *deny_node = item->data;
+		size_t num_nodes = 0;
 		rc = cil_process_deny_rule(db, start, deny_node);
 		if (rc != SEPOL_OK) {
 			goto exit;
 		}
 		cil_tree_node_remove(deny_node);
+
+		/* A deny rule may turn each matching allow rule into several */
+		rc = cil_tree_walk(start, __cil_count_nodes, NULL, NULL,
+				   &num_nodes);
+		if (rc != SEPOL_OK) {
+			goto exit;
+		}
+		if (num_nodes > db->max_ast_nodes) {
+			cil_log(CIL_ERR, "Exceeded max AST nodes (%zu)\n",
+				db->max_ast_nodes);
+			rc = SEPOL_ERR;
+			goto exit;
+		}
 	}
 
 exit:

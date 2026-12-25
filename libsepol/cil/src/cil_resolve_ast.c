@@ -51,6 +51,7 @@
 struct cil_args_resolve {
 	struct cil_db *db;
 	enum cil_pass pass;
+	size_t num_nodes;
 	uint32_t *changed;
 	struct cil_list *to_destroy;
 	struct cil_tree_node *block;
@@ -4259,6 +4260,13 @@ static int __cil_resolve_ast_node_helper(struct cil_tree_node *node,
 		goto exit;
 	}
 
+	if (args->num_nodes++ >= args->db->max_ast_nodes) {
+		cil_tree_log(node, CIL_ERR, "Exceeded max AST nodes (%zu)",
+			     args->db->max_ast_nodes);
+		rc = SEPOL_ERR;
+		goto exit;
+	}
+
 	if (block != NULL) {
 		if (node->flavor == CIL_CAT || node->flavor == CIL_SENS) {
 			cil_tree_log(node, CIL_ERR,
@@ -4491,6 +4499,7 @@ int cil_resolve_ast(struct cil_db *db, struct cil_tree_node *current)
 
 	for (pass = CIL_PASS_TIF; pass < CIL_PASS_NUM; pass++) {
 		extra_args.pass = pass;
+		extra_args.num_nodes = 0;
 		rc = cil_tree_walk(current, __cil_resolve_ast_node_helper,
 				   __cil_resolve_ast_first_child_helper,
 				   __cil_resolve_ast_last_child_helper,
@@ -4499,6 +4508,18 @@ int cil_resolve_ast(struct cil_db *db, struct cil_tree_node *current)
 			cil_log(CIL_INFO, "Pass %i of resolution failed\n",
 				pass);
 			goto exit;
+		}
+
+		if (pass == CIL_PASS_TIF) {
+			/* No blockinherit, call or in has been expanded at
+			 * this point, so the count reflects the source as
+			 * written. Later growth is bounded relative to it.
+			 */
+			db->max_ast_nodes = extra_args.num_nodes *
+					    CIL_DEGENERATE_AST_GROWTH;
+			if (db->max_ast_nodes < CIL_DEGENERATE_AST_MINIMUM) {
+				db->max_ast_nodes = CIL_DEGENERATE_AST_MINIMUM;
+			}
 		}
 
 		if (pass == CIL_PASS_IN_BEFORE) {
