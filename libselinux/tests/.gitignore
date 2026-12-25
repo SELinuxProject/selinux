@@ -34,3 +34,4 @@ test-restorecon-digest
 /test-regex-stems
 /test-label-read-error
 /test-default-lookup-error
+/test-restorecon-openat2
