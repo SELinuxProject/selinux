@@ -47,7 +47,14 @@ endif
 	-mkdir -p $(DESTDIR)$(ETCDIR)
 	install -m 644 sestatus.conf $(DESTDIR)$(ETCDIR)
 
+# The test includes sestatus.c and stands in for what it calls.
+tests/test-sestatus-errors: tests/test_sestatus_errors.c sestatus.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $<
+
+test: tests/test-sestatus-errors
+	./tests/test-sestatus-errors
+
 clean:
-	rm -f sestatus *.o
+	rm -f sestatus *.o tests/test-sestatus-errors
 
 relabel:
