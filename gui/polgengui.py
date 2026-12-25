@@ -677,11 +677,11 @@ class childWindow:
         name = entry.get_text()
         if self.name != name:
             if name in self.all_types:
-                if self.verify(_("Type %s_t already defined in current policy.\nDo you want to continue?") % name, _("Verify Name")) == Gtk.ResponseType.NO:
+                if self.verify(_("Type %s_t already defined in current policy.\nDo you want to continue?") % name, _("Verify Name")) != Gtk.ResponseType.YES:
                     entry.set_text("")
                     return False
             if name in self.all_modules:
-                if self.verify(_("Module %s already loaded in current policy.\nDo you want to continue?") % name, _("Verify Name")) == Gtk.ResponseType.NO:
+                if self.verify(_("Module %s already loaded in current policy.\nDo you want to continue?") % name, _("Verify Name")) != Gtk.ResponseType.YES:
                     entry.set_text("")
                     return False
 
