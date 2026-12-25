@@ -35,6 +35,7 @@ test-restorecon-digest
 /test-regex-stems
 /test-label-read-error
 /test-default-lookup-error
+/test-literal-order
 /test-restorecon-openat2
 /test-mutex-init-missing
 /test-restorecon-relabeled

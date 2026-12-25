@@ -865,6 +865,12 @@ static int load_mmap_spec_node(struct mmap_area *mmap_area, const char *path,
 						    ctx_array);
 			if (rc)
 				return -1;
+
+			/*
+			 * Line numbers are not stored, but specs with the
+			 * same literal match are written in priority order.
+			 */
+			node->literal_specs[i].order = lspec_num - i;
 		}
 	}
 
