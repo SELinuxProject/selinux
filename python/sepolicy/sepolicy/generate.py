@@ -1150,7 +1150,7 @@ allow %s_t %s_t:%s_socket name_%s;
                 tmp = re.sub("TEMPLATETYPE", self.name, script.admin_trans)
                 newsh += re.sub("USER", u, tmp)
 
-        if self.type == LUSER:
+        if self.type == TUSER:
             newsh += re.sub("TEMPLATETYPE", self.name, script.min_login_user_default_context)
         else:
             newsh += re.sub("TEMPLATETYPE", self.name, script.x_login_user_default_context)
