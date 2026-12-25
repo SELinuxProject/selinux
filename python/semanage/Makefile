@@ -37,6 +37,7 @@ test:
 	@$(PYTHON) test-login-import.py
 	@$(PYTHON) test-boolean-import.py
 	@$(PYTHON) test-boolean-delete.py
+	@$(PYTHON) test-export-login.py
 	@$(PYTHON) test-boolean-store.py
 	@$(PYTHON) test-modify-without-type.py
 	@$(PYTHON) test-user-modify.py
