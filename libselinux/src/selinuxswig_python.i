@@ -146,8 +146,10 @@ def copytree(src, dest):
 
 def install(src, dest):
     """ An SELinux-friendly shutil.move method """
-    shutil.move(src, dest)
-    restorecon(dest, recursive=True)
+    # move() tells where src ended up, which is a name in dest when dest
+    # is a directory.  None means that dest is src itself.
+    path = shutil.move(src, dest) or dest
+    restorecon(path, recursive=True)
 
 def policy_open(path, mode="r", **kwargs):
     """ Open a policy configuration file for reading, searching fallback configuration roots (see selinux_policy_open(3)). Returns a file object """

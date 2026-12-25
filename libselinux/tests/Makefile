@@ -46,6 +46,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-android-specfiles
 	$(PYTHON) test_policy_open.py
 	$(PYTHON) test_chcon_recursive.py
+	$(PYTHON) test_install.py
 	./test-regex-tls
 	./test-policy-root-boundary
 	./test-match-limit
