@@ -1097,6 +1097,7 @@ int cil_copy_genfscon(struct cil_db *db, void *data, void **copy,
 
 	new->fs_str = orig->fs_str;
 	new->path_str = orig->path_str;
+	new->file_type = orig->file_type;
 
 	if (orig->context_str != NULL) {
 		new->context_str = orig->context_str;
