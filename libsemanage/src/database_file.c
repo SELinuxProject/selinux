@@ -49,6 +49,7 @@ static int dbase_file_cache(semanage_handle_t *handle, dbase_file_t *dbase)
 
 	parse_info_t *parse_info = NULL;
 	const char *fname = NULL;
+	int status;
 
 	/* A transaction changes the source even when the serial is unchanged. */
 	if (dbase->store_file >= 0 &&
@@ -56,9 +57,10 @@ static int dbase_file_cache(semanage_handle_t *handle, dbase_file_t *dbase)
 		dbase_llist_drop_cache(&dbase->llist);
 	dbase->cache_in_transaction = handle->is_in_transaction;
 
-	/* Already cached */
-	if (!dbase_llist_needs_resync(handle, &dbase->llist))
-		return STATUS_SUCCESS;
+	/* Already cached, or the serial is unreadable: keep the cache */
+	status = dbase_llist_needs_resync(handle, &dbase->llist);
+	if (status <= 0)
+		return status;
 
 	/* Update cache serial */
 	dbase_llist_cache_init(&dbase->llist);

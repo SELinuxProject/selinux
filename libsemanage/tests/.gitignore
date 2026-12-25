@@ -36,3 +36,4 @@ test-genhomedircon-default-root
 /test-final-stat-error
 /test-split-fc
 /test-findval-indent
+/test-cache-serial-error
