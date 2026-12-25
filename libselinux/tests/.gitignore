@@ -48,3 +48,4 @@ test-restorecon-digest
 /test-getdefaultcon-status
 /test-raw-context-to-color
 /test-digest-none
+/test-digest-rule-order

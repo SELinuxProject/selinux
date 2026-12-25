@@ -79,6 +79,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-getdefaultcon-status
 	./test-raw-context-to-color
 	./test-digest-none
+	./test-digest-rule-order
 
 clean:
 	rm -f test-context-level
@@ -120,6 +121,7 @@ clean:
 	rm -f test-getdefaultcon-status
 	rm -f test-raw-context-to-color
 	rm -f test-digest-none
+	rm -f test-digest-rule-order
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -270,3 +272,7 @@ test-raw-context-to-color: test_raw_context_to_color.c ../src/libselinux.a
 test: test-digest-none
 test-digest-none: test_digest_none.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=getfilecon_raw,--wrap=setfilecon_raw,--wrap=getxattr,--wrap=fsetxattr,--wrap=fremovexattr,--wrap=fstatfs,--wrap=fstatfs64 $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-digest-rule-order
+test-digest-rule-order: test_digest_rule_order.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread

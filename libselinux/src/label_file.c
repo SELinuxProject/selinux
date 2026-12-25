@@ -2298,6 +2298,8 @@ static struct lookup_result *all_node_specs(struct spec_node *node,
 
 		*r = (struct lookup_result){
 			.regex_str = rspec->regex_str,
+			.lineno = rspec->lineno,
+			.inputno = rspec->inputno,
 			.prefix_len = rspec->prefix_len,
 			.file_kind = rspec->file_kind,
 			.lr = &rspec->lr,
@@ -2521,6 +2523,8 @@ static struct lookup_result *lookup_check_node(struct spec_node *node,
 
 				*r = (struct lookup_result){
 					.regex_str = rspec->regex_str,
+					.lineno = rspec->lineno,
+					.inputno = rspec->inputno,
 					.prefix_len = rspec->prefix_len,
 					.file_kind = rspec->file_kind,
 					.lr = &rspec->lr,
@@ -2867,6 +2871,22 @@ oom:
 	return false;
 }
 
+/* Order regex matches the way lookup prefers them: the last one wins */
+static int compare_regex_result(const void *p1, const void *p2)
+{
+	const struct lookup_result *r1 =
+		*(const struct lookup_result *const *)p1;
+	const struct lookup_result *r2 =
+		*(const struct lookup_result *const *)p2;
+	int ret;
+
+	ret = spaceship_cmp(r1->inputno, r2->inputno);
+	if (ret)
+		return ret;
+
+	return spaceship_cmp(r1->lineno, r2->lineno);
+}
+
 static bool hash_all_partial_matches(struct selabel_handle *rec,
 				     const char *key, uint8_t *digest)
 {
@@ -2884,6 +2904,40 @@ static bool hash_all_partial_matches(struct selabel_handle *rec,
 	}
 
 	/*
+	 * The matches are listed node by node, but lookup decides between
+	 * regex specs of different nodes by their input order. Hash the regex
+	 * matches in that order, after the literal ones which always take
+	 * precedence, so that the digest changes whenever the precedence does.
+	 */
+	const struct lookup_result **ordered;
+	size_t matches_num = 0, literals_num = 0, literal_idx, regex_idx;
+
+	for (const struct lookup_result *m = matches; m; m = m->next) {
+		matches_num++;
+		if (!m->has_meta_chars)
+			literals_num++;
+	}
+
+	/* without the list there is no digest, and the caller relabels */
+	ordered = calloc(matches_num, sizeof(*ordered));
+	if (!ordered) {
+		free_lookup_result(matches);
+		return false;
+	}
+
+	literal_idx = 0;
+	regex_idx = literals_num;
+	for (const struct lookup_result *m = matches; m; m = m->next) {
+		if (m->has_meta_chars)
+			ordered[regex_idx++] = m;
+		else
+			ordered[literal_idx++] = m;
+	}
+
+	qsort(ordered + literals_num, matches_num - literals_num,
+	      sizeof(*ordered), compare_regex_result);
+
+	/*
 	 * <<none>> entries override less specific ones, so they are part of
 	 * the digest, but on their own they do not label anything.
 	 */
@@ -2891,7 +2945,8 @@ static bool hash_all_partial_matches(struct selabel_handle *rec,
 	Sha1Context context;
 	Sha1Initialise(&context);
 
-	for (const struct lookup_result *m = matches; m; m = m->next) {
+	for (size_t i = 0; i < matches_num; i++) {
+		const struct lookup_result *m = ordered[i];
 		const char *regex_str = m->regex_str;
 		uint8_t file_kind = m->file_kind;
 		const char *ctx_raw = m->lr->ctx_raw;
@@ -2904,6 +2959,7 @@ static bool hash_all_partial_matches(struct selabel_handle *rec,
 		Sha1Update(&context, ctx_raw, strlen(ctx_raw) + 1);
 	}
 
+	free(ordered);
 	free_lookup_result(matches);
 
 	if (!any_context) {
