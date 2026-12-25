@@ -19,3 +19,4 @@ test-genhomedircon-default-root
 /test-verify-kernel
 /test-verify-linked
 /test-genhomedircon-shells
+/test-genhomedircon-libuser

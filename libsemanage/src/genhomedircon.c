@@ -670,8 +670,43 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 	free(path);
 
 	path = semanage_findval(PATH_ETC_LIBUSER, "LU_HOMEDIRECTORY", "=");
-	if (path && *path) {
-		if (semanage_list_push(&homedir_list, path))
+	if (path) {
+		/*
+		 * LU_HOMEDIRECTORY is not a directory that contains home
+		 * directories but the template for the home directory of one
+		 * user, e.g. " /home/%n", in which libuser replaces %n by the
+		 * user name, %u by the UID and %d by the date.  Use the
+		 * directory the homes are created in.  A template with a
+		 * placeholder before its last component, or with the homes
+		 * directly below the root, has no such directory and is
+		 * ignored.
+		 */
+		char *tmpl = path + strspn(path, " \t");
+		size_t len = strlen(tmpl);
+		char *sub;
+
+		while (len > 0 && isspace((unsigned char)tmpl[len - 1]))
+			tmpl[--len] = '\0';
+
+		for (sub = strchr(tmpl, '%'); sub; sub = strchr(sub + 1, '%')) {
+			if (sub[1] == 'n' || sub[1] == 'u' || sub[1] == 'd')
+				break;
+		}
+		if (sub) {
+			const char *rest = strchr(sub, '/');
+
+			if (rest && rest[strspn(rest, "/")] != '\0') {
+				*tmpl = '\0';
+			} else {
+				while (sub > tmpl && *sub != '/')
+					sub--;
+				while (sub > tmpl && sub[-1] == '/')
+					sub--;
+				*sub = '\0';
+			}
+		}
+
+		if (*tmpl && semanage_list_push(&homedir_list, tmpl))
 			goto fail;
 	}
 	free(path);
