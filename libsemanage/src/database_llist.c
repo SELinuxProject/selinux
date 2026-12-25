@@ -107,7 +107,10 @@ static int dbase_llist_cache_locate(semanage_handle_t *handle,
 	if (dbase->dtable->cache(handle, dbase) < 0)
 		goto err;
 
-	for (ptr = dbase->cache; ptr != NULL; ptr = ptr->next) {
+	/* Records are prepended, so the cache is in reverse order. Search it
+	 * from the tail: if the backing file has several records with the
+	 * same key, its readers (e.g. getseuserbyname()) use the first one. */
+	for (ptr = dbase->cache_tail; ptr != NULL; ptr = ptr->prev) {
 		if (!dbase->rtable->compare(ptr->data, key)) {
 			*entry = ptr;
 			return STATUS_SUCCESS;
@@ -199,11 +202,18 @@ int dbase_llist_modify(semanage_handle_t *handle, dbase_llist_t *dbase,
 			goto err;
 		dbase->cache->modified = 1;
 	} else {
-		if (dbase->rtable->clone(handle, data, &replacement) < 0)
-			goto err;
-		dbase->rtable->free(entry->data);
-		entry->data = replacement;
-		entry->modified = 1;
+		/* Replace every record with this key, so that readers of the
+		 * backing file see the new value whichever of them they use */
+		for (; entry != NULL; entry = entry->prev) {
+			if (dbase->rtable->compare(entry->data, key))
+				continue;
+			if (dbase->rtable->clone(handle, data, &replacement) <
+			    0)
+				goto err;
+			dbase->rtable->free(entry->data);
+			entry->data = replacement;
+			entry->modified = 1;
+		}
 	}
 
 	dbase->modified = 1;
