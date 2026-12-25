@@ -127,6 +127,8 @@ int semanage_make_sandbox(semanage_handle_t *sh);
 
 int semanage_make_final(semanage_handle_t *sh);
 
+int semanage_recover_final(semanage_handle_t *sh);
+
 int semanage_get_cil_paths(semanage_handle_t *sh,
 			   semanage_module_info_t *modinfos, int len,
 			   char ***filenames);

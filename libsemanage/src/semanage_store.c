@@ -1992,6 +1992,41 @@ cleanup:
 	return status;
 }
 
+/* Load the installed policy, unless the store is not the one that the
+ * system uses.  Return 0 on success, -1 on error.
+ */
+static int semanage_load_final(semanage_handle_t *sh)
+{
+	/* This stats what libselinux says the active store is (according to config)
+	 * and what we are installing to, to decide if they are the same store. If
+	 * they are not then we do not reload policy.
+	 */
+	const char *really_active_store = selinux_policy_root();
+	struct stat astore;
+	struct stat istore;
+	const char *storepath = semanage_final_path(SEMANAGE_FINAL_SELINUX,
+						    SEMANAGE_FINAL_TOPLEVEL);
+
+	if (stat(really_active_store, &astore) == 0) {
+		if (stat(storepath, &istore)) {
+			ERR(sh, "Could not stat store path %s.", storepath);
+			return -1;
+		}
+
+		if (!(astore.st_ino == istore.st_ino &&
+		      astore.st_dev == istore.st_dev)) {
+			/* They are not the same store */
+			return 0;
+		}
+	} else if (errno == ENOENT &&
+		   strcmp(really_active_store, storepath) != 0) {
+		errno = 0;
+		return 0;
+	}
+
+	return semanage_reload_policy(sh) ? -1 : 0;
+}
+
 /* Load the contexts of the final tmp into the final selinux directory.
  * Return 0 on success, -3 on error.
  */
@@ -2040,44 +2075,556 @@ static int semanage_install_final_tmp(semanage_handle_t *sh)
 		}
 	}
 
-	if (!sh->do_reload)
-		goto skip_reload;
-
-	/* This stats what libselinux says the active store is (according to config)
-	 * and what we are installing to, to decide if they are the same store. If
-	 * they are not then we do not reload policy.
-	 */
-	const char *really_active_store = selinux_policy_root();
-	struct stat astore;
-	struct stat istore;
-	const char *storepath = semanage_final_path(SEMANAGE_FINAL_SELINUX,
-						    SEMANAGE_FINAL_TOPLEVEL);
-
-	if (stat(really_active_store, &astore) == 0) {
-		if (stat(storepath, &istore)) {
-			ERR(sh, "Could not stat store path %s.", storepath);
-			goto cleanup;
-		}
-
-		if (!(astore.st_ino == istore.st_ino &&
-		      astore.st_dev == istore.st_dev)) {
-			/* They are not the same store */
-			goto skip_reload;
-		}
-	} else if (errno == ENOENT &&
-		   strcmp(really_active_store, storepath) != 0) {
-		errno = 0;
-		goto skip_reload;
-	}
-
-	if (semanage_reload_policy(sh)) {
+	if (sh->do_reload && semanage_load_final(sh) != 0)
 		goto cleanup;
-	}
 
-skip_reload:
 	status = 0;
 cleanup:
 	return status;
+}
+
+/* What semanage_save_final() keeps to undo an install that fails is in a
+ * directory of its own in the directory of the installed files, and so in
+ * their file system.  A file that the commit installs is kept there as it
+ * is, by a link to it, while the commit puts its own file in its place:
+ * putting it back gives the file itself, with its mode, owner, group, ACL
+ * and label, and a symbolic link is one again.  A file that the commit does
+ * not install is not touched, and nothing is kept for it.
+ *
+ * The record names the files that are kept and those that were not there,
+ * and has the commit number of the store that they belong to and the one
+ * that the store gets with the commit.  It is written last and by a rename,
+ * and is removed first: the kept files count if and only if it is there,
+ * and the commit is made when it is gone.  The number of the active store
+ * does not tell: it is that of the commit while its files are installed,
+ * and stays that if the store of before cannot be put back.
+ */
+#define SEMANAGE_FINAL_PREV "/.semanage-prev"
+#define SEMANAGE_FINAL_PREV_RECORD "/record"
+
+enum semanage_prev_file {
+	PREV_UNTOUCHED = 0, /* not a file that the commit installs */
+	PREV_KEPT, /* the installed file is kept */
+	PREV_ABSENT, /* there was no installed file */
+};
+
+struct semanage_prev {
+	int old; /* commit number of the store that the kept files are of */
+	int new; /* commit number of the store that replaces it */
+	enum semanage_prev_file file[SEMANAGE_FINAL_PATH_NUM];
+};
+
+/* Compose the name of @name in the directory of the kept files.  Return 0
+ * on success, -1 if it does not fit.
+ */
+static int semanage_prev_path(semanage_handle_t *sh, const char *name,
+			      char *path, size_t size)
+{
+	int ret = snprintf(path, size, "%s%s%s",
+			   semanage_final_path(SEMANAGE_FINAL_SELINUX,
+					       SEMANAGE_FINAL_TOPLEVEL),
+			   SEMANAGE_FINAL_PREV, name);
+
+	if (ret < 0 || (size_t)ret >= size) {
+		errno = ENAMETOOLONG;
+		ERR(sh, "Unable to compose the final paths.");
+		return -1;
+	}
+	return 0;
+}
+
+/* Read the record of the kept files.  Return 1 if there is one, 0 if there
+ * is none, and -1 if that cannot be told or if it cannot be read: a record
+ * that is there and says nothing leaves the kept files as they are.
+ */
+static int semanage_prev_read(semanage_handle_t *sh, struct semanage_prev *prev)
+{
+	char path[PATH_MAX];
+	char *line = NULL;
+	const char *name;
+	size_t size = 0;
+	ssize_t len;
+	FILE *fp;
+	int i, n, status = -1;
+	bool end = false;
+	enum semanage_prev_file what;
+
+	memset(prev, 0, sizeof(*prev));
+	prev->old = -1;
+	if (semanage_prev_path(sh, SEMANAGE_FINAL_PREV_RECORD, path,
+			       sizeof(path)) < 0)
+		return -1;
+	fp = fopen(path, "re");
+	if (!fp) {
+		if (errno == ENOENT)
+			return 0;
+		ERR(sh, "Could not open %s.", path);
+		return -1;
+	}
+	while ((len = getline(&line, &size, fp)) > 0) {
+		if (end || line[len - 1] != '\n' || strlen(line) != (size_t)len)
+			goto invalid;
+		line[len - 1] = '\0';
+		if (prev->old < 0) {
+			n = 0;
+			if (sscanf(line, "commit %d %d%n", &prev->old,
+				   &prev->new, &n) != 2 ||
+			    n == 0 || line[n] != '\0' || prev->old < 0 ||
+			    prev->new < 0) {
+				prev->old = -1;
+				goto invalid;
+			}
+			continue;
+		}
+		if (!strcmp(line, "end")) {
+			end = true;
+			continue;
+		}
+		if (!strncmp(line, "kept ", 5)) {
+			what = PREV_KEPT;
+			name = line + 5;
+		} else if (!strncmp(line, "absent ", 7)) {
+			what = PREV_ABSENT;
+			name = line + 7;
+		} else {
+			goto invalid;
+		}
+		for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++)
+			if (!strcmp(name, semanage_final_suffix[i]))
+				break;
+		if (i == SEMANAGE_FINAL_PATH_NUM ||
+		    prev->file[i] != PREV_UNTOUCHED)
+			goto invalid;
+		prev->file[i] = what;
+	}
+	if (ferror(fp)) {
+		ERR(sh, "Could not read %s.", path);
+		goto out;
+	}
+	if (!end)
+		goto invalid;
+	status = 1;
+	goto out;
+
+invalid:
+	errno = EINVAL;
+	ERR(sh, "%s does not say which installed files a commit has kept.",
+	    path);
+out:
+	free(line);
+	fclose(fp);
+	return status;
+}
+
+/* Write the record of the kept files.  Return 0 on success, -1 on error. */
+static int semanage_prev_write(semanage_handle_t *sh,
+			       const struct semanage_prev *prev)
+{
+	char path[PATH_MAX];
+	char tmp[PATH_MAX];
+	FILE *fp;
+	int i, fd;
+
+	if (semanage_prev_path(sh, SEMANAGE_FINAL_PREV_RECORD, path,
+			       sizeof(path)) < 0 ||
+	    semanage_prev_path(sh, SEMANAGE_FINAL_PREV_RECORD ".tmp", tmp,
+			       sizeof(tmp)) < 0)
+		return -1;
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+		  S_IRUSR | S_IWUSR);
+	fp = fd < 0 ? NULL : fdopen(fd, "w");
+	if (!fp) {
+		ERR(sh, "Could not create %s.", tmp);
+		if (fd >= 0)
+			close(fd);
+		return -1;
+	}
+	fprintf(fp, "commit %d %d\n", prev->old, prev->new);
+	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
+		if (prev->file[i] != PREV_UNTOUCHED)
+			fprintf(fp, "%s %s\n",
+				prev->file[i] == PREV_KEPT ? "kept" : "absent",
+				semanage_final_suffix[i]);
+	}
+	fprintf(fp, "end\n");
+	if (fflush(fp) != 0 || ferror(fp) || fsync(fd) < 0) {
+		ERR(sh, "Could not write %s.", tmp);
+		fclose(fp);
+		return -1;
+	}
+	if (fclose(fp) != 0 || rename(tmp, path) < 0) {
+		ERR(sh, "Could not write %s.", path);
+		return -1;
+	}
+	return 0;
+}
+
+/* Remove the record of the kept files, which do not count any more then.
+ * Return 0 on success or if there is none, -1 on error.
+ */
+static int semanage_prev_discard(semanage_handle_t *sh)
+{
+	char path[PATH_MAX];
+
+	if (semanage_prev_path(sh, SEMANAGE_FINAL_PREV_RECORD, path,
+			       sizeof(path)) < 0)
+		return -1;
+	if (unlink(path) < 0 && errno != ENOENT) {
+		ERR(sh, "Could not remove %s.", path);
+		return -1;
+	}
+	return 0;
+}
+
+/* Remove the record, the kept files and their directory.  Only what
+ * semanage_save_final() puts there is removed, and no link is followed.
+ * Return 0 on success or if there is nothing, -1 on error.
+ */
+static int semanage_forget_final(semanage_handle_t *sh)
+{
+	char top[PATH_MAX];
+	char path[PATH_MAX];
+	char *dir;
+	int i;
+
+	/* the record goes first: the rest is nothing without it */
+	if (semanage_prev_discard(sh) < 0)
+		return -1;
+	if (semanage_prev_path(sh, "", top, sizeof(top)) < 0 ||
+	    semanage_prev_path(sh, SEMANAGE_FINAL_PREV_RECORD ".tmp", path,
+			       sizeof(path)) < 0)
+		return -1;
+	(void)unlink(path);
+
+	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
+		if (semanage_prev_path(sh, semanage_final_suffix[i], path,
+				       sizeof(path)) < 0)
+			return -1;
+		(void)unlink(path);
+		/* and the directories of the file, as far as they are empty */
+		for (dir = dirname(path); strlen(dir) > strlen(top);
+		     dir = dirname(dir)) {
+			if (rmdir(dir) < 0)
+				break;
+		}
+	}
+	if (rmdir(top) < 0 && errno != ENOENT) {
+		ERR(sh, "Could not remove %s.", top);
+		return -1;
+	}
+	return 0;
+}
+
+/* Keep the installed version of every file that the commit installs, to
+ * undo an install that fails: a link to the file, or a note that there is
+ * none.  @old is the commit number of the store before this commit, and
+ * @new the one that the store gets with it.  Return 0 on success, -1 on
+ * error.
+ */
+static int semanage_save_final(semanage_handle_t *sh, int old, int new)
+{
+	struct semanage_prev prev;
+	const char *src, *dst;
+	struct stat sb;
+	char path[PATH_MAX];
+	char fn[PATH_MAX];
+	int i;
+
+	/* semanage_recover_final() has put back what a commit had left when
+	 * the transaction began, or the transaction did not begin */
+	switch (semanage_prev_read(sh, &prev)) {
+	case 0:
+		break;
+	case 1:
+		errno = EBUSY;
+		ERR(sh,
+		    "The files that were installed before a commit that failed are still to be put back.");
+		return -1;
+	default:
+		return -1;
+	}
+	if (semanage_forget_final(sh) < 0)
+		return -1;
+
+	memset(&prev, 0, sizeof(prev));
+	prev.old = old;
+	prev.new = new;
+	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
+		src = semanage_final_path(SEMANAGE_FINAL_TMP, i);
+		dst = semanage_final_path(SEMANAGE_FINAL_SELINUX, i);
+
+		/* as semanage_install_final_tmp() has it */
+		if (stat(src, &sb) != 0 || (sh->conf->disable_genhomedircon &&
+					    i == SEMANAGE_FC_HOMEDIRS))
+			continue;
+
+		if (lstat(dst, &sb) != 0) {
+			if (errno != ENOENT) {
+				ERR(sh, "Could not stat %s.", dst);
+				goto err;
+			}
+			prev.file[i] = PREV_ABSENT;
+			continue;
+		}
+		if (semanage_prev_path(sh, semanage_final_suffix[i], path,
+				       sizeof(path)) < 0)
+			goto err;
+		strcpy(fn, path);
+		if (semanage_mkpath(sh, dirname(fn)) < 0)
+			goto err;
+		/* the file itself, not what a symbolic link leads to */
+		if (linkat(AT_FDCWD, dst, AT_FDCWD, path, 0) < 0) {
+			ERR(sh, "Could not keep %s as %s.", dst, path);
+			goto err;
+		}
+		prev.file[i] = PREV_KEPT;
+	}
+
+	/* the files count from here on */
+	if (semanage_prev_path(sh, "", path, sizeof(path)) < 0 ||
+	    semanage_mkpath(sh, path) < 0 || semanage_prev_write(sh, &prev) < 0)
+		goto err;
+	return 0;
+
+err:
+	(void)semanage_forget_final(sh);
+	return -1;
+}
+
+/* Put back the installed files that semanage_save_final() has kept for a
+ * commit that failed, and remove those that the commit has added, when the
+ * active store is the one of before the commit again.  A file that the
+ * commit did not install is left alone.  The policy is loaded if it is one
+ * of these files and if every file is the one of before: a handle that
+ * does not load the policy puts the files back without it, which is all
+ * that a commit of its own does.
+ *
+ * Return 0 if the installed files are those of before the commit, the
+ * policy was loaded as before, and the kept files and their record were
+ * removed.  Return -1 otherwise.  The kept files and the record stay then,
+ * and no file is put back at all if one that the record names is missing
+ * or is neither a file nor a symbolic link.
+ */
+static int semanage_restore_final(semanage_handle_t *sh,
+				  const struct semanage_prev *prev)
+{
+	const char *dst;
+	struct stat kept, sb;
+	char path[PATH_MAX];
+	char tmp[PATH_MAX];
+	int i, n, status = 0;
+
+	/* every file has to be known before any of them is touched */
+	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
+		if (prev->file[i] != PREV_KEPT)
+			continue;
+		if (semanage_prev_path(sh, semanage_final_suffix[i], path,
+				       sizeof(path)) < 0)
+			return -1;
+		if (lstat(path, &kept) < 0 ||
+		    (!S_ISREG(kept.st_mode) && !S_ISLNK(kept.st_mode))) {
+			ERR(sh,
+			    "%s is not the file that %s was before the commit that failed.",
+			    path,
+			    semanage_final_path(SEMANAGE_FINAL_SELINUX, i));
+			return -1;
+		}
+	}
+
+	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
+		dst = semanage_final_path(SEMANAGE_FINAL_SELINUX, i);
+
+		if (prev->file[i] == PREV_UNTOUCHED)
+			continue;
+		if (prev->file[i] == PREV_ABSENT) {
+			/* dst didn't exist before the install */
+			if (unlink(dst) < 0 && errno != ENOENT) {
+				ERR(sh, "Could not remove %s.", dst);
+				status = -1;
+			}
+			continue;
+		}
+
+		n = snprintf(tmp, sizeof(tmp), "%s~prev", dst);
+		if (n < 0 || (size_t)n >= sizeof(tmp) ||
+		    semanage_prev_path(sh, semanage_final_suffix[i], path,
+				       sizeof(path)) < 0 ||
+		    lstat(path, &kept) < 0) {
+			ERR(sh, "Could not put %s back.", dst);
+			status = -1;
+			continue;
+		}
+		/* the commit did not get as far as this file */
+		if (lstat(dst, &sb) == 0 && sb.st_dev == kept.st_dev &&
+		    sb.st_ino == kept.st_ino)
+			continue;
+		/* By another link to the kept file, which stays where it is
+		 * until all files are back: this can be done again. */
+		if ((unlink(tmp) < 0 && errno != ENOENT) ||
+		    linkat(AT_FDCWD, path, AT_FDCWD, tmp, 0) < 0) {
+			ERR(sh, "Could not put %s back as %s.", path, dst);
+			status = -1;
+		} else if (rename(tmp, dst) < 0) {
+			ERR(sh, "Could not put %s back as %s.", path, dst);
+			(void)unlink(tmp);
+			status = -1;
+		}
+	}
+
+	if (status == 0 && sh->do_reload &&
+	    prev->file[SEMANAGE_KERNEL] == PREV_KEPT &&
+	    semanage_load_final(sh) != 0)
+		status = -1;
+
+	if (status == 0 && semanage_forget_final(sh) < 0)
+		status = -1;
+	return status;
+}
+
+/* Read the commit number of a store directory into @serial.  Return 0 on
+ * success, 1 if the directory is not there, and -1 on error.
+ */
+static int semanage_store_serial(semanage_handle_t *sh,
+				 enum semanage_store_defs store, int *serial)
+{
+	const char *dir = semanage_path(store, SEMANAGE_TOPLEVEL);
+	const char *name = semanage_path(store, SEMANAGE_COMMIT_NUM_FILE);
+	struct stat sb;
+	char buf[32];
+	ssize_t len;
+	int fd;
+
+	if (stat(dir, &sb) < 0) {
+		if (errno == ENOENT)
+			return 1;
+		ERR(sh, "Could not stat directory %s.", dir);
+		return -1;
+	}
+	*serial = 0;
+	fd = open(name, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		/* as semanage_direct_get_serial() has it */
+		if (errno == ENOENT)
+			return 0;
+		ERR(sh, "Could not open commit number file %s.", name);
+		return -1;
+	}
+	len = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (len < 0) {
+		ERR(sh, "Error while reading commit number from %s.", name);
+		return -1;
+	}
+	buf[len] = '\0';
+	if (sscanf(buf, "%d", serial) != 1) {
+		*serial = 0;
+	} else if (*serial < 0) {
+		ERR(sh,
+		    "Commit number file %s is corrupted; it should only contain a non-negative integer.",
+		    name);
+		return -1;
+	}
+	return 0;
+}
+
+/* Make the store of before a commit that failed the active one again, if
+ * the commit could not do that: the active store is then the one that was
+ * not installed, or there is none but an empty one that was made since, and
+ * the one of before is still where the commit has moved it.  Return 0 if the active store is the one that the
+ * kept files belong to, -1 if it is not or if that cannot be told.
+ */
+static int semanage_recover_store(semanage_handle_t *sh,
+				  const struct semanage_prev *prev)
+{
+	const char *active = semanage_path(SEMANAGE_ACTIVE, SEMANAGE_TOPLEVEL);
+	const char *backup =
+		semanage_path(SEMANAGE_PREVIOUS, SEMANAGE_TOPLEVEL);
+	const char *sandbox = semanage_path(SEMANAGE_TMP, SEMANAGE_TOPLEVEL);
+	struct stat sb;
+	int rc, serial = 0, previous = 0;
+
+	rc = semanage_store_serial(sh, SEMANAGE_ACTIVE, &serial);
+	if (rc < 0)
+		return -1;
+	if (rc == 0 && serial == prev->old)
+		return 0;
+	/* A directory without a commit number is no store that was ever
+	 * committed: semanage_create_store() makes one where none is. */
+	if (rc == 0 && serial != prev->new && (serial != 0 || prev->old == 0)) {
+		ERR(sh,
+		    "%s has commit number %d, which is neither the one of before the commit that failed nor its own.",
+		    active, serial);
+		return -1;
+	}
+
+	if (semanage_store_serial(sh, SEMANAGE_PREVIOUS, &previous) != 0 ||
+	    previous != prev->old) {
+		ERR(sh,
+		    "The store of before the commit that failed is neither %s nor %s.",
+		    active, backup);
+		return -1;
+	}
+	if (rc == 0) {
+		/* out of the way with the store that was not installed */
+		if (lstat(sandbox, &sb) == 0) {
+			if (semanage_remove_directory(sandbox) != 0) {
+				ERR(sh, "Could not remove %s.", sandbox);
+				return -1;
+			}
+		} else if (errno != ENOENT) {
+			ERR(sh, "Could not stat directory %s.", sandbox);
+			return -1;
+		}
+		if (semanage_rename(sh, active, sandbox) < 0) {
+			ERR(sh, "Error while renaming %s back to %s.", active,
+			    sandbox);
+			return -1;
+		}
+	}
+	if (semanage_rename(sh, backup, active) < 0) {
+		ERR(sh, "Error while renaming %s back to %s.", backup, active);
+		return -1;
+	}
+	return 0;
+}
+
+/* Called with the transaction lock, before anything of the transaction
+ * reads the store or an installed file: undo what a commit that failed
+ * could not undo itself.  The record of the kept files says that there was
+ * one, see semanage_save_final(): its store is not the active one any
+ * more, and the files that it has installed go.  Return 0 if the store and
+ * the installed files are those of the last commit that was made, -1 if
+ * they are not or if that cannot be told: the transaction must not begin
+ * then.
+ */
+int semanage_recover_final(semanage_handle_t *sh)
+{
+	struct semanage_prev prev;
+	int status;
+
+	status = semanage_prev_read(sh, &prev);
+	if (status == 0)
+		return 0;
+	if (status > 0) {
+		status = semanage_get_active_lock(sh);
+		if (status == 0) {
+			status = semanage_recover_store(sh, &prev);
+			if (status == 0)
+				status = semanage_restore_final(sh, &prev);
+			semanage_release_active_lock(sh);
+		}
+	}
+	if (status < 0) {
+		ERR(sh,
+		    "A commit has failed, and the store or the files that were installed in %s before it could not be put back.  The files are kept in %s%s.",
+		    semanage_final_path(SEMANAGE_FINAL_SELINUX,
+					SEMANAGE_FINAL_TOPLEVEL),
+		    semanage_final_path(SEMANAGE_FINAL_SELINUX,
+					SEMANAGE_FINAL_TOPLEVEL),
+		    SEMANAGE_FINAL_PREV);
+		return -1;
+	}
+	return 0;
 }
 
 /* Prepare the sandbox to be installed by making a backup of the
@@ -2097,6 +2644,8 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 	const char *sandbox = semanage_path(SEMANAGE_TMP, SEMANAGE_TOPLEVEL);
 	struct stat buf;
 	struct selabel_handle *sehandle;
+	struct semanage_prev prev;
+	bool undo = false;
 
 	/* update the commit number */
 	if ((commit_number = semanage_direct_get_serial(sh)) < 0) {
@@ -2140,7 +2689,12 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 
 	retval = commit_number;
 
+	/* keep the installed files, to put them back if the install fails */
+	if (semanage_save_final(sh, commit_number - 1, commit_number) < 0) {
+		return -1;
+	}
 	if (semanage_get_active_lock(sh) < 0) {
+		(void)semanage_forget_final(sh);
 		return -1;
 	}
 	/* make the backup of the current active directory */
@@ -2171,16 +2725,21 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 		/* note that if an error occurs during the next
 		 * function then the store will be left in an
 		 * inconsistent state */
-		if (semanage_rename(sh, backup, active) < 0)
-			ERR(sh, "Error while renaming %s back to %s.", backup,
-			    active);
+		if (semanage_rename(sh, backup, active) < 0) {
+			ERR(sh,
+			    "Error while renaming %s back to %s.  The next transaction tries again.",
+			    backup, active);
+			undo = true;
+		}
 		retval = -1;
 		goto cleanup;
 	}
-	if (semanage_install_final_tmp(sh) != 0) {
-		/* note that if an error occurs during the next three
-		 * function then the store will be left in an
-		 * inconsistent state */
+	undo = true;
+	/* The commit is made when the record of the kept files is removed,
+	 * and not before: until then the store of before and its files are
+	 * to be put back, here or by the next transaction. */
+	if (semanage_install_final_tmp(sh) != 0 ||
+	    semanage_prev_discard(sh) != 0) {
 		int errsv = errno;
 		if (semanage_rename(sh, active, sandbox) < 0)
 			ERR(sh, "Error while renaming %s back to %s.", active,
@@ -2188,12 +2747,21 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 		else if (semanage_rename(sh, backup, active) < 0)
 			ERR(sh, "Error while renaming %s back to %s.", backup,
 			    active);
-		else
-			semanage_install_final_tmp(sh);
+		else if (semanage_prev_read(sh, &prev) == 1 &&
+			 semanage_restore_final(sh, &prev) == 0)
+			undo = false;
+		if (undo)
+			ERR(sh,
+			    "Could not put back the store and load all the files that were installed in %s before.  The next transaction tries again.",
+			    semanage_final_path(SEMANAGE_FINAL_SELINUX,
+						SEMANAGE_FINAL_TOPLEVEL));
 		errno = errsv;
 		retval = -1;
 		goto cleanup;
 	}
+	undo = false;
+	/* the kept files are of no use any more */
+	(void)semanage_forget_final(sh);
 
 	if (!sh->conf->save_previous) {
 		int errsv = errno;
@@ -2207,6 +2775,11 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 	}
 
 cleanup:
+	/* Nothing was installed and the store is the one of before: the kept
+	 * files are not needed, and a transaction that found their record
+	 * would take the commit for one to undo. */
+	if (retval < 0 && !undo)
+		(void)semanage_forget_final(sh);
 	semanage_release_active_lock(sh);
 
 	if (sh->conf->relabel_store) {

@@ -1,0 +1,790 @@
+/* SPDX-License-Identifier: CC0-1.0 */
+#define _GNU_SOURCE
+#undef NDEBUG
+#include <assert.h>
+#include <errno.h>
+#include <ftw.h>
+#include <glob.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <sys/xattr.h>
+#include <unistd.h>
+#include <selinux/selinux.h>
+#include <semanage/semanage.h>
+
+/*
+ * A commit that fails while its files are installed or loaded has to leave
+ * the files under etc/selinux as they were, like the module store.  The
+ * load_policy program used here keeps a copy of the policy that it is asked
+ * to load.  All paths are relative to the root of the test store, which is
+ * the working directory.
+ *
+ * The files are the ones of before, not copies of them: a symbolic link is
+ * one again, and a file has its ACL.  A file that the commit does not
+ * install is not touched.
+ *
+ * Where the files cannot all be put back, the policy is not loaded once
+ * more and the files of before the commit stay where they are kept.  The
+ * next transaction puts them back when it begins, or does not begin: it
+ * does not take a file that is missing for one that was not there, nor go
+ * by a record that it cannot read.  The same holds for the store of before
+ * the commit, where that could not be made the active one again.
+ */
+
+#define STORE "test"
+#define INSTALLED "etc/selinux/" STORE
+#define POLICY INSTALLED "/policy/policy.*"
+#define FC INSTALLED "/contexts/files/file_contexts"
+#define FC_LOCAL INSTALLED "/contexts/files/file_contexts.local"
+#define FC_BIN FC ".bin"
+#define SEUSERS INSTALLED "/seusers"
+#define OTHER INSTALLED "/contexts/netfilter_contexts"
+#define SAVED INSTALLED "/.semanage-prev"
+#define RECORD SAVED "/record"
+#define STORES "var/lib/selinux/" STORE
+#define ACL "system.posix_acl_access"
+#define LOADED "load.sh.loaded"
+#define RUNS "load.sh.runs"
+#define HOOK "load.sh.hook"
+#define CONTEXT "system_u:object_r:test_t:s0"
+
+/* Keep what is to be loaded and count the runs; run load.sh.hook if there
+ * is one; fail while load.sh.refuse exists. */
+static const char loader[] = "PATH=/usr/bin:/bin\n"
+			     "echo run >> \"$0.runs\"\n"
+			     "rm -f \"$0.loaded\"\n"
+			     "cp " POLICY " \"$0.loaded\" 2>/dev/null\n"
+			     "test ! -e \"$0.hook\" || . \"./$0.hook\"\n"
+			     "test ! -e \"$0.refuse\"\n";
+
+/* Have compiled file contexts as well: a copy stands for them. */
+static const char conf[] =
+	"module-store = direct\n"
+	"relabel_store = false\n"
+	"usepasswd = false\n"
+	"[load_policy]\npath = /bin/sh\nargs = load.sh\n[end]\n"
+	"[sefcontext_compile]\npath = /bin/cp\nargs = $@ $@.bin\n[end]\n";
+
+static const char base[] =
+	"(mls true)"
+	"(class file (read write))"
+	"(classorder (file))"
+	"(sid kernel)"
+	"(sidorder (kernel))"
+	"(sensitivity s0)"
+	"(sensitivityorder (s0))"
+	"(level low (s0))"
+	"(levelrange low_range (low low))"
+	"(user system_u)"
+	"(role object_r)"
+	"(role system_r)"
+	"(userrole system_u system_r)"
+	"(userrole system_u object_r)"
+	"(userlevel system_u low)"
+	"(userrange system_u low_range)"
+	"(type kernel_t)"
+	"(type test_t)"
+	"(roletype system_r kernel_t)"
+	"(roletype object_r test_t)"
+	"(sidcontext kernel (system_u system_r kernel_t low_range))"
+	"(allow kernel_t self (file (read)))"
+	"(filecon \"/base\" any (system_u object_r test_t low_range))";
+
+/* The module of the commit that fails. */
+static const char rejected[] =
+	"(allow kernel_t test_t (file (write)))"
+	"(filecon \"/rejected\" any (system_u object_r test_t low_range))";
+
+/* How the commit fails. */
+enum failure {
+	LOAD, /* the files are installed, load_policy fails */
+	COPY, /* the last file cannot be installed */
+	FIRST, /* load_policy fails for the first policy of the store */
+	LOST, /* load_policy fails, a file of before is gone */
+	BLOCKED, /* load_policy fails, a file cannot be put back */
+	UNREADABLE, /* as BLOCKED, then the record cannot be read */
+	STORE_STAYS, /* load_policy fails, the store cannot be moved back */
+	NO_STORE, /* load_policy fails, the store of before is not there */
+};
+
+static const char *const names[] = {
+	"load_policy fails",
+	"a file cannot be installed",
+	"load_policy fails for the first policy",
+	"load_policy fails and a file of before is lost",
+	"load_policy fails and a file cannot be put back",
+	"the record of the files of before cannot be read",
+	"load_policy fails and the store of the commit stays",
+	"load_policy fails and the store of before is not put back",
+};
+
+/* A file under etc/selinux before the commit that fails. */
+struct file {
+	char *name;
+	char *data;
+	size_t len;
+	ino_t ino;
+	bool found;
+};
+
+/* user::rw-, user:12345:---, group::r--, mask::r--, other::r-- */
+static const unsigned char acl[] = {
+	2,    0,    0,	  0,	1,    0,    6,	  0,	0xff, 0xff, 0xff,
+	0xff, 2,    0,	  0,	0,    0x39, 0x30, 0,	0,    4,    0,
+	4,    0,    0xff, 0xff, 0xff, 0xff, 0x10, 0,	4,    0,    0xff,
+	0xff, 0xff, 0xff, 0x20, 0,    4,    0,	  0xff, 0xff, 0xff, 0xff,
+};
+
+static struct file files[16];
+static unsigned int num_files;
+static bool saving;
+static const char *replaced;
+static bool have_acl;
+static int failures;
+
+static void check(bool ok, const char *what, const char *name)
+{
+	if (ok)
+		return;
+	printf("  %s%s\n", what, name);
+	failures++;
+}
+
+static void write_file(const char *name, const char *text)
+{
+	FILE *fp = fopen(name, "w");
+
+	assert(fp);
+	assert(fputs(text, fp) >= 0);
+	assert(fclose(fp) == 0);
+}
+
+/* The contents of a file, or where a symbolic link leads to; NULL if it
+ * does not exist. */
+static char *read_file(const char *name, size_t *len)
+{
+	FILE *fp;
+	struct stat sb;
+	char *data;
+	ssize_t n;
+
+	if (lstat(name, &sb) == 0 && S_ISLNK(sb.st_mode)) {
+		data = malloc(sb.st_size + 1);
+		assert(data);
+		n = readlink(name, data, sb.st_size + 1);
+		assert(n == sb.st_size);
+		data[n] = '\0';
+		*len = n;
+		return data;
+	}
+	fp = fopen(name, "r");
+	if (!fp) {
+		assert(errno == ENOENT);
+		return NULL;
+	}
+	assert(fstat(fileno(fp), &sb) == 0);
+	*len = sb.st_size;
+	data = malloc(*len + 1);
+	assert(data);
+	assert(fread(data, 1, *len, fp) == *len);
+	assert(fclose(fp) == 0);
+	data[*len] = '\0';
+	return data;
+}
+
+/* Save an installed file, or compare it with the one that was saved. */
+static int visit(const char *name, const struct stat *sb, int flag,
+		 struct FTW *ftw)
+{
+	struct file *f;
+	char *data;
+	size_t len;
+
+	(void)ftw;
+	if (flag != FTW_F && flag != FTW_SL)
+		return 0;
+	/* what a commit keeps until the policy of before is loaded again */
+	if (!strncmp(name, SAVED "/", sizeof(SAVED)))
+		return 0;
+	data = read_file(name, &len);
+	assert(data);
+	if (saving) {
+		assert(num_files < sizeof(files) / sizeof(files[0]));
+		f = &files[num_files++];
+		f->name = strdup(name);
+		assert(f->name);
+		f->data = data;
+		f->len = len;
+		f->ino = sb->st_ino;
+		return 0;
+	}
+	for (f = files; f < files + num_files; f++)
+		if (!strcmp(f->name, name))
+			break;
+	if (f == files + num_files) {
+		check(false, "added: ", name);
+	} else {
+		f->found = true;
+		check(f->len == len && !memcmp(f->data, data, len),
+		      "changed: ", name);
+		/* the file itself, unless the test has made another */
+		if (!replaced || strcmp(name, replaced) != 0)
+			check(f->ino == sb->st_ino, "a copy: ", name);
+	}
+	free(data);
+	return 0;
+}
+
+static void save_installed(void)
+{
+	saving = true;
+	assert(nftw(INSTALLED, visit, 16, FTW_PHYS) == 0 || errno == ENOENT);
+}
+
+static void check_installed(void)
+{
+	struct file *f;
+
+	saving = false;
+	for (f = files; f < files + num_files; f++)
+		f->found = false;
+	assert(nftw(INSTALLED, visit, 16, FTW_PHYS) == 0 || errno == ENOENT);
+	for (f = files; f < files + num_files; f++)
+		check(f->found, "removed: ", f->name);
+}
+
+/* How often load_policy was run. */
+static unsigned int runs(void)
+{
+	size_t len;
+	char *data = read_file(RUNS, &len);
+	unsigned int num = 0;
+	size_t i;
+
+	for (i = 0; data && i < len; i++)
+		if (data[i] == '\n')
+			num++;
+	free(data);
+	return num;
+}
+
+/* The policy that load_policy was last run on is the installed one. */
+static void check_loaded(void)
+{
+	char *loaded, *installed = NULL;
+	size_t loaded_len, installed_len;
+	glob_t g;
+	bool ok;
+
+	loaded = read_file(LOADED, &loaded_len);
+	if (glob(POLICY, 0, NULL, &g) == 0) {
+		assert(g.gl_pathc == 1);
+		installed = read_file(g.gl_pathv[0], &installed_len);
+		globfree(&g);
+	}
+	if (!loaded || !installed)
+		ok = !loaded && !installed;
+	else
+		ok = loaded_len == installed_len &&
+		     !memcmp(loaded, installed, loaded_len);
+	check(ok, "loaded: ", "a policy that is not the installed one");
+	free(loaded);
+	free(installed);
+}
+
+static semanage_handle_t *connect_store(void)
+{
+	semanage_handle_t *sh = semanage_handle_create();
+
+	assert(sh);
+	/* The commits that fail report it; the test says what it finds. */
+	if (!getenv("VERBOSE"))
+		semanage_msg_set_callback(sh, NULL, NULL);
+	semanage_select_store(sh, STORE, SEMANAGE_CON_DIRECT);
+	semanage_set_create_store(sh, 1);
+	semanage_set_reload(sh, 1);
+	semanage_set_check_contexts(sh, 0);
+	assert(semanage_connect(sh) >= 0);
+	return sh;
+}
+
+static semanage_handle_t *begin(void)
+{
+	semanage_handle_t *sh = connect_store();
+
+	assert(semanage_begin_transaction(sh) >= 0);
+	return sh;
+}
+
+/* Whether a transaction can begin. */
+static bool can_begin(void)
+{
+	semanage_handle_t *sh = connect_store();
+	bool ok = semanage_begin_transaction(sh) >= 0;
+
+	assert(semanage_disconnect(sh) >= 0);
+	semanage_handle_destroy(sh);
+	return ok;
+}
+
+/* Whether a file has the ACL that the test gives one. */
+static bool acl_of(const char *name)
+{
+	unsigned char value[sizeof(acl) + 1];
+
+	return getxattr(name, ACL, value, sizeof(value)) == sizeof(acl) &&
+	       !memcmp(value, acl, sizeof(acl));
+}
+
+/* The number of the commit that the active store is of. */
+static int serial(void)
+{
+	size_t len;
+	char *data = read_file(STORES "/active/commit_num", &len);
+	int number = data ? atoi(data) : -1;
+
+	free(data);
+	return number;
+}
+
+static mode_t mode_of(const char *name)
+{
+	struct stat sb;
+
+	assert(stat(name, &sb) == 0);
+	return sb.st_mode & 07777;
+}
+
+static int commit(semanage_handle_t *sh)
+{
+	int rc = semanage_commit(sh);
+
+	assert(semanage_disconnect(sh) >= 0);
+	semanage_handle_destroy(sh);
+	return rc;
+}
+
+static void install(semanage_handle_t *sh, const char *name, const char *cil)
+{
+	assert(semanage_module_install(sh, (char *)cil, strlen(cil), name,
+				       "cil") >= 0);
+}
+
+/* A login and a file context: seusers and a new file_contexts.local. */
+static void add_records(semanage_handle_t *sh)
+{
+	semanage_seuser_key_t *skey;
+	semanage_seuser_t *seuser;
+	semanage_fcontext_key_t *fkey;
+	semanage_fcontext_t *fcontext;
+	semanage_context_t *con;
+
+	assert(semanage_seuser_key_create(sh, "rejected", &skey) >= 0);
+	assert(semanage_seuser_create(sh, &seuser) >= 0);
+	assert(semanage_seuser_set_name(sh, seuser, "rejected") >= 0);
+	assert(semanage_seuser_set_sename(sh, seuser, "system_u") >= 0);
+	assert(semanage_seuser_set_mlsrange(sh, seuser, "s0") >= 0);
+	assert(semanage_seuser_modify_local(sh, skey, seuser) >= 0);
+	semanage_seuser_free(seuser);
+	semanage_seuser_key_free(skey);
+
+	assert(semanage_fcontext_key_create(sh, "/local", SEMANAGE_FCONTEXT_ALL,
+					    &fkey) >= 0);
+	assert(semanage_fcontext_create(sh, &fcontext) >= 0);
+	assert(semanage_fcontext_set_expr(sh, fcontext, "/local") >= 0);
+	semanage_fcontext_set_type(fcontext, SEMANAGE_FCONTEXT_ALL);
+	assert(semanage_context_from_string(sh, CONTEXT, &con) >= 0);
+	assert(semanage_fcontext_set_con(sh, fcontext, con) >= 0);
+	assert(semanage_fcontext_modify_local(sh, fkey, fcontext) >= 0);
+	semanage_context_free(con);
+	semanage_fcontext_free(fcontext);
+	semanage_fcontext_key_free(fkey);
+}
+
+/* The number of modules in the store. */
+static int count_modules(void)
+{
+	semanage_handle_t *sh = connect_store();
+	semanage_module_info_t *modules = NULL;
+	int i, num = -1;
+
+	assert(semanage_module_list(sh, &modules, &num) >= 0);
+	for (i = 0; i < num; i++)
+		semanage_module_info_datum_destroy(
+			semanage_module_list_nth(modules, i));
+	free(modules);
+	assert(semanage_disconnect(sh) >= 0);
+	semanage_handle_destroy(sh);
+	return num;
+}
+
+static void test_failed_install(enum failure how)
+{
+	semanage_handle_t *sh;
+	int num = 0;
+
+	if (how != FIRST) {
+		sh = begin();
+		install(sh, "base", base);
+		assert(commit(sh) >= 0);
+		num = 1;
+		/* not the mode that a commit gives the files */
+		assert(chmod(FC, 0600) == 0);
+		/* nor are these what it makes: an ACL that keeps a user out
+		 * where the file system has ACLs, a symbolic link for a
+		 * file that the commit installs, and one for a file that
+		 * it does not install */
+		have_acl = setxattr(FC_BIN, ACL, acl, sizeof(acl), 0) == 0;
+		assert(rename(SEUSERS, SEUSERS ".real") == 0);
+		assert(symlink("seusers.real", SEUSERS) == 0);
+		write_file(OTHER ".real", "# none\n");
+		assert(symlink("netfilter_contexts.real", OTHER) == 0);
+	}
+	save_installed();
+	check_loaded();
+
+	/* The name that the copy of the last file is written to is taken. */
+	if (how == COPY)
+		assert(mkdir(INSTALLED "/seusers.tmp", 0700) == 0);
+	else
+		write_file("load.sh.refuse", "\n");
+
+	sh = begin();
+	if (how == FIRST)
+		install(sh, "base", base);
+	install(sh, "rejected", rejected);
+	add_records(sh);
+	assert(commit(sh) < 0);
+
+	if (how == COPY)
+		assert(rmdir(INSTALLED "/seusers.tmp") == 0);
+	else
+		assert(unlink("load.sh.refuse") == 0);
+
+	/* Nothing of it is in the store, installed or loaded. */
+	check(count_modules() == num, "the store: ", "its modules changed");
+	check_installed();
+	/* A first commit has no policy to load again: nothing is left to
+	 * do for the next transaction, which could not load one either. */
+	if (how == FIRST)
+		check(runs() == 1 && access(SAVED, F_OK) != 0,
+		      "the first commit: ", "has a policy to load again");
+	else
+		check_loaded();
+	if (how != FIRST)
+		check(mode_of(FC) == 0600, "another mode: ", FC);
+	if (have_acl)
+		check(acl_of(FC_BIN), "another ACL: ", FC_BIN);
+
+	/* The same commit goes through without the failure. */
+	sh = begin();
+	if (how == FIRST)
+		install(sh, "base", base);
+	install(sh, "rejected", rejected);
+	add_records(sh);
+	check(commit(sh) >= 0, "the next commit: ", "fails");
+	check(count_modules() == 2, "the next commit: ", "stores no module");
+	check(access(FC_LOCAL, F_OK) == 0,
+	      "the next commit: ", "installs no file");
+	check_loaded();
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "the next commit: ", "leaves the files of before");
+}
+
+/* The commit that fails. */
+static void rejected_commit(void)
+{
+	semanage_handle_t *sh = begin();
+
+	install(sh, "rejected", rejected);
+	add_records(sh);
+	assert(commit(sh) < 0);
+}
+
+/* The files cannot all be put back after the commit has failed. */
+static void test_incomplete(enum failure how)
+{
+	semanage_handle_t *sh;
+	unsigned int before;
+	struct file *f;
+	char *data;
+	size_t len;
+
+	sh = begin();
+	install(sh, "base", base);
+	assert(commit(sh) >= 0);
+	save_installed();
+	check_loaded();
+	before = runs();
+
+	/* load_policy runs when the files are installed: have it remove a
+	 * file of before, or take the name that a file is put back by,
+	 * before it fails. */
+	write_file("load.sh.refuse", "\n");
+	if (how == LOST)
+		write_file(HOOK, "rm " SAVED "/contexts/files/file_contexts\n");
+	else
+		write_file(HOOK, "mkdir " FC "~prev\n");
+	rejected_commit();
+	assert(unlink(HOOK) == 0);
+	assert(unlink("load.sh.refuse") == 0);
+
+	check(count_modules() == 1, "the store: ", "its modules changed");
+	check(runs() == before + 1,
+	      "loaded: ", "a policy, after files could not be put back");
+	check(access(RECORD, F_OK) == 0,
+	      "the record of the files of before: ", "removed");
+	data = read_file(FC, &len);
+	check(data && memmem(data, len, "/rejected", 9),
+	      "put back, with others that were not: ", FC);
+	free(data);
+
+	if (how == LOST) {
+		/* The file is not taken for one that was not there, the
+		 * other files are not put back without it, and nothing is
+		 * loaded. */
+		check(!can_begin(),
+		      "a transaction begins: ", "a file of before is missing");
+		check(runs() == before + 1,
+		      "loaded: ", "a policy, with a file that is not known");
+		check(access(FC_LOCAL, F_OK) == 0,
+		      "put back, with a file that is not known: ", FC_LOCAL);
+
+		/* Nor is something else taken for the file. */
+		assert(mkdir(SAVED "/contexts/files/file_contexts", 0700) == 0);
+		check(!can_begin(), "a transaction begins: ",
+		      "a file of before is a directory");
+		assert(rmdir(SAVED "/contexts/files/file_contexts") == 0);
+		check(access(FC_LOCAL, F_OK) == 0,
+		      "put back, with a file that is none: ", FC_LOCAL);
+
+		/* The administrator has the file from elsewhere. */
+		for (f = files; f < files + num_files; f++)
+			if (!strcmp(f->name, FC))
+				break;
+		assert(f < files + num_files);
+		write_file(SAVED "/contexts/files/file_contexts", f->data);
+		replaced = FC;
+	} else if (how == UNREADABLE) {
+		assert(rmdir(FC "~prev") == 0);
+		data = read_file(RECORD, &len);
+		assert(data);
+
+		/* What cannot be read is not taken for nothing. */
+		write_file(RECORD, "");
+		check(!can_begin(),
+		      "a transaction begins: ", "the record is empty");
+		write_file(RECORD, "commit 1x 2\nend\n");
+		check(!can_begin(), "a transaction begins: ",
+		      "the record has no commit numbers");
+		write_file(RECORD, "commit 1 2\nkept /nothing\nend\n");
+		check(!can_begin(), "a transaction begins: ",
+		      "the record names a file that is not installed");
+		write_file(RECORD, "commit 1 2\n"
+				   "kept /contexts/files/file_contexts\n"
+				   "absent /contexts/files/file_contexts\n"
+				   "end\n");
+		check(!can_begin(), "a transaction begins: ",
+		      "the record names a file twice");
+		/* cut short: the files that it names would be put back
+		 * and the others left as the commit has made them */
+		assert(len > 4 && !strcmp(data + len - 4, "end\n"));
+		data[len - 4] = '\0';
+		write_file(RECORD, data);
+		check(!can_begin(),
+		      "a transaction begins: ", "the record has no end");
+		strcpy(data + len - 4, "end\n");
+		assert(unlink(RECORD) == 0);
+		assert(mkdir(RECORD, 0700) == 0);
+		check(!can_begin(),
+		      "a transaction begins: ", "the record cannot be read");
+		assert(rmdir(RECORD) == 0);
+
+		/* Nor are files that cannot be looked at. */
+		write_file(RECORD, data);
+		free(data);
+		assert(rename(SAVED "/contexts", SAVED "/contexts.away") == 0);
+		write_file(SAVED "/contexts", "");
+		check(!can_begin(), "a transaction begins: ",
+		      "the files of before cannot be looked at");
+		assert(unlink(SAVED "/contexts") == 0);
+		assert(rename(SAVED "/contexts.away", SAVED "/contexts") == 0);
+
+		check(runs() == before + 1, "loaded: ",
+		      "a policy, with a record that cannot be read");
+		data = read_file(FC, &len);
+		check(data && memmem(data, len, "/rejected", 9),
+		      "put back, with a record that cannot be read: ", FC);
+		free(data);
+	} else {
+		assert(rmdir(FC "~prev") == 0);
+	}
+
+	/* The next transaction puts the files back before it does anything
+	 * else, also those that it has no file for itself. */
+	sh = begin();
+	check_installed();
+	check_loaded();
+	check(runs() == before + 2, "not loaded: ", "the policy of before");
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "the next transaction: ", "leaves the files of before");
+	install(sh, "other", "(type other_t)");
+	check(commit(sh) >= 0, "the next commit: ", "fails");
+	check(count_modules() == 2, "the next commit: ", "stores no module");
+	check(access(FC_LOCAL, F_OK) != 0 && errno == ENOENT,
+	      "left from the commit that failed: ", FC_LOCAL);
+	check_loaded();
+
+	/* The same commit goes through without the failure. */
+	sh = begin();
+	install(sh, "rejected", rejected);
+	add_records(sh);
+	check(commit(sh) >= 0, "the same commit: ", "fails");
+	check(count_modules() == 3, "the same commit: ", "stores no module");
+	check_loaded();
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "the same commit: ", "leaves the files of before");
+}
+
+/* The store of before cannot be made the active one again after the commit
+ * has failed: the active one is that of the commit, with its number, or
+ * there is none. */
+static void test_store(enum failure how)
+{
+	semanage_handle_t *sh;
+	unsigned int before;
+	char *data;
+	size_t len;
+
+	sh = begin();
+	install(sh, "base", base);
+	assert(commit(sh) >= 0);
+	save_installed();
+	check_loaded();
+	before = runs();
+	assert(serial() == 1);
+
+	/* load_policy runs when the store of the commit is the active one:
+	 * have it take the store of before away, and where the store of
+	 * the commit is to stay, also take the name that it goes back to. */
+	write_file("load.sh.refuse", "\n");
+	if (how == STORE_STAYS)
+		write_file(HOOK, "mkdir -p " STORES "/tmp/taken\n"
+				 "mv " STORES "/previous " STORES "/away\n");
+	else
+		write_file(HOOK, "mv " STORES "/previous " STORES "/away\n");
+	rejected_commit();
+	assert(unlink(HOOK) == 0);
+	assert(unlink("load.sh.refuse") == 0);
+
+	if (how == STORE_STAYS)
+		check(serial() == 2, "the active store: ",
+		      "is not the one of the commit that failed");
+	else
+		check(access(STORES "/active", F_OK) != 0 && errno == ENOENT,
+		      "the active store: ", "is there");
+	check(access(RECORD, F_OK) == 0,
+	      "the record of the files of before: ", "removed");
+
+	/* The commit was not made, whatever the number of the active store
+	 * says: no transaction begins on it, or on a new store, with the
+	 * files that it has installed. */
+	check(!can_begin(),
+	      "a transaction begins: ", "the store of before is not there");
+	check(runs() == before + 1,
+	      "loaded: ", "a policy, without the store of before");
+	data = read_file(FC, &len);
+	check(data && memmem(data, len, "/rejected", 9),
+	      "put back, without the store of before: ", FC);
+	free(data);
+	check(access(RECORD, F_OK) == 0, "the record of the files of before: ",
+	      "removed by a transaction that did not begin");
+
+	/* The next transaction puts the store and the files back before it
+	 * does anything else. */
+	assert(rename(STORES "/away", STORES "/previous") == 0);
+	sh = begin();
+	check_installed();
+	check_loaded();
+	check(runs() == before + 2, "not loaded: ", "the policy of before");
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "the next transaction: ", "leaves the files of before");
+	install(sh, "other", "(type other_t)");
+	check(commit(sh) >= 0, "the next commit: ", "fails");
+	check(count_modules() == 2,
+	      "the next commit: ", "is not made on the store of before");
+	check(serial() == 2, "the next commit: ", "has another number");
+	check(access(FC_LOCAL, F_OK) != 0 && errno == ENOENT,
+	      "left from the commit that failed: ", FC_LOCAL);
+	check_loaded();
+}
+
+static int remove_entry(const char *name, const struct stat *sb, int flag,
+			struct FTW *ftw)
+{
+	(void)sb;
+	(void)flag;
+	(void)ftw;
+	return remove(name);
+}
+
+int main(void)
+{
+	unsigned int i;
+	int status, failed = 0;
+	pid_t pid;
+
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		/* Each case in a process and in a store of its own. */
+		fflush(stdout);
+		pid = fork();
+		assert(pid >= 0);
+		if (!pid) {
+			char root[] = "/tmp/semanage-failed-install-XXXXXX";
+			char path[sizeof(root) + sizeof(INSTALLED) + 1];
+
+			printf("Failed install, %s:\n", names[i]);
+			assert(mkdtemp(root));
+			assert(chdir(root) == 0);
+			assert(mkdir("etc", 0700) == 0);
+			assert(mkdir("etc/selinux", 0700) == 0);
+			assert(mkdir("var", 0700) == 0);
+			assert(mkdir("var/lib", 0700) == 0);
+			assert(mkdir("var/lib/selinux", 0700) == 0);
+			write_file("load.sh", loader);
+			write_file("etc/selinux/semanage.conf", conf);
+			assert(semanage_set_root(root) == 0);
+			/* The store is the one whose policy is loaded. */
+			snprintf(path, sizeof(path), "%s/" INSTALLED, root);
+			assert(selinux_set_policy_root(path) == 0);
+
+			if (i >= STORE_STAYS)
+				test_store(i);
+			else if (i >= LOST)
+				test_incomplete(i);
+			else
+				test_failed_install(i);
+
+			assert(chdir("/") == 0);
+			assert(nftw(root, remove_entry, 16,
+				    FTW_DEPTH | FTW_PHYS) == 0);
+			fflush(stdout);
+			_exit(failures ? 1 : 0);
+		}
+		assert(waitpid(pid, &status, 0) == pid);
+		if (!WIFEXITED(status) || WEXITSTATUS(status))
+			failed = 1;
+	}
+
+	if (failed) {
+		printf("Failed install: FAILED.\n");
+		return 1;
+	}
+	printf("Failed install: passed.\n");
+	return 0;
+}

@@ -472,6 +472,13 @@ static int semanage_direct_begintrans(semanage_handle_t *sh)
 	if (semanage_get_trans_lock(sh) < 0) {
 		return -1;
 	}
+	/* A commit that failed may not have been able to put back the store
+	 * and all the files that were installed before it.  Do that now,
+	 * with the lock and before anything of this transaction reads the
+	 * store or an installed file, or do not begin. */
+	if (semanage_recover_final(sh) < 0) {
+		goto err_unlock;
+	}
 	if ((semanage_make_sandbox(sh)) < 0) {
 		goto err_unlock;
 	}
