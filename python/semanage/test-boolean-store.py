@@ -211,6 +211,20 @@ class BooleanStoreTests(unittest.TestCase):
         self.set_active.assert_not_called()
         self.assertEqual(self.kernel, {"test_bool": 1})
 
+    def test_export_stored_value(self):
+        # What "semanage export" and "semanage boolean --extract" print is
+        # the value kept in the store, also after the boolean was changed
+        # for the time being, as by setsebool without -P.
+        records = seobject.booleanRecords(STORE)
+        self.assertEqual(records.customized(), [])
+        self.customize(records)
+        self.assertEqual(records.customized(), ["-m -1 test_bool"])
+        self.kernel["test_bool"] = 0
+        self.assertEqual(records.get_all(True), {"test_bool": [1, 0, 0]})
+        self.assertEqual(records.customized(), ["-m -1 test_bool"])
+        self.deleteall(records)
+        self.kernel["test_bool"] = 1
+        self.assertEqual(records.customized(), [])
 
 if __name__ == "__main__":
     unittest.main()
