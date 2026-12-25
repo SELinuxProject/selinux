@@ -46,6 +46,7 @@ clean distclean:
 	rm -f test-setfiles-link
 	rm -f test-refresh-cil-checksum
 	rm -f test-genhomedircon-group
+	rm -f test-seuser-duplicate
 	rm -f test-install-file-ext
 	rm -f test-genhomedircon-null-user
 	rm -f test-genhomedircon-member-name
@@ -80,6 +81,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-setfiles-link
 	./test-refresh-cil-checksum
 	./test-genhomedircon-group
+	./test-seuser-duplicate
 	./test-install-file-ext
 	./test-genhomedircon-null-user
 	./test-genhomedircon-member-name
@@ -179,6 +181,10 @@ test-port-legacy-range: regression/test_port_legacy_range.c ../src/libsemanage.a
 test: test-setfiles-link
 test-setfiles-link: regression/test_setfiles_link.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-seuser-duplicate
+test-seuser-duplicate: regression/test_seuser_duplicate.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=audit_open $(LDLIBS)
 
 test: test-install-file-ext
 test-install-file-ext: regression/test_install_file_ext.c ../src/libsemanage.a

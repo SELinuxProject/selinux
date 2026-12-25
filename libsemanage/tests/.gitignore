@@ -25,6 +25,7 @@ test-genhomedircon-default-root
 /test-setfiles-link
 /test-refresh-cil-checksum
 /test-genhomedircon-group
+/test-seuser-duplicate
 /test-install-file-ext
 /test-genhomedircon-null-user
 /test-genhomedircon-member-name
