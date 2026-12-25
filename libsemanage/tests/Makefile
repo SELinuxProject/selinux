@@ -41,6 +41,7 @@ clean distclean:
 	rm -f test-genhomedircon-shells
 	rm -f test-genhomedircon-libuser
 	rm -f test-genhomedircon-slashes
+	rm -f test-ro-store-commit-num
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid
 	./$(EXECUTABLE)
@@ -65,6 +66,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-genhomedircon-shells
 	./test-genhomedircon-libuser
 	./test-genhomedircon-slashes
+	./test-ro-store-commit-num
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -120,6 +122,10 @@ test-ro-store-clear: regression/test_ro_store_clear.c ../src/libsemanage.a
 
 test: test-ro-store-cil-cache
 test-ro-store-cil-cache: regression/test_ro_store_cil_cache.c ../src/libsemanage.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-ro-store-commit-num
+test-ro-store-commit-num: regression/test_ro_store_commit_num.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: test-ro-store-records

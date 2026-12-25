@@ -2411,6 +2411,16 @@ int semanage_direct_get_serial(semanage_handle_t *sh)
 	if (sh->is_in_transaction) {
 		commit_filename =
 			semanage_path(SEMANAGE_TMP, SEMANAGE_COMMIT_NUM_FILE);
+		/*
+		 * The sandbox is a copy of the writable store, which has
+		 * no commit number file before its first commit. Continue
+		 * from the number that readers get from a read-only store
+		 * rather than from 0, so that the first commit does not
+		 * reuse a number they may have cached records under.
+		 */
+		if (access(commit_filename, F_OK) != 0 && errno == ENOENT)
+			commit_filename = semanage_path_read(
+				SEMANAGE_ACTIVE, SEMANAGE_COMMIT_NUM_FILE);
 	} else {
 		commit_filename = semanage_path_read(SEMANAGE_ACTIVE,
 						     SEMANAGE_COMMIT_NUM_FILE);
