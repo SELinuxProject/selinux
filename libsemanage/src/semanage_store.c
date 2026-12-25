@@ -2080,6 +2080,97 @@ cleanup:
 	return status;
 }
 
+/* Save the installed version of each file that semanage_install_final_tmp()
+ * is about to replace as <file>.prev in the final tmp, so that a failed
+ * install can be undone.  Return 0 on success, -1 on error.
+ */
+static int semanage_save_final(semanage_handle_t *sh)
+{
+	int i, ret;
+	const char *src = NULL;
+	const char *dst = NULL;
+	struct stat sb;
+	char prev[PATH_MAX];
+
+	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
+		src = semanage_final_path(SEMANAGE_FINAL_TMP, i);
+		dst = semanage_final_path(SEMANAGE_FINAL_SELINUX, i);
+
+		/* skip the files that will not be installed */
+		if (stat(src, &sb) != 0)
+			continue;
+		if (sh->conf->disable_genhomedircon &&
+		    i == SEMANAGE_FC_HOMEDIRS)
+			continue;
+
+		/* nothing to save if dst doesn't exist yet */
+		if (stat(dst, &sb) != 0) {
+			if (errno == ENOENT)
+				continue;
+			ERR(sh, "Could not stat %s.", dst);
+			return -1;
+		}
+
+		ret = snprintf(prev, sizeof(prev), "%s.prev", src);
+		if (ret < 0 || ret >= (int)sizeof(prev)) {
+			ERR(sh, "Unable to compose the final paths.");
+			return -1;
+		}
+
+		ret = semanage_copy_file(sh, dst, prev, sh->conf->file_mode,
+					 false);
+		if (ret < 0) {
+			ERR(sh, "Could not copy %s to %s.", dst, prev);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+/* Undo a failed semanage_install_final_tmp(): move the files saved by
+ * semanage_save_final() back over the ones in the final tmp, to be
+ * installed again, and remove the files that had no installed version.
+ */
+static void semanage_restore_final(semanage_handle_t *sh)
+{
+	int i, ret;
+	const char *src = NULL;
+	const char *dst = NULL;
+	struct stat sb;
+	char prev[PATH_MAX];
+
+	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
+		src = semanage_final_path(SEMANAGE_FINAL_TMP, i);
+		dst = semanage_final_path(SEMANAGE_FINAL_SELINUX, i);
+
+		/* skip the files that were not installed */
+		if (stat(src, &sb) != 0)
+			continue;
+		if (sh->conf->disable_genhomedircon &&
+		    i == SEMANAGE_FC_HOMEDIRS)
+			continue;
+
+		ret = snprintf(prev, sizeof(prev), "%s.prev", src);
+		if (ret < 0 || ret >= (int)sizeof(prev))
+			continue;
+
+		if (rename(prev, src) == 0)
+			continue;
+		if (errno != ENOENT) {
+			ERR(sh, "Error while renaming %s back to %s.", prev,
+			    src);
+			continue;
+		}
+
+		/* dst didn't exist before the install */
+		if (unlink(src) < 0)
+			ERR(sh, "Could not remove %s.", src);
+		if (unlink(dst) < 0 && errno != ENOENT)
+			ERR(sh, "Could not remove %s.", dst);
+	}
+}
+
 /* Prepare the sandbox to be installed by making a backup of the
  * current active directory.  Then copy the sandbox to the active
  * directory.  Return the new commit number on success, negative
@@ -2140,6 +2231,10 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 
 	retval = commit_number;
 
+	/* save the installed files, to put them back if the install fails */
+	if (semanage_save_final(sh) < 0) {
+		return -1;
+	}
 	if (semanage_get_active_lock(sh) < 0) {
 		return -1;
 	}
@@ -2188,8 +2283,12 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 		else if (semanage_rename(sh, backup, active) < 0)
 			ERR(sh, "Error while renaming %s back to %s.", backup,
 			    active);
-		else
+		else {
+			/* the final tmp still holds the files of the failed
+			 * transaction: put the previous ones back first */
+			semanage_restore_final(sh);
 			semanage_install_final_tmp(sh);
+		}
 		errno = errsv;
 		retval = -1;
 		goto cleanup;

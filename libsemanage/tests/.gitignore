@@ -4,6 +4,7 @@ test-genhomedircon-parent
 test-install-stale-disabled
 /test-config-empty
 /test-failed-commit
+/test-failed-install
 test-ro-store-policydb
 /test-ro-store-cil-cache
 /test-ro-store-records
