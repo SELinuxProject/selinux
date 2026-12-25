@@ -285,47 +285,41 @@ static void cil_context_to_policy(FILE *out, struct cil_context *context,
 	}
 }
 
-static void cil_cond_expr_to_policy(FILE *out, struct cil_list *expr, int first)
+static void cil_cond_expr_to_policy(FILE *out, struct cil_list_item *i1,
+				    int first)
 {
-	struct cil_list_item *i1 = expr->head;
-
 	if (i1->flavor == CIL_OP) {
 		enum cil_flavor op = (enum cil_flavor)(uintptr_t)i1->data;
 		fprintf(out, "(");
 		switch (op) {
 		case CIL_NOT:
 			fprintf(out, "! ");
-			cil_cond_expr_to_policy(out, i1->next->data, CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next, CIL_FALSE);
 			break;
 		case CIL_OR:
-			cil_cond_expr_to_policy(out, i1->next->data, CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next, CIL_FALSE);
 			fprintf(out, " || ");
-			cil_cond_expr_to_policy(out, i1->next->next->data,
-						CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next->next, CIL_FALSE);
 			break;
 		case CIL_AND:
-			cil_cond_expr_to_policy(out, i1->next->data, CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next, CIL_FALSE);
 			fprintf(out, " && ");
-			cil_cond_expr_to_policy(out, i1->next->next->data,
-						CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next->next, CIL_FALSE);
 			break;
 		case CIL_XOR:
-			cil_cond_expr_to_policy(out, i1->next->data, CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next, CIL_FALSE);
 			fprintf(out, " ^ ");
-			cil_cond_expr_to_policy(out, i1->next->next->data,
-						CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next->next, CIL_FALSE);
 			break;
 		case CIL_EQ:
-			cil_cond_expr_to_policy(out, i1->next->data, CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next, CIL_FALSE);
 			fprintf(out, " == ");
-			cil_cond_expr_to_policy(out, i1->next->next->data,
-						CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next->next, CIL_FALSE);
 			break;
 		case CIL_NEQ:
-			cil_cond_expr_to_policy(out, i1->next->data, CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next, CIL_FALSE);
 			fprintf(out, " != ");
-			cil_cond_expr_to_policy(out, i1->next->next->data,
-						CIL_FALSE);
+			cil_cond_expr_to_policy(out, i1->next->next, CIL_FALSE);
 			break;
 		default:
 			fprintf(out, "???");
@@ -341,7 +335,8 @@ static void cil_cond_expr_to_policy(FILE *out, struct cil_list *expr, int first)
 			fprintf(out, ")");
 		}
 	} else if (i1->flavor == CIL_LIST) {
-		cil_cond_expr_to_policy(out, i1->data, CIL_FALSE);
+		struct cil_list *l = i1->data;
+		cil_cond_expr_to_policy(out, l->head, CIL_FALSE);
 	} else {
 		fprintf(out, "???");
 	}
@@ -1535,7 +1530,7 @@ static int __cil_te_rules_to_policy_helper(struct cil_tree_node *node,
 		struct cil_condblock *cb;
 
 		fprintf(args->out, "if ");
-		cil_cond_expr_to_policy(args->out, boolean->datum_expr,
+		cil_cond_expr_to_policy(args->out, boolean->datum_expr->head,
 					CIL_TRUE);
 		fprintf(args->out, " {\n");
 		n = node->cl_head;
