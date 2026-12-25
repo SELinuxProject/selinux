@@ -2728,9 +2728,12 @@ class fcontextRecords(semanageRecords):
         for k in fcon_dict.keys():
             if fcon_dict[k]:
                 if fcon_dict[k][3]:
-                    l.append("-a -f %s -t %s -r '%s' '%s'" % (file_type_str_to_option[k[1]], fcon_dict[k][2], fcon_dict[k][3], k[0]))
+                    l.append("-a -f %s -t %s -s %s -r '%s' '%s'" % (file_type_str_to_option[k[1]], fcon_dict[k][2], fcon_dict[k][0], fcon_dict[k][3], k[0]))
                 else:
-                    l.append("-a -f %s -t %s '%s'" % (file_type_str_to_option[k[1]], fcon_dict[k][2], k[0]))
+                    l.append("-a -f %s -t %s -s %s '%s'" % (file_type_str_to_option[k[1]], fcon_dict[k][2], fcon_dict[k][0], k[0]))
+            else:
+                # no context: a "<<none>>" rule, which excludes the files from labeling
+                l.append("-a -f %s -t '<<none>>' '%s'" % (file_type_str_to_option[k[1]], k[0]))
 
         if len(self.equiv):
             for target in self.equiv.keys():
