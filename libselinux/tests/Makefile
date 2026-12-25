@@ -82,8 +82,10 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-digest-rule-order
 	./test-restorecon-alt-rootpath
 	./test-restorecon-foreign-proc
+	./test-avc-open-setenforce
 
 clean:
+	rm -f test-avc-open-setenforce
 	rm -f test-context-level
 	rm -f test-restorecon-digest test-restorecon-errors test-restorecon-errno test-restorecon-exclude test-restorecon-xdev test-label-init-oom test-label-merge test-substitution-hash test-substitution-restorecon test-readable-fallback test-digest-inputs
 	rm -f test-restorecon-stale-digest
@@ -285,6 +287,10 @@ ALT_ROOTPATH_WRAPS = $(ERROR_WRAPS) getxattr fsetxattr fremovexattr statfs statf
 test: test-restorecon-alt-rootpath
 test-restorecon-alt-rootpath: test_restorecon_alt_rootpath.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ALT_ROOTPATH_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-avc-open-setenforce
+test-avc-open-setenforce: test_avc_open_setenforce.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=security_getenforce,--wrap=security_compute_av_flags_raw $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-restorecon-foreign-proc
 test-restorecon-foreign-proc: test_restorecon_foreign_proc.c ../src/libselinux.a

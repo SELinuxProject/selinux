@@ -51,3 +51,4 @@ test-restorecon-digest
 /test-digest-rule-order
 /test-restorecon-alt-rootpath
 /test-restorecon-foreign-proc
+/test-avc-open-setenforce
