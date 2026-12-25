@@ -4905,8 +4905,13 @@ int cil_resolve_name_keep_aliases(struct cil_tree_node *ast_node, char *name,
 			if (node->flavor == CIL_BLOCK) {
 				if (((struct cil_block *)node->data)
 					    ->is_abstract) {
-					cil_log(CIL_WARN,
-						"Found %s which is an abstract block and invalid for name resolution\n",
+					/* An in-statement is tried again and reports its own failure */
+					cil_tree_log(
+						ast_node,
+						ast_node->flavor == CIL_IN ?
+							CIL_WARN :
+							CIL_ERR,
+						"Found %s which is an abstract block and invalid for name resolution",
 						current);
 					free(name_dup);
 					rc = SEPOL_ERR;
@@ -4916,8 +4921,9 @@ int cil_resolve_name_keep_aliases(struct cil_tree_node *ast_node, char *name,
 					((struct cil_block *)node->data)->symtab;
 			} else {
 				if (ast_node->flavor != CIL_IN) {
-					cil_log(CIL_WARN,
-						"Can only use %s name for name resolution in \"in\" blocks\n",
+					cil_tree_log(
+						ast_node, CIL_ERR,
+						"Can only use %s name for name resolution in \"in\" blocks",
 						cil_node_to_string(node));
 					free(name_dup);
 					rc = SEPOL_ERR;
