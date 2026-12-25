@@ -89,6 +89,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-setexecfilecon
 	./test-selinuxmnt-oom
 	./test-substitution-oom
+	./test-netlink-overrun
 	./test-label-init-failure
 	./test-context-new
 	./test-boolean-sub
@@ -100,6 +101,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-class-cache-flush
 
 clean:
+	rm -f test-netlink-overrun
 	rm -f test-substitution-oom
 	rm -f test-selinuxmnt-oom
 	rm -f test-setexecfilecon
@@ -327,6 +329,11 @@ SELINUXMNT_WRAPS = strdup free statfs statfs64 statvfs statvfs64 access
 test: test-selinuxmnt-oom
 test-selinuxmnt-oom: test_selinuxmnt_oom.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SELINUXMNT_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
+
+NETLINK_WRAPS = socket bind poll __poll_chk recv recvfrom __recvfrom_chk security_getenforce security_compute_av_flags_raw
+test: test-netlink-overrun
+test-netlink-overrun: test_netlink_overrun.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(NETLINK_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-substitution-oom
 test-substitution-oom: test_substitution_oom.c ../src/libselinux.a

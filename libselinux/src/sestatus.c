@@ -332,7 +332,11 @@ static int fallback_cb_setenforce(int enforcing)
 static int fallback_cb_policyload(int policyload)
 {
 	fallback_sequence += 2;
-	fallback_policyload = policyload;
+	/* after lost notifications this is 0: the count must change anyway */
+	if (policyload > fallback_policyload)
+		fallback_policyload = policyload;
+	else
+		fallback_policyload++;
 
 	return 0;
 }

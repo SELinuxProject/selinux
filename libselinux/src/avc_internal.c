@@ -143,6 +143,37 @@ void avc_netlink_close(void)
 	fd = -1;
 }
 
+/*
+ * Notifications were dropped because the receive queue overflowed, and
+ * the kernel goes on dropping them until that queue has been read empty.
+ * Everything still queued predates the loss, so throw it away first and
+ * fetch the current state afterwards; any later change is queued again.
+ */
+static void avc_netlink_resync(void)
+{
+	int enforcing;
+
+	avc_log(SELINUX_WARNING,
+		"%s:  warning: netlink notifications lost, resynchronizing\n",
+		avc_prefix);
+
+	while (recv(fd, NULL, 0, MSG_DONTWAIT) >= 0 || errno == EINTR ||
+	       errno == ENOBUFS)
+		;
+
+	enforcing = security_getenforce();
+	if (enforcing < 0) {
+		avc_log(SELINUX_ERROR,
+			"%s:  could not determine enforcing mode: %m\n",
+			avc_prefix);
+		enforcing = 1;
+	}
+
+	(void)avc_process_setenforce(enforcing);
+	/* a policy load may be among the lost; its seqno is unknown, so 0 */
+	(void)avc_process_policyload(0);
+}
+
 static int avc_netlink_receive(void *buf, unsigned buflen, int blocking)
 {
 	int rc;
@@ -166,8 +197,13 @@ static int avc_netlink_receive(void *buf, unsigned buflen, int blocking)
 
 	rc = recvfrom(fd, buf, buflen, 0, (struct sockaddr *)&nladdr,
 		      &nladdrlen);
-	if (rc < 0)
+	if (rc < 0) {
+		if (errno == ENOBUFS) {
+			avc_netlink_resync();
+			errno = 0;
+		}
 		return rc;
+	}
 
 	if (nladdrlen != sizeof nladdr) {
 		avc_log(SELINUX_WARNING,
