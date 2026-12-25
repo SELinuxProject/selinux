@@ -35,3 +35,4 @@ test-genhomedircon-default-root
 /test-seuser-duplicate
 /test-final-stat-error
 /test-split-fc
+/test-findval-indent
