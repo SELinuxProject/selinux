@@ -193,13 +193,14 @@ static int cil_copy_policycap(__attribute__((unused)) struct cil_db *db,
 	return SEPOL_OK;
 }
 
-int cil_copy_perm(__attribute__((unused)) struct cil_db *db,
-		  __attribute__((unused)) void *data, void **copy,
-		  __attribute__((unused)) symtab_t *symtab)
+int cil_copy_perm(__attribute__((unused)) struct cil_db *db, void *data,
+		  void **copy, __attribute__((unused)) symtab_t *symtab)
 {
+	struct cil_perm *orig = data;
 	struct cil_perm *new;
 
 	cil_perm_init(&new);
+	new->value = orig->value;
 	*copy = new;
 
 	return SEPOL_OK;
@@ -262,13 +263,14 @@ int cil_copy_classmapping(__attribute__((unused)) struct cil_db *db, void *data,
 	return SEPOL_OK;
 }
 
-int cil_copy_class(__attribute__((unused)) struct cil_db *db,
-		   __attribute__((unused)) void *data, void **copy,
-		   __attribute__((unused)) symtab_t *symtab)
+int cil_copy_class(__attribute__((unused)) struct cil_db *db, void *data,
+		   void **copy, __attribute__((unused)) symtab_t *symtab)
 {
+	struct cil_class *orig = data;
 	struct cil_class *new;
 
 	cil_class_init(&new);
+	new->num_perms = orig->num_perms;
 	*copy = new;
 
 	return SEPOL_OK;
