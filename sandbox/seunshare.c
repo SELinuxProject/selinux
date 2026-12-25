@@ -338,6 +338,82 @@ static int pin_dir(const char *dir, struct stat *st_out)
 }
 
 /**
+ * Return an O_PATH fd for the /var/tmp mount point, which root may have made
+ * a symbolic link. The path is walked one name at a time, so that root alone
+ * decides where it ends: once a name is looked up in a directory that someone
+ * other than root can write to, with or without the sticky bit, no further
+ * link and no ".." is followed. Root owning a link found there means nothing,
+ * since moving a link only takes write access to the directories around it.
+ */
+#define VAR_TMP_MAXLINKS 40
+static int pin_var_tmp(void)
+{
+	char first[] = "tmp", target[PATH_MAX];
+	char *path = NULL, *rest = first, *next_path;
+	const char *name;
+	struct stat sb;
+	bool trusted = true, up;
+	int fd, next_fd, links = 0;
+	ssize_t len;
+
+	fd = open("/var", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0)
+		goto err;
+
+	while ((name = strsep(&rest, "/")) != NULL) {
+		if (!name[0])
+			continue;
+		if (fstat(fd, &sb) < 0)
+			goto err;
+
+		up = !strcmp(name, "..");
+		if (!up &&
+		    (sb.st_uid != 0 || (sb.st_mode & (S_IWGRP | S_IWOTH))))
+			trusted = false;
+
+		len = readlinkat(fd, name, target, sizeof(target) - 1);
+		if (!trusted && (up || len >= 0)) {
+			fprintf(stderr,
+				_("Error: /var/tmp goes through %s inside a directory that is writable by users other than root\n"),
+				name);
+			goto out;
+		}
+		if (len >= 0) {
+			if (++links > VAR_TMP_MAXLINKS) {
+				errno = ELOOP;
+				goto err;
+			}
+			target[len] = '\0';
+			if (asprintf(&next_path, "%s/%s", target,
+				     rest ? rest : "") == -1)
+				goto err;
+			free(path);
+			rest = path = next_path;
+			if (target[0] != '/')
+				continue;
+			name = "/";
+		}
+
+		next_fd = openat(fd, name,
+				 O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (next_fd < 0)
+			goto err;
+		close(fd);
+		fd = next_fd;
+	}
+
+	free(path);
+	return fd;
+err:
+	perror(_("Failed to open /var/tmp"));
+out:
+	if (fd >= 0)
+		close(fd);
+	free(path);
+	return -1;
+}
+
+/**
  * This function checks to see if the shell is known in /etc/shells.
  * If so, it returns true. On error or illegal shell, it returns false.
  */
@@ -1275,6 +1351,13 @@ int main(int argc, char **argv)
 				goto childerr;
 		}
 
+		/* Pin /var/tmp ahead of every mount, it may point into /tmp */
+		if (tmpdir_s) {
+			fd_var_tmp = pin_var_tmp();
+			if (fd_var_tmp < 0)
+				goto childerr;
+		}
+
 		if ((XDG_SESSION_TYPE = getenv("XDG_SESSION_TYPE")) != NULL) {
 			if ((XDG_SESSION_TYPE = strdup(XDG_SESSION_TYPE)) ==
 			    NULL) {
@@ -1324,17 +1407,19 @@ int main(int argc, char **argv)
 				    MS_NODEV | MS_NOSUID | MS_NOEXEC) < 0)
 				goto childerr;
 
-			fd_var_tmp = open("/var/tmp", O_RDONLY | O_DIRECTORY |
-							      O_NOFOLLOW |
-							      O_CLOEXEC);
-			if (fd_var_tmp < 0) {
-				perror(_("Failed to open /var/tmp"));
+			/*
+			 * Reopen /tmp to get the mount just made and bind
+			 * that one: nodev, nosuid and noexec are inherited
+			 * from it, whereas a remount would have to resolve
+			 * the name /var/tmp once more.
+			 */
+			close(fd_tmp);
+			fd_tmp = pin_dir("/tmp", NULL);
+			if (fd_tmp < 0)
 				goto childerr;
-			}
 
-			if (seunshare_mount(
-				    "/tmp", fd_tmpdir_r, "/var/tmp", fd_var_tmp,
-				    0, MS_NODEV | MS_NOSUID | MS_NOEXEC) < 0)
+			if (seunshare_mount("/tmp", fd_tmp, "/var/tmp",
+					    fd_var_tmp, 0, 0) < 0)
 				goto childerr;
 		}
 
