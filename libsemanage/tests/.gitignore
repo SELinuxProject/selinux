@@ -20,6 +20,7 @@ test-genhomedircon-default-root
 /test-verify-linked
 /test-ro-store-commit-num
 /test-check-ext-changes
+/test-activedb-flush
 /test-port-legacy-range
 /test-setfiles-link
 /test-refresh-cil-checksum

@@ -11,6 +11,8 @@ typedef struct cache_entry {
 	record_t *data;
 	struct cache_entry *prev;
 	struct cache_entry *next;
+	/* Record was added or changed since the cache was filled */
+	int modified;
 } cache_entry_t;
 
 /* LLIST dbase */

@@ -42,6 +42,7 @@ clean distclean:
 	rm -f test-hll-filter
 	rm -f test-ro-store-commit-num
 	rm -f test-check-ext-changes
+	rm -f test-activedb-flush
 	rm -f test-setfiles-link
 	rm -f test-refresh-cil-checksum
 	rm -f test-genhomedircon-group
@@ -74,6 +75,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-verify-linked
 	./test-ro-store-commit-num
 	./test-check-ext-changes
+	./test-activedb-flush
 	./test-port-legacy-range
 	./test-setfiles-link
 	./test-refresh-cil-checksum
@@ -115,6 +117,10 @@ test: test-verify-linked
 test-verify-linked: regression/test_verify_linked.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 test-check-ext-changes: regression/test_check_ext_changes.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-activedb-flush
+test-activedb-flush: regression/test_activedb_flush.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test-ro-store-policydb: regression/test_ro_store_policydb.c ../src/libsemanage.a

@@ -74,34 +74,42 @@ err:
 static int dbase_activedb_flush(semanage_handle_t *handle,
 				dbase_activedb_t *dbase)
 {
-	const record_table_t *rtable = dbase_llist_get_rtable(&dbase->llist);
 	const record_activedb_table_t *ratable = dbase->ratable;
 
+	cache_entry_t *ptr;
 	record_t **records = NULL;
 	unsigned int rcount = 0;
-	unsigned int i;
 
 	/* Not cached, or not modified - flush is not necessary */
 	if (!dbase_llist_is_modified(&dbase->llist))
 		return STATUS_SUCCESS;
 
-	/* Fetch list */
-	if (dbase_llist_list(handle, &dbase->llist, &records, &rcount) < 0)
-		goto err;
+	/* Fetch the records changed through this handle. The rest of the
+	 * cache is a snapshot of the active state, which others may have
+	 * changed since (e.g. setsebool) - do not write it back */
+	if (dbase->llist.cache_sz > 0) {
+		records = calloc(dbase->llist.cache_sz, sizeof(record_t *));
+		if (records == NULL) {
+			ERR(handle, "out of memory");
+			goto err;
+		}
+	}
+	for (ptr = dbase->llist.cache_tail; ptr != NULL; ptr = ptr->prev) {
+		if (ptr->modified)
+			records[rcount++] = ptr->data;
+	}
 
 	/* Commit */
 	if (ratable->commit_list(handle, records, rcount) < 0)
 		goto err;
 
-	for (i = 0; i < rcount; i++)
-		rtable->free(records[i]);
+	for (ptr = dbase->llist.cache; ptr != NULL; ptr = ptr->next)
+		ptr->modified = 0;
 	free(records);
 	dbase_llist_set_modified(&dbase->llist, 0);
 	return STATUS_SUCCESS;
 
 err:
-	for (i = 0; i < rcount; i++)
-		rtable->free(records[i]);
 	free(records);
 	ERR(handle, "could not flush active database");
 	return STATUS_ERR;
