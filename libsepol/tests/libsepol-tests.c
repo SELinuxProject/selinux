@@ -35,6 +35,7 @@
 #include "test-cil-declared-string.h"
 #include "test-cil.h"
 #include "test-cil-ast-size.h"
+#include "test-cil-resolve-name.h"
 #include "test-permissive.h"
 #include "test-mls-cats.h"
 
@@ -96,6 +97,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_declared_string);
 	DECLARE_SUITE(cil);
 	DECLARE_SUITE(cil_ast_size);
+	DECLARE_SUITE(cil_resolve_name);
 	DECLARE_SUITE(permissive);
 	DECLARE_SUITE(mls_cats);
 
