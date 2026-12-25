@@ -8,6 +8,7 @@ run_init/run_init
 secon/secon
 semodule/semodule
 sestatus/sestatus
+sestatus/tests/test-sestatus-errors
 setfiles/restorecon
 setfiles/restorecon_xattr
 setfiles/setfiles

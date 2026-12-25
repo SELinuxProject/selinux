@@ -300,7 +300,7 @@ int main(int argc, char **argv)
 		return 0;
 		break;
 	default:
-		fprintf(stderr, "unknown (%s)\n", strerror(errno));
+		printf("unknown (%s)\n", strerror(errno));
 		return 0;
 		break;
 	}
@@ -317,13 +317,13 @@ int main(int argc, char **argv)
 	printf_tab("SELinux root directory:");
 	root_dir = selinux_path();
 	if (root_dir == NULL) {
-		fprintf(stderr, "error (%s)\n", strerror(errno));
+		printf("error (%s)\n", strerror(errno));
 		return -1;
 	}
 	/* The path has a trailing '/' so duplicate to edit */
 	root_path = strdup(root_dir);
 	if (!root_path) {
-		fprintf(stderr, "malloc error (%s)\n", strerror(errno));
+		printf("malloc error (%s)\n", strerror(errno));
 		return -1;
 	}
 	/* actually blank the '/' */
@@ -339,7 +339,7 @@ int main(int argc, char **argv)
 		puts(pol_name);
 		free(pol_path);
 	} else {
-		fprintf(stderr, "error (%s)\n", strerror(errno));
+		printf("error (%s)\n", strerror(errno));
 	}
 
 	printf_tab("Current mode:");
@@ -352,7 +352,7 @@ int main(int argc, char **argv)
 		printf("permissive\n");
 		break;
 	default:
-		fprintf(stderr, "unknown (%s)\n", strerror(errno));
+		printf("unknown (%s)\n", strerror(errno));
 		break;
 	}
 
@@ -370,7 +370,7 @@ int main(int argc, char **argv)
 			break;
 		}
 	} else {
-		fprintf(stderr, "error (%s)\n", strerror(errno));
+		printf("error (%s)\n", strerror(errno));
 	}
 
 	printf_tab("Policy MLS status:");
@@ -383,7 +383,7 @@ int main(int argc, char **argv)
 		printf("enabled\n");
 		break;
 	default:
-		fprintf(stderr, "error (%s)\n", strerror(errno));
+		printf("error (%s)\n", strerror(errno));
 		break;
 	}
 
@@ -397,7 +397,7 @@ int main(int argc, char **argv)
 		printf("denied\n");
 		break;
 	default:
-		fprintf(stderr, "error (%s)\n", strerror(errno));
+		printf("error (%s)\n", strerror(errno));
 		break;
 	}
 
@@ -411,14 +411,14 @@ int main(int argc, char **argv)
 		printf("requested (insecure)\n");
 		break;
 	default:
-		fprintf(stderr, "error (%s)\n", strerror(errno));
+		printf("error (%s)\n", strerror(errno));
 		break;
 	}
 
 	rc = security_policyvers();
 	printf_tab("Max kernel policy version:");
 	if (rc < 0)
-		fprintf(stderr, "unknown (%s)\n", strerror(errno));
+		printf("unknown (%s)\n", strerror(errno));
 	else
 		printf("%d\n", rc);
 
@@ -443,8 +443,7 @@ int main(int argc, char **argv)
 					printf("off");
 					break;
 				default:
-					fprintf(stderr, "unknown (%s)",
-						strerror(errno));
+					printf("unknown (%s)", strerror(errno));
 					break;
 				}
 				c = security_get_boolean_pending(bools[i]);
@@ -457,9 +456,8 @@ int main(int argc, char **argv)
 						printf(" (inactivate pending)");
 						break;
 					default:
-						fprintf(stderr,
-							" (pending error: %s)",
-							strerror(errno));
+						printf(" (pending error: %s)",
+						       strerror(errno));
 						break;
 					}
 				printf("\n");
@@ -483,14 +481,14 @@ int main(int argc, char **argv)
 		printf("%s\n", context);
 		freecon(context);
 	} else
-		fprintf(stderr, "unknown (%s)\n", strerror(errno));
+		printf("unknown (%s)\n", strerror(errno));
 
 	printf_tab("Init context:");
 	if (getpidcon(1, &context) >= 0) {
 		printf("%s\n", context);
 		freecon(context);
 	} else
-		fprintf(stderr, "unknown (%s)\n", strerror(errno));
+		printf("unknown (%s)\n", strerror(errno));
 
 	for (i = 0; i < npc; i++) {
 		rc = pidof(pc[i]);
@@ -513,7 +511,7 @@ int main(int argc, char **argv)
 		printf("%s\n", context);
 		freecon(context);
 	} else {
-		fprintf(stderr, "unknown (%s)\n", strerror(errno));
+		printf("unknown (%s)\n", strerror(errno));
 	}
 
 	for (i = 0; i < nfc; i++) {
@@ -522,9 +520,8 @@ int main(int argc, char **argv)
 
 			/* check if this is a symlink */
 			if (lstat(fc[i], &m)) {
-				fprintf(stderr,
-					"%s (could not check link status (%s)!)\n",
-					context, strerror(errno));
+				printf("%s (could not check link status (%s)!)\n",
+				       context, strerror(errno));
 				freecon(context);
 				free(fc[i]);
 				continue;
@@ -538,8 +535,8 @@ int main(int argc, char **argv)
 					printf("%s\n", context);
 					freecon(context);
 				} else {
-					fprintf(stderr, "unknown (%s)\n",
-						strerror(errno));
+					printf("unknown (%s)\n",
+					       strerror(errno));
 				}
 			} else {
 				printf("%s\n", context);
