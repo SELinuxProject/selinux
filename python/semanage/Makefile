@@ -39,6 +39,7 @@ test:
 	@$(PYTHON) test-boolean-delete.py
 	@$(PYTHON) test-boolean-store.py
 	@$(PYTHON) test-modify-without-type.py
+	@$(PYTHON) test-user-modify.py
 	@$(PYTHON) test-import-deletions.py
 	@$(PYTHON) test-fcontext-no-audit.py
 	@$(PYTHON) test-port-zero.py

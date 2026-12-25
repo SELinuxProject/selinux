@@ -407,7 +407,7 @@ class ImportDeletionsTests(unittest.TestCase):
             "fcontext -m -f a -t test_t -r 's0:c0' '/opt(/.*)?'\n"
             "fcontext -m -f a -t test_data_t '/opt(/.*)?'\n", lambda: None)
         self.assertEqual(self.customized(), {
-            "user": ["-a -L s0 -r s0 -R 'staff_r' test_u"],
+            "user": ["-a -L s0 -r s0 -R 'staff_r' -P user test_u"],
             "login": ["-a -s test_u -r 's0' alice"],
             "port": ["-a -t test_data_t -r 's0:c0' -p tcp 8089"],
             "ibpkey": ["-a -t test_data_t -r 's0:c0' -x fe80:: 16"],
