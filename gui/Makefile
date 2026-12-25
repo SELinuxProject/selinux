@@ -66,6 +66,7 @@ relabel:
 test:
 	$(PYTHON) tests/test_fcontext_page.py -v
 	$(PYTHON) tests/test_booleans_page.py -v
+	$(PYTHON) tests/test_status_page.py -v
 	$(PYTHON) tests/test_config_fallback.py -v
 	$(PYTHON) tests/test_write_config.py -v
 	$(PYTHON) tests/test_modules_page.py -v
