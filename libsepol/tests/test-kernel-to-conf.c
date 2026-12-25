@@ -198,10 +198,67 @@ static void test_kernel_to_conf_hidden_ocontext(void)
 	policydb_destroy(&again);
 }
 
+/* The entries of a file system in their order, separated by spaces */
+static void genfs_names(const policydb_t *p, const char *fstype, char *names,
+			size_t size)
+{
+	const genfs_t *genfs;
+	const ocontext_t *c;
+
+	names[0] = '\0';
+	for (genfs = p->genfs; genfs; genfs = genfs->next) {
+		if (strcmp(genfs->fstype, fstype) != 0)
+			continue;
+		for (c = genfs->head; c; c = c->next) {
+			if (names[0])
+				strncat(names, " ", size - strlen(names) - 1);
+			strncat(names, c->u.name, size - strlen(names) - 1);
+		}
+	}
+}
+
+/*
+ * With genfs_seclabel_wildcard the first of the patterns of one length that
+ * matches a path is used, and checkpolicy keeps the statements in the order
+ * in which they are written: the policy.conf writer must not reorder them.
+ */
+static void test_kernel_to_conf_genfs_wildcard_order(void)
+{
+	static const char debugfs[] = "/usb/xhci* /usb/?hci* /usb*";
+	static const char proc[] = "/sys/fs* /sys/*s*";
+	policydb_t base, kern, again;
+	char names[128];
+
+	if (test_load_policy(&base, POLICY_BASE, mls, TEST_NAME,
+			     "genfs-wildcard.conf"))
+		CU_FAIL_FATAL("Failed to load policy");
+	expand_policy(&base, &kern);
+
+	genfs_names(&kern, "debugfs", names, sizeof(names));
+	CU_ASSERT_STRING_EQUAL(names, debugfs);
+	genfs_names(&kern, "proc", names, sizeof(names));
+	CU_ASSERT_STRING_EQUAL(names, proc);
+
+	roundtrip_policy(&kern, &again);
+
+	genfs_names(&again, "debugfs", names, sizeof(names));
+	CU_ASSERT_STRING_EQUAL(names, debugfs);
+	genfs_names(&again, "proc", names, sizeof(names));
+	CU_ASSERT_STRING_EQUAL(names, proc);
+
+	policydb_destroy(&kern);
+	policydb_destroy(&again);
+}
+
 int kernel_to_conf_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "kernel_to_conf_ocontext_order",
 				test_kernel_to_conf_ocontext_order)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "kernel_to_conf_genfs_wildcard_order",
+				test_kernel_to_conf_genfs_wildcard_order)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}

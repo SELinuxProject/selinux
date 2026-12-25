@@ -2843,7 +2843,16 @@ static int write_genfscon_rules_to_conf(FILE *out, struct policydb *pdb)
 		}
 	}
 
-	strs_sort(strs);
+	/*
+	 * With genfs_seclabel_wildcard the paths are patterns, and of the
+	 * entries of a file system whose patterns have the same length the
+	 * first one that matches is used: checkpolicy keeps such statements
+	 * in the order in which they are written, so write them in the order
+	 * of the policy.
+	 */
+	if (!wildcard) {
+		strs_sort(strs);
+	}
 	strs_write_each(strs, out);
 
 exit:
