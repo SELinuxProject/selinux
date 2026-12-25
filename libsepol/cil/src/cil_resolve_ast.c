@@ -4437,9 +4437,13 @@ static int __cil_resolve_ast_last_child_helper(struct cil_tree_node *current,
 	} else if (parent->flavor == CIL_OPTIONAL) {
 		struct cil_tree_node *n = parent->parent;
 		if (args->disabled_optional == parent) {
+			parent->disabled = CIL_TRUE;
+			args->disabled_optional = NULL;
+		}
+		/* Also drop what an in-statement put in after it was emptied */
+		if (parent->disabled) {
 			*(args->changed) = CIL_TRUE;
 			cil_list_append(args->to_destroy, CIL_NODE, parent);
-			args->disabled_optional = NULL;
 		}
 		args->optional = NULL;
 		while (n && n->flavor != CIL_ROOT) {

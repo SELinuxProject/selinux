@@ -48,6 +48,7 @@ struct cil_tree_node {
 	enum cil_flavor flavor;
 	uint32_t line;
 	uint32_t hll_offset;
+	uint32_t disabled; //Set on an optional node once it is disabled
 	void *data;
 };
 
