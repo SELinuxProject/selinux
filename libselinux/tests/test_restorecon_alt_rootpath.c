@@ -38,6 +38,7 @@ int __wrap_setfilecon_raw(const char *path, const char *context);
 int __wrap_lsetfilecon_raw(const char *path, const char *context);
 ssize_t __wrap_getxattr(const char *path, const char *name, void *value,
 			size_t size);
+ssize_t __wrap_fgetxattr(int fd, const char *name, void *value, size_t size);
 int __wrap_fsetxattr(int fd, const char *name, const void *value, size_t size,
 		     int flags);
 int __wrap_fremovexattr(int fd, const char *name);
@@ -157,6 +158,26 @@ ssize_t __wrap_getxattr(const char *path, const char *name, void *value,
 	assert(!strcmp(name, "security.sehash") && size >= DIGEST_LEN);
 	assert(pthread_mutex_lock(&lock) == 0);
 	e = find_entry(ino, false);
+	found = e && e->hashed;
+	if (found)
+		memcpy(value, e->hash, DIGEST_LEN);
+	assert(pthread_mutex_unlock(&lock) == 0);
+	if (found)
+		return DIGEST_LEN;
+	errno = ENODATA;
+	return -1;
+}
+
+/* selinux_restorecon_xattr(3) reads the digest through a descriptor. */
+ssize_t __wrap_fgetxattr(int fd, const char *name, void *value, size_t size)
+{
+	struct stat sb;
+	struct entry *e;
+	bool found;
+	assert(!strcmp(name, "security.sehash") && size >= DIGEST_LEN);
+	assert(fstat(fd, &sb) == 0);
+	assert(pthread_mutex_lock(&lock) == 0);
+	e = find_entry(sb.st_ino, false);
 	found = e && e->hashed;
 	if (found)
 		memcpy(value, e->hash, DIGEST_LEN);

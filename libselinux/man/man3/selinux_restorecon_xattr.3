@@ -154,6 +154,16 @@ with the
 .B SELINUX_CB_LOG
 .I type
 option.
+.IP "5." 4
+Symbolic links are not followed. An error is returned if a component of
+.I pathname
+other than the last is a symbolic link, and nothing is read or removed if
+.I pathname
+itself is one. Call
+.BR realpath (3)
+on
+.I pathname
+first if symbolic links in it are to be resolved.
 
 .SH "SEE ALSO"
 .BR selinux_restorecon (3)

@@ -48,6 +48,7 @@ test-restorecon-digest
 /test-restorecon-foreign-proc
 /test-avc-open-setenforce
 /test-context-check-failure
+/test-restorecon-xattr-symlink
 /test-label-init-failure
 /test-compare-order
 /test-validate-lifetime
