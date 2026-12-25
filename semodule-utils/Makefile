@@ -7,3 +7,4 @@ all install relabel clean:
 
 test:
 	./tests/bad-data/run.sh
+	sh ./tests/test_package_unsized_input.sh

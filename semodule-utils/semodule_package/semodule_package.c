@@ -50,6 +50,15 @@ static int file_to_data(const char *path, char **data, size_t *len,
 		goto err;
 	}
 	if (!sb.st_size) {
+		char c;
+
+		/* A pipe or procfs file reports size 0 yet can hold data. */
+		if (read(fd, &c, 1) != 0) {
+			fprintf(stderr,
+				"%s:  Failed to determine the size of %s\n",
+				progname, path);
+			goto err;
+		}
 		close(fd);
 		*len = 0;
 		return 0;
