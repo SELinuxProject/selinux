@@ -32,7 +32,6 @@
 #include <stdint.h>
 #include <string.h>
 #include <getopt.h>
-#include <sys/stat.h>
 
 #ifdef ANDROID
 #include <cil/cil.h>
@@ -86,9 +85,8 @@ int main(int argc, char *argv[])
 	FILE *binary = NULL;
 	FILE *file_contexts;
 	FILE *file = NULL;
-	char *buffer = NULL;
-	struct stat filedata;
-	size_t file_size;
+	char *buffer = NULL, *tmp;
+	size_t buffer_size, file_size;
 	char *output = NULL;
 	char *filecontexts = NULL;
 	struct cil_db *db = NULL;
@@ -290,29 +288,24 @@ int main(int argc, char *argv[])
 			rc = SEPOL_ERR;
 			goto exit;
 		}
-		rc = fstat(fileno(file), &filedata);
-		if (rc == -1) {
-			fprintf(stderr, "Could not stat file: %s\n", argv[i]);
-			rc = SEPOL_ERR;
-			goto exit;
-		}
-		file_size = filedata.st_size;
 
-		if (!file_size) {
-			fclose(file);
-			file = NULL;
-			continue;
-		}
+		/* A pipe has no size to ask for: read until end of file */
+		buffer_size = BUFSIZ;
+		file_size = 0;
+		do {
+			buffer_size *= 2;
+			tmp = realloc(buffer, buffer_size);
+			if (!tmp) {
+				fprintf(stderr, "Out of memory\n");
+				rc = SEPOL_ERR;
+				goto exit;
+			}
+			buffer = tmp;
+			file_size += fread(buffer + file_size, 1,
+					   buffer_size - file_size, file);
+		} while (file_size == buffer_size);
 
-		buffer = malloc(file_size);
-		if (!buffer) {
-			fprintf(stderr, "Out of memory\n");
-			rc = SEPOL_ERR;
-			goto exit;
-		}
-
-		rc = fread(buffer, file_size, 1, file);
-		if (rc != 1) {
+		if (ferror(file)) {
 			fprintf(stderr, "Failure reading file: %s\n", argv[i]);
 			rc = SEPOL_ERR;
 			goto exit;

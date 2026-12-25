@@ -138,9 +138,8 @@ exit:
 static int add_cil_file(const char *filename, struct cil_db *cdb)
 {
 	FILE *file;
-	struct stat filedata;
-	char *buffer = NULL;
-	size_t file_size;
+	char *buffer = NULL, *tmp;
+	size_t buffer_size = BUFSIZ, file_size = 0;
 	int rc = -1;
 
 	file = fopen(filename, "r");
@@ -148,24 +147,21 @@ static int add_cil_file(const char *filename, struct cil_db *cdb)
 		fprintf(stderr, "Could not open file: %s\n", filename);
 		goto exit;
 	}
-	if (fstat(fileno(file), &filedata) < 0) {
-		fprintf(stderr, "Could not stat file: %s\n", filename);
-		goto exit;
-	}
-	file_size = filedata.st_size;
 
-	if (!file_size) {
-		rc = 0;
-		goto exit;
-	}
+	/* A pipe has no size to ask for: read until end of file */
+	do {
+		buffer_size *= 2;
+		tmp = realloc(buffer, buffer_size);
+		if (!tmp) {
+			fprintf(stderr, "Out of memory\n");
+			goto exit;
+		}
+		buffer = tmp;
+		file_size += fread(buffer + file_size, 1,
+				   buffer_size - file_size, file);
+	} while (file_size == buffer_size);
 
-	buffer = malloc(file_size);
-	if (!buffer) {
-		fprintf(stderr, "Out of memory\n");
-		goto exit;
-	}
-
-	if (fread(buffer, file_size, 1, file) != 1) {
+	if (ferror(file)) {
 		fprintf(stderr, "Failure reading file: %s\n", filename);
 		goto exit;
 	}
