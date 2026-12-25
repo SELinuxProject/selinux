@@ -40,6 +40,7 @@ clean distclean:
 	rm -f test-ro-store-commit-num
 	rm -f test-check-ext-changes
 	rm -f test-setfiles-link
+	rm -f test-refresh-cil-checksum
 	rm -f test-pending-user
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid test-genhomedircon-conflict
@@ -64,6 +65,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-check-ext-changes
 	./test-port-legacy-range
 	./test-setfiles-link
+	./test-refresh-cil-checksum
 	./test-hll-filter
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
@@ -142,6 +144,10 @@ test-port-legacy-range: regression/test_port_legacy_range.c ../src/libsemanage.a
 
 test: test-setfiles-link
 test-setfiles-link: regression/test_setfiles_link.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-refresh-cil-checksum
+test-refresh-cil-checksum: regression/test_refresh_cil_checksum.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: test-hll-filter

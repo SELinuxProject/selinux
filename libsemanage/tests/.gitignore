@@ -19,5 +19,6 @@ test-genhomedircon-default-root
 /test-check-ext-changes
 /test-port-legacy-range
 /test-setfiles-link
+/test-refresh-cil-checksum
 /test-hll-filter
 test-genhomedircon-conflict
