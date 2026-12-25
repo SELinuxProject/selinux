@@ -38,6 +38,7 @@ test:
 	@$(PYTHON) test-boolean-import.py
 	@$(PYTHON) test-boolean-store.py
 	@$(PYTHON) test-import-deletions.py
+	@$(PYTHON) test-fcontext-no-audit.py
 	@$(PYTHON) test-port-zero.py
 	@$(PYTHON) test-semanage.py -a
 clean:
