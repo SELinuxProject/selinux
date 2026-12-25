@@ -205,6 +205,8 @@ int main(void)
 	assert(status_fd >= 0);
 	assert(ftruncate(status_fd, pagesize) == 0);
 	write_status();
+	/* not the selinuxfs of the host, if it has one */
+	fini_selinuxmnt();
 	set_selinuxmnt(mnt);
 	open_status();
 

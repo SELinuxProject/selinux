@@ -160,6 +160,8 @@ int main(void)
 	put("deny_unknown", "0");
 	put("reject_unknown", "0");
 	put_class("service", "2");
+	/* not the selinuxfs of the host, if it has one */
+	fini_selinuxmnt();
 	set_selinuxmnt(root);
 	selinux_set_callback(SELINUX_CB_LOG,
 			     (union selinux_callback){ .func_log = quiet });

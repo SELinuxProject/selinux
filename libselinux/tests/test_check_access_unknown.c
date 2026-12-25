@@ -548,6 +548,8 @@ int main(void)
 	assert(mkdtemp(root));
 	put("class/service/index", "2", 1);
 	put("class/service/perms/start", "1", 1);
+	/* not the selinuxfs of the host, if it has one */
+	fini_selinuxmnt();
 	set_selinuxmnt(root);
 	selinux_set_callback(SELINUX_CB_LOG,
 			     (union selinux_callback){ .func_log = quiet });
