@@ -26,6 +26,7 @@ import subprocess
 import sys
 import os
 import pwd
+import re
 import getopt
 import selinux
 import seobject
@@ -99,7 +100,7 @@ def chcat_user_add(newcat, users):
                 cats.append(i)
 
         if len(cats) > 0:
-            new_serange = "%s-%s:%s" % (serange[0], top[0], ",".join(cats))
+            new_serange = "%s-%s:%s" % (serange[0], top[0], collapseCats(cats))
         else:
             new_serange = "%s-%s" % (serange[0], top[0])
 
@@ -134,9 +135,7 @@ def chcat_add(orig, newcat, objects, login_ind):
         if len(missing) == 0:
             print(_("{target} is already in {category}").format(target=f, category=orig))
             continue
-        cats += missing
-        cats.sort()
-        cat_string = ",".join(cats)
+        cat_string = collapseCats(cats + missing)
 
         cmd = ["chcon", "-l", "%s:%s" % (sensitivity, cat_string), "--", f]
         try:
@@ -162,7 +161,7 @@ def chcat_user_remove(newcat, users):
                 cats.remove(i)
 
         if len(cats) > 0:
-            new_serange = "%s-%s:%s" % (serange[0], top[0], ",".join(cats))
+            new_serange = "%s-%s:%s" % (serange[0], top[0], collapseCats(cats))
         else:
             new_serange = "%s-%s" % (serange[0], top[0])
 
@@ -203,7 +202,7 @@ def chcat_remove(orig, newcat, objects, login_ind):
         if len(cats) == 0:
             new_serange = sensitivity
         else:
-            new_serange = '%s:%s' % (sensitivity, ",".join(cats))
+            new_serange = '%s:%s' % (sensitivity, collapseCats(cats))
 
         cmd = ["chcon", "-l", new_serange, "--", f]
         try:
@@ -217,7 +216,7 @@ def chcat_user_replace(newcat, users):
     errors = 0
     for u, action, seuser, level in get_login_mappings(users):
         serange = level.split("-")
-        new_serange = "%s-%s:%s" % (serange[0], newcat[0], ",".join(newcat[1:]))
+        new_serange = "%s-%s:%s" % (serange[0], newcat[0], collapseCats(newcat[1:]))
         if new_serange[-1:] == ":":
             new_serange = new_serange[:-1]
 
@@ -237,9 +236,7 @@ def chcat_replace(newcat, objects, login_ind):
     if len(newcat) == 1:
         new_serange = newcat[0]
     else:
-        new_serange = "%s:%s" % (newcat[0], newcat[1])
-        for cat in newcat[2:]:
-            new_serange = '%s,%s' % (new_serange, cat)
+        new_serange = "%s:%s" % (newcat[0], collapseCats(newcat[1:]))
 
     cmd = ["chcon", "-l", new_serange, "--"] + objects
     try:
@@ -285,9 +282,34 @@ def expandCats(cats):
             else:
                 if i not in newcats:
                     newcats.append(i)
-    if len(newcats) > 25:
-        return cats
     return newcats
+
+
+def collapseCats(cats):
+    # Inverse of expandCats(): join runs of neighbouring categories into
+    # ranges the way the kernel prints them, so that a level stays short
+    # however many categories it holds.
+    numbers = set()
+    others = []
+    for c in cats:
+        if re.match(r"c(0|[1-9][0-9]*)\Z", c):
+            numbers.add(int(c[1:]))
+        elif c not in others:
+            others.append(c)
+    runs = []
+    for n in sorted(numbers):
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    newcats = []
+    for first, last in runs:
+        if last - first > 1:
+            newcats.append("c%d.c%d" % (first, last))
+        else:
+            for n in range(first, last + 1):
+                newcats.append("c%d" % n)
+    return ",".join(newcats + others)
 
 
 def translate(cats):
