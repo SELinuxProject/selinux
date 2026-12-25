@@ -76,6 +76,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-literal-duplicates ../utils/sefcontext_compile
 	./test-avc-netlink-handover
 	./test-lsetfilecon-default
+	./test-getdefaultcon-status
 	./test-raw-context-to-color
 	./test-digest-none
 	./test-digest-rule-order
@@ -148,6 +149,7 @@ clean:
 	rm -f test-literal-duplicates
 	rm -f test-avc-netlink-handover
 	rm -f test-lsetfilecon-default
+	rm -f test-getdefaultcon-status
 	rm -f test-digest-none
 	rm -f test-raw-context-to-color
 	rm -f test-digest-rule-order
@@ -304,6 +306,10 @@ test-avc-netlink-handover: test_avc_netlink_handover.c ../src/libselinux.a
 test: test-lsetfilecon-default
 test-lsetfilecon-default: test_lsetfilecon_default.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=lsetfilecon_raw $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-getdefaultcon-status
+test-getdefaultcon-status: test_getdefaultcon_status.c ../utils/getdefaultcon.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libselinux.a -Wl,--wrap=is_selinux_enabled,--wrap=security_check_context,--wrap=getseuser $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-digest-none
 test-digest-none: test_digest_none.c ../src/libselinux.a
