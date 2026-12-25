@@ -67,6 +67,7 @@ test: checkpolicy checkmodule tests/test-type-enabled
 	sh ./tests/test_nlmsg_ranges.sh
 	sh ./tests/test_optional_else.sh
 	sh ./tests/test_typebounds_alias.sh
+	sh ./tests/test_bool_after_require.sh
 
 tests/test-type-enabled: tests/test_type_enabled.c $(LIBSEPOLA)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS_LIBSEPOLA)

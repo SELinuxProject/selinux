@@ -1981,7 +1981,19 @@ int define_bool_tunable(int is_tunable)
 		break;
 	}
 	case 1: {
-		goto cleanup;
+		/* ret == 1 means the boolean was required earlier and the
+		 * symbol table still holds the datum of that requirement.
+		 * Complete it: the declaration rather than the requirement
+		 * decides whether it is a boolean or a tunable. */
+		cond_bool_datum_t *required;
+
+		required = hashtab_search(policydbp->p_bools.table, id);
+		assert(required);
+
+		required->flags = datum->flags;
+		cond_destroy_bool(id, datum, NULL);
+		datum = required;
+		break;
 	}
 	default: {
 		assert(0); /* should never get here */
@@ -2000,7 +2012,7 @@ int define_bool_tunable(int is_tunable)
 	return 0;
 cleanup:
 	cond_destroy_bool(id, datum, NULL);
-	return ret == 1 ? 0 : -1;
+	return -1;
 }
 
 avrule_t *define_cond_pol_list(avrule_t *avlist, avrule_t *sl)
