@@ -53,6 +53,7 @@ clean distclean:
 	rm -f test-refresh-cil-checksum
 	rm -f test-genhomedircon-group
 	rm -f test-seuser-duplicate
+	rm -f test-final-stat-error
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid
 	./$(EXECUTABLE)
@@ -89,6 +90,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-refresh-cil-checksum
 	./test-genhomedircon-group
 	./test-seuser-duplicate
+	./test-final-stat-error
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -210,6 +212,10 @@ test-port-legacy-range: regression/test_port_legacy_range.c ../src/libsemanage.a
 
 test: test-setfiles-link
 test-setfiles-link: regression/test_setfiles_link.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-final-stat-error
+test-final-stat-error: regression/test_final_stat_error.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: test-seuser-duplicate

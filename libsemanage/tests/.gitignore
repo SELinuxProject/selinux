@@ -33,3 +33,4 @@ test-genhomedircon-default-root
 /test-refresh-cil-checksum
 /test-genhomedircon-group
 /test-seuser-duplicate
+/test-final-stat-error

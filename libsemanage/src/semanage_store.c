@@ -1992,17 +1992,39 @@ cleanup:
 	return status;
 }
 
+/* Note in @exists, for each file of the final tmp, whether it is there.
+ * Return 0 on success, -1 if a file could not be checked.
+ */
+static int semanage_scan_final_tmp(semanage_handle_t *sh, bool *exists)
+{
+	const char *src;
+	struct stat sb;
+	int i;
+
+	/* i = 1 since the top level directory is never installed. */
+	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
+		src = semanage_final_path(SEMANAGE_FINAL_TMP, i);
+		exists[i] = (stat(src, &sb) == 0);
+		if (!exists[i] && errno != ENOENT) {
+			ERR(sh, "Unable to access %s.", src);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
 /* Load the contexts of the final tmp into the final selinux directory.
+ * @exists tells which files to load, see semanage_scan_final_tmp().
  * Return 0 on success, -3 on error.
  */
-static int semanage_install_final_tmp(semanage_handle_t *sh)
+static int semanage_install_final_tmp(semanage_handle_t *sh, const bool *exists)
 {
 	int status = -3;
 	int ret = 0;
 	int i = 0;
 	const char *src = NULL;
 	const char *dst = NULL;
-	struct stat sb;
 	char fn[PATH_MAX];
 
 	/* For each of the final files install it if it exists.
@@ -2013,7 +2035,7 @@ static int semanage_install_final_tmp(semanage_handle_t *sh)
 		dst = semanage_final_path(SEMANAGE_FINAL_SELINUX, i);
 
 		/* skip file if src doesn't exist */
-		if (stat(src, &sb) != 0)
+		if (!exists[i])
 			continue;
 
 		/* skip genhomedircon if configured */
@@ -2084,7 +2106,7 @@ cleanup:
  * is about to replace as <file>.prev in the final tmp, so that a failed
  * install can be undone.  Return 0 on success, -1 on error.
  */
-static int semanage_save_final(semanage_handle_t *sh)
+static int semanage_save_final(semanage_handle_t *sh, const bool *exists)
 {
 	int i, ret;
 	const char *src = NULL;
@@ -2097,7 +2119,7 @@ static int semanage_save_final(semanage_handle_t *sh)
 		dst = semanage_final_path(SEMANAGE_FINAL_SELINUX, i);
 
 		/* skip the files that will not be installed */
-		if (stat(src, &sb) != 0)
+		if (!exists[i])
 			continue;
 		if (sh->conf->disable_genhomedircon &&
 		    i == SEMANAGE_FC_HOMEDIRS)
@@ -2130,14 +2152,14 @@ static int semanage_save_final(semanage_handle_t *sh)
 
 /* Undo a failed semanage_install_final_tmp(): move the files saved by
  * semanage_save_final() back over the ones in the final tmp, to be
- * installed again, and remove the files that had no installed version.
+ * installed again, and remove the files that had no installed version,
+ * which are then no longer among the files that @exists names.
  */
-static void semanage_restore_final(semanage_handle_t *sh)
+static void semanage_restore_final(semanage_handle_t *sh, bool *exists)
 {
 	int i, ret;
 	const char *src = NULL;
 	const char *dst = NULL;
-	struct stat sb;
 	char prev[PATH_MAX];
 
 	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
@@ -2145,7 +2167,7 @@ static void semanage_restore_final(semanage_handle_t *sh)
 		dst = semanage_final_path(SEMANAGE_FINAL_SELINUX, i);
 
 		/* skip the files that were not installed */
-		if (stat(src, &sb) != 0)
+		if (!exists[i])
 			continue;
 		if (sh->conf->disable_genhomedircon &&
 		    i == SEMANAGE_FC_HOMEDIRS)
@@ -2164,6 +2186,7 @@ static void semanage_restore_final(semanage_handle_t *sh)
 		}
 
 		/* dst didn't exist before the install */
+		exists[i] = false;
 		if (unlink(src) < 0)
 			ERR(sh, "Could not remove %s.", src);
 		if (unlink(dst) < 0 && errno != ENOENT)
@@ -2188,6 +2211,13 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 	const char *sandbox = semanage_path(SEMANAGE_TMP, SEMANAGE_TOPLEVEL);
 	struct stat buf;
 	struct selabel_handle *sehandle;
+	bool final_exists[SEMANAGE_FINAL_PATH_NUM] = { false };
+
+	/* look at the final files before anything is changed: an error
+	 * here leaves the active store and the installed files alone */
+	if (semanage_scan_final_tmp(sh, final_exists) < 0) {
+		return -1;
+	}
 
 	/* update the commit number */
 	if ((commit_number = semanage_direct_get_serial(sh)) < 0) {
@@ -2232,7 +2262,7 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 	retval = commit_number;
 
 	/* save the installed files, to put them back if the install fails */
-	if (semanage_save_final(sh) < 0) {
+	if (semanage_save_final(sh, final_exists) < 0) {
 		return -1;
 	}
 	if (semanage_get_active_lock(sh) < 0) {
@@ -2272,7 +2302,7 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 		retval = -1;
 		goto cleanup;
 	}
-	if (semanage_install_final_tmp(sh) != 0) {
+	if (semanage_install_final_tmp(sh, final_exists) != 0) {
 		/* note that if an error occurs during the next three
 		 * function then the store will be left in an
 		 * inconsistent state */
@@ -2286,8 +2316,8 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 		else {
 			/* the final tmp still holds the files of the failed
 			 * transaction: put the previous ones back first */
-			semanage_restore_final(sh);
-			semanage_install_final_tmp(sh);
+			semanage_restore_final(sh, final_exists);
+			semanage_install_final_tmp(sh, final_exists);
 		}
 		errno = errsv;
 		retval = -1;
