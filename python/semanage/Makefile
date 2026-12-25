@@ -41,6 +41,7 @@ test:
 	@$(PYTHON) test-modify-without-type.py
 	@$(PYTHON) test-user-modify.py
 	@$(PYTHON) test-import-deletions.py
+	@$(PYTHON) test-fcontext-equiv.py
 	@$(PYTHON) test-fcontext-no-audit.py
 	@$(PYTHON) test-port-zero.py
 	@$(PYTHON) test-audit-records.py
