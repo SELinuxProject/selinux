@@ -205,19 +205,19 @@ def chcat_remove(orig, newcat, objects, login_ind):
                 continue
             clist.remove(cat)
             if len(clist) > 1:
-                cat = clist[1]
+                cat_string = clist[1]
                 for c in clist[2:]:
-                    cat = "%s,%s" % (cat, c)
+                    cat_string = "%s,%s" % (cat_string, c)
             else:
-                cat = ""
+                cat_string = ""
         else:
             print(_("{target} is not in {category}").format(target=f, category=orig))
             continue
 
-        if len(cat) == 0:
+        if len(cat_string) == 0:
             new_serange = sensitivity
         else:
-            new_serange = '%s:%s' % (sensitivity, cat)
+            new_serange = '%s:%s' % (sensitivity, cat_string)
 
         cmd = ["chcon", "-l", new_serange, "--", f]
         try:
