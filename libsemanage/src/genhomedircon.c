@@ -160,10 +160,30 @@ static void ignore_free(void)
 	}
 }
 
+/* Remove repeated and trailing slashes from a home directory path in
+ * place.  libselinux does the same to every path it looks up, so a file
+ * context entry generated from a path that still has them never matches. */
+static void normalize_homedir(char *path)
+{
+	char *src = path, *dst = path;
+
+	while (*src) {
+		*dst++ = *src;
+		if (*src++ == '/') {
+			while (*src == '/')
+				src++;
+		}
+	}
+	if (dst > path + 1 && dst[-1] == '/')
+		dst--;
+	*dst = '\0';
+}
+
 static int ignore_setup(const char *ignoredirs)
 {
 	char *copy, *tok, *saveptr = NULL;
 	ignoredir_t *ptr = NULL;
+	size_t len;
 
 	/* The list belongs to the handle's configuration and is used again
 	 * by every later commit, so tokenize a copy and leave it intact. */
@@ -171,19 +191,32 @@ static int ignore_setup(const char *ignoredirs)
 	if (!copy)
 		return -1;
 
-	tok = strtok_r(copy, ";", &saveptr);
-	while (tok) {
+	for (tok = strtok_r(copy, ";", &saveptr); tok;
+	     tok = strtok_r(NULL, ";", &saveptr)) {
+		/*
+		 * ignore() compares the entries with home directories
+		 * that normalize_homedir() has been applied to, so store
+		 * them in the same form, without the white space around
+		 * the separators.
+		 */
+		while (isspace((unsigned char)*tok))
+			tok++;
+		len = strlen(tok);
+		while (len > 0 && isspace((unsigned char)tok[len - 1]))
+			len--;
+		if (len == 0)
+			continue;
+
 		ptr = calloc(1, sizeof(ignoredir_t));
 		if (!ptr)
 			goto err;
-		ptr->dir = strdup(tok);
+		ptr->dir = strndup(tok, len);
 		if (!ptr->dir)
 			goto err;
+		normalize_homedir(ptr->dir);
 
 		ptr->next = ignore_head;
 		ignore_head = ptr;
-
-		tok = strtok_r(NULL, ";", &saveptr);
 	}
 
 	free(copy);
@@ -205,25 +238,6 @@ static int ignore(const char *homedir)
 		ptr = ptr->next;
 	}
 	return 0;
-}
-
-/* Remove repeated and trailing slashes from a home directory path in
- * place.  libselinux does the same to every path it looks up, so a file
- * context entry generated from a path that still has them never matches. */
-static void normalize_homedir(char *path)
-{
-	char *src = path, *dst = path;
-
-	while (*src) {
-		*dst++ = *src;
-		if (*src++ == '/') {
-			while (*src == '/')
-				src++;
-		}
-	}
-	if (dst > path + 1 && dst[-1] == '/')
-		dst--;
-	*dst = '\0';
 }
 
 /* Turn the canonical home directory of a user, in place, into the home
