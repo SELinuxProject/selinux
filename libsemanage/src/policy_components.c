@@ -5,6 +5,7 @@
 #include "handle.h"
 #include "database.h"
 #include "modules.h"
+#include "port_internal.h"
 #include "debug.h"
 
 /* Powers of two only */
@@ -53,6 +54,43 @@ err:
 	/* FIXME: handle error */
 	rtable->key_free(key);
 	return STATUS_ERR;
+}
+
+/*
+ * Releases up to 3.11 stored a local record for port 0 or for a range from
+ * port 0, and a store may still hold one.  Port 0 cannot be in the policy:
+ * leave it out, so that the record does not fail every commit before it is
+ * deleted.
+ */
+static void clear_port_zero(semanage_handle_t *handle, record_t **records,
+			    unsigned int nrecords)
+{
+	unsigned int i;
+
+	for (i = 0; i < nrecords; i++) {
+		semanage_port_t *port = (semanage_port_t *)records[i];
+		const char *proto;
+		int high;
+
+		if (!port || semanage_port_get_low(port) != 0)
+			continue;
+
+		high = semanage_port_get_high(port);
+		proto = semanage_port_get_proto_str(
+			semanage_port_get_proto(port));
+		if (high == 0) {
+			WARN(handle,
+			     "the local record for %s port 0 is not valid and is left out of the policy",
+			     proto);
+			semanage_port_free(port);
+			records[i] = NULL;
+		} else {
+			WARN(handle,
+			     "the local record for %s ports 0 - %d is not valid: only ports 1 - %d go into the policy",
+			     proto, high, high);
+			semanage_port_set_range(port, 1, high);
+		}
+	}
 }
 
 static int load_records(semanage_handle_t *handle, dbase_config_t *dst,
@@ -176,6 +214,9 @@ int semanage_base_merge_components(semanage_handle_t *handle)
 			rc = STATUS_ERR;
 			goto dbase_exit;
 		}
+
+		if (src == semanage_port_dbase_local(handle))
+			clear_port_zero(handle, records, nrecords);
 
 		/* Load records */
 		if (load_records(handle, dst, records, nrecords, mode) < 0) {
