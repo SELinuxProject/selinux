@@ -57,3 +57,4 @@ test-restorecon-digest
 /test-setexecfilecon
 /test-selinuxmnt-oom
 /test-substitution-oom
+/test-netlink-overrun
