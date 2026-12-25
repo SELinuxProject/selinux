@@ -46,7 +46,9 @@ class context:
 
     def __init__(self, scontext):
         self.scontext = scontext
-        con = scontext.split(":")
+        # scontext is "TYPE:LEVEL" and a level with categories contains
+        # colons itself (e.g. s0:c1,c2), so split at the first one only.
+        con = scontext.split(":", 1)
         self.type = con[0]
         if len(con) > 1:
             self.mls = con[1]

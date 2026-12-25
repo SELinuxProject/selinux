@@ -123,6 +123,29 @@ class FcontextPageTests(unittest.TestCase):
         self.module.fcontextPage.delete(page)
         page.error.assert_called_once_with("ValueError: no such rule")
 
+    def test_level(self):
+        "Verify that the level of a rule is taken whole, with its categories"
+        for level in ("s0", "s0:c1,c2", "s15:c0.c1023", "s0-s15:c0.c1023",
+                      "s0:c1-s15:c0.c1023"):
+            con = self.module.context("etc_t:" + level)
+            self.assertEqual((con.type, con.mls), ("etc_t", level))
+            self.assertEqual(str(con), "etc_t:" + level)
+        con = self.module.context("<<None>>")
+        self.assertEqual((con.type, con.mls), ("<<None>>", "s0"))
+
+    def test_properties_level(self):
+        "Verify that Properties opens with the whole level of the row"
+        page = self.page()
+        store = page.view.get_selection().get_selected.return_value[0]
+        store.get_value.side_effect = lambda it, column: {
+            self.module.SPEC_COL: "/srv/data(/.*)?",
+            self.module.TYPE_COL: "var_t:s0:c1,c2",
+            self.module.FTYPE_COL: "all files"}[column]
+        page.fcontextFileTypeCombo.get_model().get_iter_first.return_value = None
+        self.module.fcontextPage.dialogInit(page)
+        page.fcontextTypeEntry.set_text.assert_called_once_with("var_t")
+        page.fcontextMLSEntry.set_text.assert_called_once_with("s0:c1,c2")
+
 
 if __name__ == "__main__":
     unittest.main()
