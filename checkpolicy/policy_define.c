@@ -3384,6 +3384,79 @@ static int set_roles(role_set_t *set, char *id)
 	return 0;
 }
 
+/*
+ * Expand the type set of a role or filename transition rule for the check
+ * that refuses two such rules on the same types. That check runs at parse
+ * time: it cannot tell which optional blocks will be enabled, and it does not
+ * look at whether the two rules agree. Conflicting rules are still caught
+ * when the policy is expanded.
+ *
+ * The check covers the types named in the set and the direct members of the
+ * attributes named in it, and nothing deeper: looking into attributes that
+ * are members of attributes too would reject policies that compile to a
+ * correct result. A type is returned only if the expanded set contains it,
+ * and an attribute that is a direct member is returned in place of its types
+ * only if the expanded set contains every one of them.
+ *
+ * The flags of the set are not looked at, since * and ~ are not accepted in
+ * the type sets of these rules.
+ */
+static int expand_trans_types(type_set_t *set, ebitmap_t *types)
+{
+	ebitmap_t expanded, direct, members;
+	ebitmap_node_t *node;
+	const type_datum_t *type;
+	type_set_t attr;
+	unsigned int i;
+	int whole, rc = -1;
+
+	ebitmap_init(&direct);
+	type_set_init(&attr);
+
+	if (type_set_expand(set, &expanded, policydbp, 1))
+		goto out;
+
+	ebitmap_for_each_positive_bit(&set->types, node, i) {
+		type = policydbp->type_val_to_struct[i];
+		if (type->flavor == TYPE_ATTRIB) {
+			if (ebitmap_union(&direct, &type->types))
+				goto out;
+		} else if (ebitmap_set_bit(&direct, i, TRUE)) {
+			goto out;
+		}
+	}
+
+	if (ebitmap_and(types, &expanded, &direct))
+		goto out;
+
+	ebitmap_for_each_positive_bit(&direct, node, i) {
+		type = policydbp->type_val_to_struct[i];
+		if (!type || type->flavor != TYPE_ATTRIB)
+			continue;
+
+		ebitmap_destroy(&attr.types);
+		if (ebitmap_set_bit(&attr.types, i, TRUE))
+			goto out;
+		if (type_set_expand(&attr, &members, policydbp, 1)) {
+			ebitmap_destroy(&members);
+			goto out;
+		}
+		whole = !ebitmap_is_empty(&members) &&
+			ebitmap_contains(&expanded, &members);
+		ebitmap_destroy(&members);
+		if (whole && ebitmap_set_bit(types, i, TRUE))
+			goto out;
+	}
+
+	rc = 0;
+
+out:
+	type_set_destroy(&attr);
+	ebitmap_destroy(&expanded);
+	ebitmap_destroy(&direct);
+	return rc;
+}
+
 int define_role_trans(int class_specified)
 {
 	char *id;
@@ -3474,7 +3547,7 @@ int define_role_trans(int class_specified)
 	if (role_set_expand(&roles, &e_roles, policydbp, NULL, NULL))
 		goto bad;
 
-	if (type_set_expand(&types, &e_types, policydbp, 1))
+	if (expand_trans_types(&types, &e_types))
 		goto bad;
 
 	ebitmap_for_each_positive_bit(&e_roles, rnode, i) {
@@ -3679,10 +3752,10 @@ int define_filename_trans(void)
 	/* We expand the class set into separate rules.  We expand the types
 	 * just to make sure there are not duplicates.  They will get turned
 	 * into separate rules later */
-	if (type_set_expand(&stypes, &e_stypes, policydbp, 1))
+	if (expand_trans_types(&stypes, &e_stypes))
 		goto bad;
 
-	if (type_set_expand(&ttypes, &e_ttypes, policydbp, 1))
+	if (expand_trans_types(&ttypes, &e_ttypes))
 		goto bad;
 
 	ebitmap_for_each_positive_bit(&e_tclasses, cnode, c) {

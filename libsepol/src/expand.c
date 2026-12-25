@@ -2890,6 +2890,79 @@ bad:
 	return -1;
 }
 
+/* Turn a bitmap of types and attributes into a bitmap of types only. In a
+ * policy that has not been expanded yet, an attribute may have other
+ * attributes among its members, so those are resolved down to their types.
+ * Every attribute is visited at most once: a cycle of attributes therefore
+ * terminates here, and it is expand_module() that reports it later on.
+ */
+static int expand_nested_attributes(ebitmap_t *types, const policydb_t *p)
+{
+	unsigned int i, nattrs = 0;
+	ebitmap_t expanded;
+	ebitmap_node_t *tnode;
+	const ebitmap_t *members = types;
+	const type_datum_t *type, **attrs;
+	unsigned char *seen;
+	int nested = 0, rc = -1;
+
+	/* In a kernel policy the members of an attribute are always types. */
+	if (p->policy_type == POLICY_KERN)
+		return 0;
+
+	/* The usual case: no attribute in the bitmap, so leave it as it is. */
+	ebitmap_for_each_positive_bit(types, tnode, i) {
+		/* an invalid policy may have bits beyond the known types */
+		if (i >= p->p_types.nprim)
+			return -1;
+
+		type = p->type_val_to_struct[i];
+		if (type && type->flavor == TYPE_ATTRIB) {
+			nested = 1;
+			break;
+		}
+	}
+	if (!nested)
+		return 0;
+
+	ebitmap_init(&expanded);
+	attrs = calloc(p->p_types.nprim, sizeof(*attrs));
+	seen = calloc(p->p_types.nprim, sizeof(*seen));
+	if (!attrs || !seen)
+		goto out;
+
+	while (members) {
+		ebitmap_for_each_positive_bit(members, tnode, i) {
+			if (i >= p->p_types.nprim)
+				goto out;
+
+			if (seen[i])
+				continue;
+			seen[i] = 1;
+
+			type = p->type_val_to_struct[i];
+			if (type && type->flavor == TYPE_ATTRIB) {
+				attrs[nattrs++] = type;
+			} else if (ebitmap_set_bit(&expanded, i, 1)) {
+				goto out;
+			}
+		}
+		members = nattrs ? &attrs[--nattrs]->types : NULL;
+	}
+
+	ebitmap_destroy(types);
+	*types = expanded;
+	ebitmap_init(&expanded);
+	rc = 0;
+
+out:
+	ebitmap_destroy(&expanded);
+	free(attrs);
+	free(seen);
+
+	return rc;
+}
+
 /* Expand a type set into an ebitmap containing the types. This
  * handles the negset, attributes, and flags.
  * Attribute expansion depends on several factors:
@@ -2938,6 +3011,9 @@ int type_set_expand(type_set_t *set, ebitmap_t *t, policydb_t *p,
 		}
 	}
 
+	if (expand && expand_nested_attributes(&types, p))
+		goto err_types;
+
 	/* Now do the same thing for negset */
 	ebitmap_init(&neg_types);
 	ebitmap_for_each_positive_bit(&set->negset, tnode, i) {
@@ -2960,6 +3036,9 @@ int type_set_expand(type_set_t *set, ebitmap_t *t, policydb_t *p,
 			}
 		}
 	}
+
+	if (expand_nested_attributes(&neg_types, p))
+		goto err_neg;
 
 	if (set->flags & TYPE_STAR) {
 		/* set all types not in neg_types */

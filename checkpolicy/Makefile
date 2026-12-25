@@ -69,6 +69,7 @@ test: checkpolicy checkmodule tests/test-type-enabled
 	sh ./tests/test_typebounds_alias.sh
 	sh ./tests/test_bool_after_require.sh
 	sh ./tests/test_checkmodule_handle_unknown.sh
+	sh ./tests/test_nested_attributes.sh
 
 tests/test-type-enabled: tests/test_type_enabled.c $(LIBSEPOLA)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS_LIBSEPOLA)

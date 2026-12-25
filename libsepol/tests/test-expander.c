@@ -39,6 +39,7 @@
 #include "test-expander-attr-map.h"
 #include "test-expander-alias.h"
 #include "test-expander-tunables.h"
+#include "test-expander-nested-attr.h"
 
 #include <sepol/policydb/policydb.h>
 #include <sepol/policydb/expand.h>
@@ -369,6 +370,11 @@ int expander_add_tests(CU_pSuite suite)
 	}
 	if (!CU_add_test(suite, "expander_tunable_assertions",
 			 test_expander_tunable_assertions)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (!CU_add_test(suite, "expander_nested_attr",
+			 test_expander_nested_attr)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
