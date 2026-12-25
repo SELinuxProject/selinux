@@ -759,6 +759,13 @@ static int lineno = 0;
 
 static int read_translations(const char *filename);
 
+/* glob() error hook: a directory that does not exist just has no matches. */
+static int include_glob_error(const char *path __attribute__((unused)),
+			      int error)
+{
+	return error != ENOENT;
+}
+
 /* Process line from translation file.
    Remove white space and set raw do data before the "=" and tok to data after it
    Modifies the data pointed to by the buffer parameter
@@ -844,8 +851,12 @@ static int process_trans(char *buffer)
 	if (!strcmp(raw, "Include")) {
 		unsigned int n;
 		glob_t g;
+		int rc;
 		g.gl_offs = 0;
-		if (glob(tok, GLOB_ERR, NULL, &g) != 0) {
+		rc = glob(tok, 0, include_glob_error, &g);
+		if (rc == GLOB_NOMATCH) {
+			syslog(LOG_WARNING, "Include %s matches no file", tok);
+		} else if (rc != 0) {
 			globfree(&g);
 			return -1;
 		}
