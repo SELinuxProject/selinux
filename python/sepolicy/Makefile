@@ -35,6 +35,7 @@ test:
 	@$(PYTHON) tests/test_generate_user_sh.py -v
 	@$(PYTHON) tests/test_gui_review.py -v
 	@$(PYTHON) tests/test_gui_refused_update.py -v
+	@$(PYTHON) tests/test_gui_confirmation.py -v
 
 install: python-build
 	$(PYTHON) -m pip install --no-build-isolation --force-reinstall --prefix=$(PREFIX) `test -n "$(DESTDIR)" && echo --root $(DESTDIR) --ignore-installed --no-deps` dist/*.whl

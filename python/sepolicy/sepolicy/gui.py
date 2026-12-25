@@ -662,11 +662,12 @@ class SELinuxGui():
 
         mode = selinux.selinux_getenforcemode()[1]
         if mode == ENFORCING:
-            self.enforcing_button_default.set_active(True)
+            self.enforce_button = self.enforcing_button_default
         if mode == PERMISSIVE:
-            self.permissive_button_default.set_active(True)
+            self.enforce_button = self.permissive_button_default
         if mode == DISABLED:
-            self.disabled_button_default.set_active(True)
+            self.enforce_button = self.disabled_button_default
+        self.enforce_button.set_active(True)
 
         return True
 
@@ -2636,7 +2637,7 @@ class SELinuxGui():
         if self.typeHistory == self.system_policy_type_combobox.get_active():
             return
 
-        if self.verify(_("Changing the policy type will cause a relabel of the entire file system on the next boot. Relabeling takes a long time depending on the size of the file system.  Do you wish to continue?")) == Gtk.ResponseType.NO:
+        if self.verify(_("Changing the policy type will cause a relabel of the entire file system on the next boot. Relabeling takes a long time depending on the size of the file system.  Do you wish to continue?")) != Gtk.ResponseType.YES:
             self.system_policy_type_combobox.set_active(self.typeHistory)
             return None
 
@@ -2645,10 +2646,11 @@ class SELinuxGui():
         self.typeHistory = self.system_policy_type_combobox.get_active()
 
     def change_default_mode(self, button):
-        if not self.finish_init:
+        if not self.finish_init or button == self.enforce_button:
             return
         self.enabled_changed(button)
         if button.get_active():
+            self.enforce_button = button
             self.dbus.change_default_mode(button.get_label().lower())
 
     def import_config_show(self, *args):
@@ -2766,13 +2768,12 @@ class SELinuxGui():
             return
         label = radio.get_label()
         if label == 'Disabled' and self.enforce_mode != DISABLED:
-            if self.verify(_("Changing to SELinux disabled requires a reboot.  It is not recommended.  If you later decide to turn SELinux back on, the system will be required to relabel.  If you just want to see if SELinux is causing a problem on your system, you can go to permissive mode which will only log errors and not enforce SELinux policy.  Permissive mode does not require a reboot.  Do you wish to continue?")) == Gtk.ResponseType.NO:
+            if self.verify(_("Changing to SELinux disabled requires a reboot.  It is not recommended.  If you later decide to turn SELinux back on, the system will be required to relabel.  If you just want to see if SELinux is causing a problem on your system, you can go to permissive mode which will only log errors and not enforce SELinux policy.  Permissive mode does not require a reboot.  Do you wish to continue?")) != Gtk.ResponseType.YES:
                 self.enforce_button.set_active(True)
 
         if label != 'Disabled' and self.enforce_mode == DISABLED:
-            if self.verify(_("Changing to SELinux enabled will cause a relabel of the entire file system on the next boot. Relabeling takes a long time depending on the size of the file system.  Do you wish to continue?")) == Gtk.ResponseType.NO:
+            if self.verify(_("Changing to SELinux enabled will cause a relabel of the entire file system on the next boot. Relabeling takes a long time depending on the size of the file system.  Do you wish to continue?")) != Gtk.ResponseType.YES:
                 self.enforce_button.set_active(True)
-        self.enforce_button = radio
 
     def clear_filters(self, *args):
         self.filter_entry.set_text('')
@@ -2800,7 +2801,7 @@ class SELinuxGui():
 
     def confirmation_close(self, button, *args):
         if len(self.update_treestore) > 0:
-            if self.verify(_("You are attempting to close the application without applying your changes.\n    *    To apply changes you have made during this session, click No and click Update.\n    *    To leave the application without applying your changes, click Yes.  All changes that you have made during this session will be lost."), _("Loss of data Dialog")) == Gtk.ResponseType.NO:
+            if self.verify(_("You are attempting to close the application without applying your changes.\n    *    To apply changes you have made during this session, click No and click Update.\n    *    To leave the application without applying your changes, click Yes.  All changes that you have made during this session will be lost."), _("Loss of data Dialog")) != Gtk.ResponseType.YES:
                 return True
         self.quit()
 
