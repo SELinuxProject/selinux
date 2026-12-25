@@ -39,3 +39,4 @@ test-restorecon-digest
 /test-label-cmp
 /test-literal-order
 /test-restorecon-openat2
+/test-mutex-init-missing
