@@ -69,19 +69,19 @@ static int compile_cil_buf(const char *buf, size_t len, const char *extra_cil,
 static char *module_to_cil_buf(policydb_t *pdb, size_t *len)
 {
 	char *buf = NULL;
+	char *name = pdb->name;
 	FILE *out;
 
-	/*
-	 * sepol_module_policydb_to_cil() overwrites pdb->name for POLICY_BASE
-	 * without freeing any existing name set by read_source_policy().
-	 */
-	free(pdb->name);
-	pdb->name = NULL;
+	/* a base policy that is read from source has the name of its file */
+	CU_ASSERT_PTR_NOT_NULL(name);
 
 	out = open_memstream(&buf, len);
 	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
 	CU_ASSERT(sepol_module_policydb_to_cil(out, pdb, 1) == 0);
 	CU_ASSERT_FATAL(fclose(out) == 0);
+
+	/* which it keeps, while the CIL calls it "base" */
+	CU_ASSERT_PTR_EQUAL(pdb->name, name);
 	CU_ASSERT_PTR_NOT_NULL_FATAL(buf);
 
 	return buf;
@@ -259,12 +259,6 @@ static char *policy_to_cil(int policy_type, const char *policy, size_t *len)
 			     policy))
 		CU_FAIL_FATAL("Failed to load policy");
 
-	/* the conversion names a base module itself */
-	if (policy_type == POLICY_BASE) {
-		free(p.name);
-		p.name = NULL;
-	}
-
 	out = open_memstream(&buf, len);
 	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
 	CU_ASSERT(sepol_module_policydb_to_cil(out, &p, 0) == 0);
@@ -359,10 +353,6 @@ static void source_policy_to_cil(const char *policy_name, char **buf,
 
 	if (load_policy_quiet(&basemod, policy_name))
 		CU_FAIL_FATAL("Failed to load policy");
-
-	/* a base module has no name, the converter gives it one */
-	free(basemod.name);
-	basemod.name = NULL;
 
 	out = open_memstream(buf, len);
 	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
