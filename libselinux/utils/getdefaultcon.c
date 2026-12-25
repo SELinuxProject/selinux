@@ -130,5 +130,5 @@ out:
 	free(cur_con);
 	free(service);
 
-	return ret >= 0;
+	return ret ? 4 : 0;
 }

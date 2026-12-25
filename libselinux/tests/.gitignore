@@ -45,3 +45,4 @@ test-restorecon-digest
 /test-literal-duplicates
 /test-avc-netlink-handover
 /test-lsetfilecon-default
+/test-getdefaultcon-status
