@@ -2421,7 +2421,7 @@ class SELinuxGui():
 
     def update_or_revert_changes(self, button, *args):
         self.update_gui()
-        self.update = (button.get_label() == _("Update"))
+        self.update = (button == self.update_button)
         if self.update:
             self.update_window.set_title(_("Update Changes"))
         else:
