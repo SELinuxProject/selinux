@@ -35,6 +35,7 @@ clean distclean:
 	rm -f test-ro-store-cil-cache
 	rm -f test-genhomedircon-minuid
 	rm -f test-ro-store-records
+	rm -f test-verify-kernel
 	rm -f test-port-legacy-range
 	rm -f test-hll-filter
 	rm -f test-ro-store-commit-num
@@ -66,6 +67,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-ro-store-cil-cache
 	./test-genhomedircon-minuid
 	./test-ro-store-records
+	./test-verify-kernel
 	./test-ro-store-commit-num
 	./test-check-ext-changes
 	./test-port-legacy-range
@@ -96,6 +98,10 @@ test-genhomedircon-parent: regression/test_genhomedircon_parent.c ../src/genhome
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/path_subs.c ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(PARENT_WRAPS)) $(LDLIBS)
 
 test: test-check-ext-changes
+
+test: test-verify-kernel
+test-verify-kernel: regression/test_verify_kernel.c ../src/libsemanage.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 test-check-ext-changes: regression/test_check_ext_changes.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
