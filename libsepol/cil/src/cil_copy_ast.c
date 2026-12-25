@@ -2075,6 +2075,7 @@ static int __cil_copy_node_helper(struct cil_tree_node *orig,
 		new->parent = parent;
 		new->line = orig->line;
 		new->hll_offset = orig->hll_offset;
+		new->disabled = orig->disabled;
 		new->flavor = orig->flavor;
 		new->data = data;
 
