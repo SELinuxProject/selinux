@@ -23,6 +23,7 @@ modules = {
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 with mock.patch.dict(sys.modules, modules):
+    import selinux_server as server_module
     from selinux_server import selinux_server
 
 CONFIG = "SELINUX=enforcing\nSELINUXTYPE=%s\n"
@@ -34,6 +35,10 @@ class ChangeDefaultPolicyTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = directory.name + "/"
         selinux.selinux_path.return_value = self.root
+        patcher = mock.patch.object(server_module, "SELINUX_CONFDIRS",
+                                    (self.root,))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.config = Path(self.root, "config")
         self.server = selinux_server()
         self.server.is_authorized = lambda sender, action_id: True

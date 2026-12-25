@@ -10,6 +10,10 @@ import re
 import selinux
 from subprocess import Popen, PIPE, STDOUT
 
+# Configuration roots, in search order, for the config file to rewrite
+# and for installed policy types. Writes only ever go to selinux_path().
+SELINUX_CONFDIRS = ("/etc/selinux/", "/usr/lib/selinux/")
+
 
 class selinux_server(dbus.service.Object):
     default_polkit_auth_required = "org.selinux.semanage"
@@ -111,9 +115,16 @@ class selinux_server(dbus.service.Object):
     def write_selinux_config(self, enforcing=None, policy=None):
         path = selinux.selinux_path() + "config"
         backup_path = path + ".bck"
-        fd = open(path)
+        # The config file may be in a fallback root only: read the first found
+        source = next((confdir + "config" for confdir in SELINUX_CONFDIRS
+                       if os.path.exists(confdir + "config")), path)
+        fd = open(source)
         lines = fd.readlines()
         fd.close()
+        if not os.path.isdir(selinux.selinux_path()):
+            os.mkdir(selinux.selinux_path(), 0o755)
+            if selinux.is_selinux_enabled():
+                selinux.restorecon(selinux.selinux_path())
         fd = open(backup_path, "w")
         for l in lines:
             if enforcing and l.startswith("SELINUX="):
@@ -148,7 +159,7 @@ class selinux_server(dbus.service.Object):
         if not re.fullmatch(r'[A-Za-z0-9_.-]+', str(value)):
             raise ValueError("Invalid policy name: %s" % value)
         path = selinux.selinux_path() + value
-        if os.path.isdir(path):
+        if any(os.path.isdir(confdir + value) for confdir in SELINUX_CONFDIRS):
             return self.write_selinux_config(policy=value)
         raise ValueError("%s does not exist" % path)
 
