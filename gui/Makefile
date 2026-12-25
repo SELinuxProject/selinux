@@ -63,3 +63,4 @@ clean:
 relabel:
 
 test:
+	$(PYTHON) tests/test_config_fallback.py -v
