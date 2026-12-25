@@ -45,6 +45,7 @@ clean distclean:
 	rm -f test-ro-store-records
 	rm -f test-verify-kernel
 	rm -f test-verify-linked
+	rm -f test-genhomedircon-shells
 	rm -f test-port-legacy-range
 	rm -f test-hll-filter
 	rm -f test-ro-store-commit-num
@@ -87,6 +88,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-ro-store-records
 	./test-verify-kernel
 	./test-verify-linked
+	./test-genhomedircon-shells
 	./test-genhomedircon-libuser
 	./test-genhomedircon-slashes
 	./test-ro-store-commit-num
@@ -143,6 +145,11 @@ PARENT_WRAPS = semanage_findval sepol_context_check getpwent setpwent endpwent f
 COMMA := ,
 test-genhomedircon-parent: regression/test_genhomedircon_parent.c ../src/genhomedircon.c ../src/path_subs.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/path_subs.c ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(PARENT_WRAPS)) $(LDLIBS)
+
+test: test-genhomedircon-shells
+SHELLS_WRAPS = semanage_findval getpwent setpwent endpwent fopen stat semanage_fcontext_iterate
+test-genhomedircon-shells: regression/test_genhomedircon_shells.c ../src/genhomedircon.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(SHELLS_WRAPS)) $(LDLIBS)
 
 test: test-check-ext-changes
 
