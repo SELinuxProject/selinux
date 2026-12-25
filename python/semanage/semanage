@@ -24,6 +24,8 @@
 #
 
 import argparse
+import contextlib
+import io
 import os
 import re
 import seobject
@@ -774,14 +776,24 @@ def setupDontauditParser(subparsers):
     dontauditParser.set_defaults(func=handleDontaudit)
 
 
-def handleExport(args):
-    manageditems = ["boolean", "login", "interface", "user", "port", "node", "fcontext", "module", "ibendport", "ibpkey", "permissive"]
-    for i in manageditems:
-        print("%s -D" % i)
-    for i in manageditems:
+manageditems = ["boolean", "login", "interface", "user", "port", "node", "fcontext", "module", "ibendport", "ibpkey", "permissive"]
+
+
+def customizations(args, items=manageditems):
+    # The lines of semanage export that add the local customizations
+    lines = []
+    for i in items:
         OBJECT = object_dict[i](args)
         for c in OBJECT.customized():
-            print("%s %s" % (i, str(c)))
+            lines.append("%s %s" % (i, str(c)))
+    return lines
+
+
+def handleExport(args):
+    for i in manageditems:
+        print("%s -D" % i)
+    for l in customizations(args):
+        print(l)
 
     sys.exit(0)
 
@@ -846,7 +858,6 @@ def mkargv(line):
 
 def handleImport(args):
     trans = seobject.semanageRecords(args)
-    trans.start()
 
     deleteCommands = []
     commands = []
@@ -856,19 +867,32 @@ def handleImport(args):
     for l in sys.stdin.readlines():
         if len(l.strip()) == 0:
             continue
-        deletion = False
-        if "-d" in l or "-D" in l:
-            # The text can also be a part of a name or of a path, as in
-            # '/srv/pg-data(/.*)?': only the parsed command tells whether
-            # it is the option (-d is --disable for a module).
-            cmd = commandParser.parse_args(mkargv(l))
-            deletion = cmd.action in ("delete", "deleteall") or getattr(cmd, "action_disable", None)
-        if deletion:
+        # Every line is parsed before anything is changed: one that cannot
+        # be parsed ends the import here. Only the parsed command tells
+        # whether "-d" or "-D" is the option, as the text can also be a
+        # part of a name or of a path, as in '/srv/pg-data(/.*)?' (and -d
+        # is --disable for a module).
+        cmd = commandParser.parse_args(mkargv(l))
+        if hasattr(cmd, "store"):
+            commandParser.error(_("Select the policy store on the import command, not in an import record"))
+        if getattr(cmd, "action", None) in ("delete", "deleteall") or getattr(cmd, "action_disable", None):
             deleteCommands.append(l)
         else:
             commands.append(l)
 
-    if deleteCommands:
+    trans.start()
+
+    if not deleteCommands:
+        importHelper(commands)
+        trans.finish()
+        return
+
+    # The deletions are committed before the rest is applied. If the
+    # import fails after that, what they removed is put back: take the
+    # customizations of the kinds of records that have a deletion.
+    kinds = [i for i in manageditems if any(mkargv(l)[0] == i for l in deleteCommands)]
+    before = customizations(args, kinds)
+    try:
         importHelper(deleteCommands)
         trans.finish()
         trans.start()
@@ -878,8 +902,49 @@ def handleImport(args):
         if seobject.booleanRecords.reset_pending:
             seobject.booleanRecords(args).reset_deleted()
 
-    importHelper(commands)
-    trans.finish()
+        importHelper(commands)
+        trans.finish()
+    except (SystemExit, ValueError, OSError, KeyboardInterrupt):
+        restoreDeleted(trans, args, kinds, before)
+        raise
+
+
+def restoreDeleted(trans, args, kinds, before):
+    # Add the customizations again that a failed import has removed
+    if seobject.semanageRecords.transaction:
+        trans.abort()
+    seobject.booleanRecords.reset_pending = []
+    left = set(customizations(args, kinds))
+    lines = [l for l in before if l not in left]
+    if not lines:
+        return
+    sys.stderr.write(_("The import failed: restoring the local customizations that it has deleted\n"))
+
+    # A line can need what another one adds, so the lines that fail are
+    # tried again as long as others succeed.
+    while lines:
+        failed = []
+        trans.start()
+        # The messages of the commands are those of the restoring
+        with contextlib.redirect_stdout(io.StringIO()):
+            for l in lines:
+                try:
+                    cmd = createCommandParser(importing=True).parse_args(mkargv(l))
+                    cmd.func(cmd)
+                except (ValueError, OSError, SystemExit):
+                    failed.append(l)
+        try:
+            trans.finish()
+        except (ValueError, OSError):
+            failed = lines
+        if len(failed) == len(lines):
+            break
+        lines = failed
+
+    if lines:
+        sys.stderr.write(_("These local customizations could not be restored:\n"))
+        for l in lines:
+            sys.stderr.write(l + "\n")
 
 
 def importHelper(commands):

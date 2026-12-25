@@ -362,6 +362,16 @@ class semanageRecords:
         semanageRecords.transaction = False
         self.commit()
 
+    # Give up the transaction in progress: nothing of it is committed.
+    def abort(self):
+        if not semanageRecords.transaction:
+            raise ValueError(_("Semanage transaction not in progress"))
+        semanageRecords.transaction = False
+        self.mylog.commit(0)
+        # libsemanage drops the transaction of a handle that disconnects
+        if semanage_disconnect(self.sh) < 0 or semanage_connect(self.sh) < 0:
+            raise ValueError(_("Could not abandon semanage transaction"))
+
 
 class moduleRecords(semanageRecords):
 

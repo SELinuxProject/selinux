@@ -2,7 +2,8 @@
 #
 # Run semanage import against a private, throw-away policy store and check
 # which lines it applies first, in a transaction of their own: the lines
-# that delete, and not a line that only has "-d" in a path or in a name.
+# that delete, and not a line that only has "-d" in a path or in a name;
+# and that an import which fails leaves the customizations as they were.
 # This needs neither root nor an SELinux enabled system, only the semanage
 # bindings and seobject importable.
 
@@ -209,6 +210,116 @@ class ImportDeletionsTests(unittest.TestCase):
                 mock.patch.object(seobject.semanageRecords, "finish", finish_and_look):
             command.handleImport(args)
         return seen
+
+    def fail_import(self, lines):
+        # Returns the commits of an import that fails, its exit status and
+        # what it writes to standard error
+        commits = []
+        finish = seobject.semanageRecords.finish
+
+        def finish_and_count(records):
+            finish(records)
+            commits.append(1)
+
+        args = types.SimpleNamespace(noreload=True)
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(lines)), \
+                mock.patch.object(sys, "stderr", stderr), \
+                mock.patch.object(sys, "stdout", io.StringIO()), \
+                mock.patch.object(seobject.semanageRecords, "finish", finish_and_count), \
+                self.assertRaises(SystemExit) as cm:
+            command.handleImport(args)
+        return len(commits), cm.exception.code, stderr.getvalue()
+
+    def customize(self):
+        # Customizations of several kinds, and what semanage export writes
+        lines = (SRV + OPT +
+                 "fcontext -a -e /srv /mnt/srv\n"
+                 "login -a -s test_u -r 's0' www-data\n"
+                 "user -a -L s0 -r s0 -R 'user_r' test_u\n"
+                 "port -a -t test_t -r 's0' -p tcp 8088\n"
+                 "module -d %s\n" % MODULE)
+        self.do_import(lines, self.specs)
+        exported = command.customizations(types.SimpleNamespace(noreload=True))
+        self.assertEqual(len(exported), 7)
+        return exported
+
+    def test_failed_import_restores(self):
+        exported = self.customize()
+        args = types.SimpleNamespace(noreload=True)
+        deleteall = "".join("%s -D\n" % kind for kind in command.manageditems)
+
+        # A line of the second transaction fails, after lines that work
+        lines = deleteall + OPT + "port -a -t test_t -r 's0' -p tcp 8089\n" + \
+            "port -a -t nosuch_t -r 's0' -p tcp 8090\n" + SRV
+        commits, code, stderr = self.fail_import(lines)
+        self.assertEqual(code, 1)
+        self.assertIn("nosuch_t", stderr)
+        self.assertIn("restoring the local customizations", stderr)
+        self.assertNotIn("could not be restored", stderr)
+        # the deletions, and what puts back all that they removed
+        self.assertEqual(commits, 2)
+        self.assertEqual(sorted(command.customizations(args)), sorted(exported))
+        self.assertEqual(self.logins(), {"www-data": "test_u"})
+        self.assertEqual(self.disabled(), [MODULE])
+
+        # Only what was removed is added again, behind what was kept
+        commits, code, stderr = self.fail_import(
+            "fcontext -d -f a '/srv(/.*)?'\nport -D\nport -a -t nosuch_t -r 's0' -p tcp 8090\n")
+        self.assertEqual((commits, code), (2, 1))
+        self.assertEqual(self.specs(), ["/opt(/.*)?", "/srv(/.*)?"])
+        self.assertEqual(sorted(command.customizations(args)), sorted(exported))
+
+        # A line that lacks an option is only refused when it is run
+        commits, code, stderr = self.fail_import(
+            "login -D\nuser -D\n" + OPT + "port -a -t test_t -p tcp\n")
+        self.assertEqual((commits, code), (2, 2))
+        self.assertEqual(sorted(command.customizations(args)), sorted(exported))
+        self.assertEqual(self.logins(), {"www-data": "test_u"})
+
+        # An import that is interrupted, at the first port that it adds
+        add = seobject.portRecords.add
+        calls = []
+
+        def interrupted_add(records, *arguments):
+            calls.append(arguments)
+            if len(calls) == 1:
+                raise KeyboardInterrupt
+            return add(records, *arguments)
+
+        with mock.patch.object(seobject.portRecords, "add", interrupted_add):
+            commits, code, stderr = self.fail_import(
+                deleteall + OPT + "port -a -t test_t -r 's0' -p tcp 8089\n")
+        self.assertEqual((commits, code), (2, 0))
+        self.assertEqual(sorted(command.customizations(args)), sorted(exported))
+
+        # The import of what was exported still works afterwards
+        seen = self.do_import(deleteall + "".join(line + "\n" for line in exported), self.logins)
+        self.assertEqual(seen, [{}, {"www-data": "test_u"}])
+        self.assertEqual(sorted(command.customizations(args)), sorted(exported))
+
+    def test_failed_deletion_changes_nothing(self):
+        exported = self.customize()
+        args = types.SimpleNamespace(noreload=True)
+        # The first transaction fails: nothing is committed, and the
+        # equivalence, which is not part of the transaction, is put back
+        commits, code, stderr = self.fail_import(
+            "fcontext -D\nport -d -p tcp 8089\n" + OPT)
+        self.assertEqual((commits, code), (1, 1))
+        self.assertIn("restoring the local customizations", stderr)
+        self.assertEqual(sorted(command.customizations(args)), sorted(exported))
+
+    def test_line_that_cannot_be_parsed(self):
+        exported = self.customize()
+        args = types.SimpleNamespace(noreload=True)
+        for line in ("fcontext --nosuchoption\n", "nosuchobject -a x\n",
+                     "port -a -t test_t -p tcp 8089 -S other\n"):
+            with self.subTest(line=line):
+                commits, code, stderr = self.fail_import(
+                    "fcontext -D\nlogin -D\n" + OPT + line + SRV)
+                self.assertEqual((commits, code), (0, 2))
+                self.assertNotIn("restoring", stderr)
+                self.assertEqual(sorted(command.customizations(args)), sorted(exported))
 
     def test_path_with_option_text(self):
         # "-d" and "-D" are parts of these paths, nothing is deleted
