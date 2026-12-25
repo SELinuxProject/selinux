@@ -46,3 +46,4 @@ test-restorecon-digest
 /test-avc-netlink-handover
 /test-lsetfilecon-default
 /test-getdefaultcon-status
+/test-raw-context-to-color

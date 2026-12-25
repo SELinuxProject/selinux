@@ -77,6 +77,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-avc-netlink-handover
 	./test-lsetfilecon-default
 	./test-getdefaultcon-status
+	./test-raw-context-to-color
 
 clean:
 	rm -f test-context-level
@@ -116,6 +117,7 @@ clean:
 	rm -f test-avc-netlink-handover
 	rm -f test-lsetfilecon-default
 	rm -f test-getdefaultcon-status
+	rm -f test-raw-context-to-color
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -258,3 +260,7 @@ test-lsetfilecon-default: test_lsetfilecon_default.c ../src/libselinux.a
 test: test-getdefaultcon-status
 test-getdefaultcon-status: test_getdefaultcon_status.c ../utils/getdefaultcon.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libselinux.a -Wl,--wrap=is_selinux_enabled,--wrap=security_check_context,--wrap=getseuser $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-raw-context-to-color
+test-raw-context-to-color: test_raw_context_to_color.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=access,--wrap=connect $(PCRE_LDLIBS) -ldl -pthread

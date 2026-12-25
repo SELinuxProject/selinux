@@ -416,9 +416,11 @@ int selinux_raw_context_to_color(const char *raw, char **transp)
 	__selinux_once(once, init_context_translations);
 	init_thread_destructor();
 
+	/* A raw context is not a color string: fail without mcstransd. */
 	if (!has_setrans) {
-		*transp = strdup(raw);
-		goto out;
+		*transp = NULL;
+		errno = ENOENT;
+		return -1;
 	}
 
 	if (prev_r2c_raw && strcmp(prev_r2c_raw, raw) == 0) {
