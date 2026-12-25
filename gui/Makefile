@@ -71,5 +71,6 @@ test:
 	$(PYTHON) tests/test_logins_page.py -v
 	$(PYTHON) tests/test_write_config.py -v
 	$(PYTHON) tests/test_confirmation.py -v
+	$(PYTHON) tests/test_polgengui.py -v
 	$(PYTHON) tests/test_modules_page.py -v
 	$(PYTHON) tests/test_error_dialogs.py -v

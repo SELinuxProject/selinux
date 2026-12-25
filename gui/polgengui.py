@@ -473,6 +473,9 @@ class childWindow:
 
     def generate_policy(self, *args):
         outputdir = self.output_entry.get_text()
+        # Only use the pages shown for the selected type: the widgets of the
+        # other pages may still hold what was entered for another type.
+        pages = self.pages[self.get_type()]
         try:
             my_policy = sepolicy.generate.policy(self.get_name(), self.get_type())
 
@@ -509,26 +512,31 @@ class childWindow:
                     self.user_transition_treeview.get_selection().selected_foreach(foreach, selected)
                     my_policy.set_transition_users(selected)
                 else:
-                    selected = []
-                    self.transition_treeview.get_selection().selected_foreach(foreach, selected)
-                    my_policy.set_transition_domains(selected)
+                    if self.TRANSITION_PAGE in pages:
+                        selected = []
+                        self.transition_treeview.get_selection().selected_foreach(foreach, selected)
+                        my_policy.set_transition_domains(selected)
 
-                    selected = []
-                    self.role_treeview.get_selection().selected_foreach(foreach, selected)
-                    my_policy.set_admin_roles(selected)
+                    if self.ROLE_PAGE in pages:
+                        selected = []
+                        self.role_treeview.get_selection().selected_foreach(foreach, selected)
+                        my_policy.set_admin_roles(selected)
 
-            my_policy.set_in_tcp(self.in_tcp_all_checkbutton.get_active(), self.in_tcp_reserved_checkbutton.get_active(), self.in_tcp_unreserved_checkbutton.get_active(), self.in_tcp_entry.get_text())
-            my_policy.set_in_udp(self.in_udp_all_checkbutton.get_active(), self.in_udp_reserved_checkbutton.get_active(), self.in_udp_unreserved_checkbutton.get_active(), self.in_udp_entry.get_text())
-            my_policy.set_out_tcp(self.out_tcp_all_checkbutton.get_active(), self.out_tcp_entry.get_text())
-            my_policy.set_out_udp(self.out_udp_all_checkbutton.get_active(), self.out_udp_entry.get_text())
+            if self.IN_NET_PAGE in pages:
+                my_policy.set_in_tcp(self.in_tcp_all_checkbutton.get_active(), self.in_tcp_reserved_checkbutton.get_active(), self.in_tcp_unreserved_checkbutton.get_active(), self.in_tcp_entry.get_text())
+                my_policy.set_in_udp(self.in_udp_all_checkbutton.get_active(), self.in_udp_reserved_checkbutton.get_active(), self.in_udp_unreserved_checkbutton.get_active(), self.in_udp_entry.get_text())
+            if self.OUT_NET_PAGE in pages:
+                my_policy.set_out_tcp(self.out_tcp_all_checkbutton.get_active(), self.out_tcp_entry.get_text())
+                my_policy.set_out_udp(self.out_udp_all_checkbutton.get_active(), self.out_udp_entry.get_text())
 
-            iter = self.store.get_iter_first()
-            while iter:
-                if self.store.get_value(iter, 1) == FILE:
-                    my_policy.add_file(self.store.get_value(iter, 0))
-                else:
-                    my_policy.add_dir(self.store.get_value(iter, 0))
-                iter = self.store.iter_next(iter)
+            if self.FILES_PAGE in pages:
+                iter = self.store.get_iter_first()
+                while iter:
+                    if self.store.get_value(iter, 1) == FILE:
+                        my_policy.add_file(self.store.get_value(iter, 0))
+                    else:
+                        my_policy.add_dir(self.store.get_value(iter, 0))
+                    iter = self.store.iter_next(iter)
 
             self.info(my_policy.generate(outputdir))
             return False
