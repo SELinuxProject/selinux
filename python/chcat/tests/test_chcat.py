@@ -160,5 +160,104 @@ class ChcatRemoveTests(unittest.TestCase):
         self.assertEqual(out, "july is not in ProjectX\n")
 
 
+class ChcatRangeTests(unittest.TestCase):
+    """Levels and login ranges with more than 25 categories"""
+
+    def run_files(self, function, category, labels):
+        """Run chcat_add() or chcat_remove() on labels and return what it
+        printed."""
+        chcat = load_chcat(labels)
+
+        def chcon(cmd, **kwargs):
+            labels[cmd[-1]] = cmd[cmd.index("-l") + 1]
+
+        out = io.StringIO()
+        with mock.patch.object(chcat.subprocess, "check_call", side_effect=chcon), \
+                contextlib.redirect_stdout(out):
+            errors = getattr(chcat, function)(category, chcat.translate([category]), list(labels), 0)
+        self.assertEqual(errors, 0)
+        return out.getvalue()
+
+    def login_range(self, function, category, level):
+        """Run one of the functions for logins on a login with the range
+        level and return the range that is given to semanage login."""
+        chcat = load_chcat({})
+        with mock.patch.object(chcat, "get_login_mappings",
+                               return_value=[("alice", "-m", "user_u", level)]), \
+                mock.patch.object(chcat.subprocess, "check_call") as check_call:
+            errors = getattr(chcat, function)(chcat.translate([category]), ["alice"])
+        self.assertEqual(errors, 0)
+        cmd = check_call.call_args[0][0]
+        self.assertEqual(cmd[:2], ["semanage", "login"])
+        return cmd[cmd.index("-r") + 1]
+
+    def test_collapse(self):
+        chcat = load_chcat({})
+        for cats, expected in [
+                (["c5"], "c5"),
+                (["c2", "c1"], "c1,c2"),
+                (["c3", "c1", "c2"], "c1.c3"),
+                (["c10", "c9", "c2", "c11"], "c2,c9.c11"),
+                (["c1", "c1"], "c1")]:
+            self.assertEqual(chcat.collapseCats(cats), expected)
+        cats = chcat.expandCats(["c0.c1023"])
+        self.assertEqual(len(cats), 1024)
+        self.assertEqual(chcat.collapseCats(cats), "c0.c1023")
+
+    def test_login_remove(self):
+        "Verify that a category is removed from a range of any size"
+        for level, expected in [
+                ("s0-s0:c0.c24", "s0-s0:c0.c4,c6.c24"),
+                ("s0-s0:c0.c25", "s0-s0:c0.c4,c6.c25"),
+                ("s0-s0:c0.c1023", "s0-s0:c0.c4,c6.c1023"),
+                ("s0-s0:c5", "s0-s0"),
+                ("s0-s0:c0.c3", "s0-s0:c0.c3")]:
+            self.assertEqual(self.login_range("chcat_user_remove", "c5", level), expected)
+        self.assertEqual(self.login_range("chcat_user_remove", "c10.c59", "s0-s0:c0.c99"),
+                         "s0-s0:c0.c9,c60.c99")
+
+    def test_login_add(self):
+        "Verify that a category is added to a range of any size"
+        for category, expected in [
+                ("c5", "s0-s0:c0.c25"),
+                ("c26", "s0-s0:c0.c26"),
+                ("c30", "s0-s0:c0.c25,c30"),
+                ("c30.c60", "s0-s0:c0.c25,c30.c60")]:
+            self.assertEqual(self.login_range("chcat_user_add", category, "s0-s0:c0.c25"), expected)
+
+    def test_login_replace(self):
+        "Verify that ranges are written, not one name for each category"
+        self.assertEqual(self.login_range("chcat_user_replace", "c0.c1023", "s0-s0:c1"),
+                         "s0-s0:c0.c1023")
+
+    def test_file_remove(self):
+        "Verify that a category is removed from a file with many categories"
+        labels = {"small": "s0:c0.c24", "large": "s0:c0.c25", "all": "s0:c0.c1023", "only": "s0:c5"}
+        self.assertEqual(self.run_files("chcat_remove", "c5", labels), "")
+        self.assertEqual(labels, {"small": "s0:c0.c4,c6.c24", "large": "s0:c0.c4,c6.c25",
+                                  "all": "s0:c0.c4,c6.c1023", "only": "s0"})
+
+        labels = {"file": "s0:c0.c99"}
+        self.assertEqual(self.run_files("chcat_remove", "c10.c59", labels), "")
+        self.assertEqual(labels, {"file": "s0:c0.c9,c60.c99"})
+
+    def test_file_add(self):
+        "Verify that a category is added to a file with many categories"
+        labels = {"none": "s0", "large": "s0:c0.c25", "all": "s0:c0.c1023"}
+        self.assertEqual(self.run_files("chcat_add", "c30", labels), "all is already in c30\n")
+        self.assertEqual(labels, {"none": "s0:c30", "large": "s0:c0.c25,c30", "all": "s0:c0.c1023"})
+
+        labels = {"none": "s0", "some": "s0:c2,c40"}
+        self.assertEqual(self.run_files("chcat_add", "c0.c30", labels), "")
+        self.assertEqual(labels, {"none": "s0:c0.c30", "some": "s0:c0.c30,c40"})
+
+    def test_file_replace(self):
+        "Verify that ranges are written, not one name for each category"
+        chcat = load_chcat({})
+        with mock.patch.object(chcat.subprocess, "check_call") as check_call:
+            self.assertEqual(chcat.chcat_replace(chcat.translate(["c0.c1023"]), ["file"], 0), 0)
+        self.assertEqual(check_call.call_args[0][0], ["chcon", "-l", "s0:c0.c1023", "--", "file"])
+
+
 if __name__ == "__main__":
     unittest.main()
