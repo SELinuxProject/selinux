@@ -340,6 +340,7 @@ struct cil_db {
 	int qualified_names;
 	int target_platform;
 	int policy_version;
+	int genfs_wildcard;
 };
 
 struct cil_root {
