@@ -23,3 +23,4 @@ test-genhomedircon-default-root
 /test-genhomedircon-libuser
 /test-genhomedircon-slashes
 /test-ro-store-commit-num
+/test-genhomedircon-ignoredirs

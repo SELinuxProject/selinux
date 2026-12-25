@@ -160,12 +160,18 @@ static void ignore_free(void)
 	}
 }
 
-static int ignore_setup(char *ignoredirs)
+static int ignore_setup(const char *ignoredirs)
 {
-	char *tok, *saveptr = NULL;
+	char *copy, *tok, *saveptr = NULL;
 	ignoredir_t *ptr = NULL;
 
-	tok = strtok_r(ignoredirs, ";", &saveptr);
+	/* The list belongs to the handle's configuration and is used again
+	 * by every later commit, so tokenize a copy and leave it intact. */
+	copy = strdup(ignoredirs);
+	if (!copy)
+		return -1;
+
+	tok = strtok_r(copy, ";", &saveptr);
 	while (tok) {
 		ptr = calloc(1, sizeof(ignoredir_t));
 		if (!ptr)
@@ -180,9 +186,11 @@ static int ignore_setup(char *ignoredirs)
 		tok = strtok_r(NULL, ";", &saveptr);
 	}
 
+	free(copy);
 	return 0;
 err:
 	free(ptr);
+	free(copy);
 	ignore_free();
 	return -1;
 }
