@@ -327,6 +327,7 @@ newer() {
 # run restorecon on all files affected by the differences.
 #
 diff_filecontext() {
+local rc=0
 exclude_dirs_from_relabelling
 for i in /sys /proc /mnt /var/tmp /var/lib/BackupPC /home /root /tmp; do
     [ -e $i ]  && EXCLUDE_PATHS+=("$i")
@@ -363,9 +364,10 @@ if [ -f ${PREFC} -a -x /usr/bin/diff ]; then
 		  esac;
 	       fi;
 	    done |
-	${RESTORECON} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -i -R -f -;
+	${RESTORECON} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -i -R -f - || rc=$?
 	rm -f ${TEMPFILE} ${PREFCTEMPFILE}
 fi
+return $rc
 }
 
 rpmlist() {
@@ -387,6 +389,7 @@ umount_TMP_MOUNT() {
 #
 fix_labels_on_mountpoint() {
 	local -a excludes=()
+	local rc
 	test -z ${TMP_MOUNT+x} && echo "Unable to find temporary directory!" && exit 1
 	mkdir -p "${TMP_MOUNT}${m}" || exit 1
 	mount --bind "${m}" "${TMP_MOUNT}${m}" || exit 1
@@ -404,8 +407,10 @@ fix_labels_on_mountpoint() {
 	shift
 	escape_pattern "$m"
 	${SETFILES} ${VERBOSE} "${excludes[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -q "${SPECFILE}" -r "${TMP_MOUNT}" "${TMP_MOUNT}${ESCAPED_NAME}"
+	rc=$?
 	umount "${TMP_MOUNT}${m}" || exit 1
 	rm -rf "${TMP_MOUNT}" || echo "Error cleaning up."
+	return $rc
 }
 export -f fix_labels_on_mountpoint
 
@@ -414,6 +419,7 @@ export -f fix_labels_on_mountpoint
 # if called with -n will only check file context
 #
 restore () {
+local rc=0
 OPTION=$1
 shift
 
@@ -440,8 +446,9 @@ set_exclude_args
 case "$RESTORE_MODE" in
     RPMFILES)
 	for i in `echo "$RPMFILES" | sed 's/,/ /g'`; do
-	    rpmlist $i | ${RESTORECON} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -i -R -f -
+	    rpmlist $i | ${RESTORECON} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -i -R -f - || rc=$?
 	done
+	return $rc
     ;;
     FILEPATH)
 	${RESTORECON} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -R -- "$FILEPATH"
@@ -461,7 +468,7 @@ case "$RESTORE_MODE" in
 	            escape_pattern "$m"
 	            mounts+=("$ESCAPED_NAME")
 	        done
-	        ${SETFILES} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} "$@" -q ${THREADS} "${SPECFILE}" "${mounts[@]}"
+	        ${SETFILES} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} "$@" -q ${THREADS} "${SPECFILE}" "${mounts[@]}" || rc=$?
 	    else
 	        # we bind mount so we can fix the labels of files that have already been
 	        # mounted over
@@ -474,10 +481,10 @@ case "$RESTORE_MODE" in
 	            TMP_MOUNT="$(mktemp -p /run -d fixfiles.XXXXXXXXXX)"
 	            export SETFILES VERBOSE FORCEFLAG DIGESTFLAG THREADS SPECFILE TMP_MOUNT m
 	            if type unshare &> /dev/null; then
-	                unshare -m bash -c 'fix_labels_on_mountpoint "$@"' bash "${EXCLUDE_PATHS[@]}" -- "$@" || exit $?
+	                unshare -m bash -c 'fix_labels_on_mountpoint "$@"' bash "${EXCLUDE_PATHS[@]}" -- "$@" || rc=$?
 	            else
 	                trap umount_TMP_MOUNT EXIT
-	                fix_labels_on_mountpoint "${EXCLUDE_PATHS[@]}" -- "$@"
+	                fix_labels_on_mountpoint "${EXCLUDE_PATHS[@]}" -- "$@" || rc=$?
 	                trap EXIT
 	            fi
 	        done;
@@ -486,9 +493,7 @@ case "$RESTORE_MODE" in
 	else
 	    echo >&2 "fixfiles: No suitable file systems found"
 	fi
-	if [ ${OPTION} != "Relabel" ]; then
-	    return
-	fi
+	return $rc
     ;;
 esac
 }
