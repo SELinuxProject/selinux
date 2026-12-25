@@ -248,6 +248,7 @@ class semanageRecords:
     handle = None
     store = None
     args = None
+    localstore = None
 
     def __init__(self, args = None):
         if args:
@@ -263,6 +264,10 @@ class semanageRecords:
         self.sh = self.get_handle(self.store)
 
         rc, localstore = selinux.selinux_getpolicytype()
+        # selinux_set_policy_root() below changes what selinux_getpolicytype()
+        # returns, so only the first answer is the type of the running policy
+        if semanageRecords.localstore is None:
+            semanageRecords.localstore = localstore
         if self.store == "" or self.store == localstore:
             self.mylog = logger()
         else:
@@ -2780,12 +2785,10 @@ class booleanRecords(semanageRecords):
 
         try:
             rc, self.current_booleans = selinux.security_get_boolean_names()
-            rc, ptype = selinux.selinux_getpolicytype()
         except:
             self.current_booleans = []
-            ptype = None
 
-        if self.store == "" or self.store == ptype:
+        if self.store == "" or self.store == self.localstore:
             self.modify_local = True
         else:
             self.modify_local = False
@@ -2925,6 +2928,10 @@ class booleanRecords(semanageRecords):
     # (as opposed to the current one -- set by the local customizations)
     def __reset_value(self, name):
         name = selinux.selinux_boolean_sub(name)
+
+        # As in __mod(), only the running policy has an active value
+        if not self.modify_local or name not in self.current_booleans:
+            return
 
         (rc, k) = semanage_bool_key_create(self.sh, name)
         if rc < 0:

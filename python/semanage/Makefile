@@ -38,6 +38,7 @@ test:
 	@$(PYTHON) test-boolean-import.py
 	@$(PYTHON) test-boolean-delete.py
 	@$(PYTHON) test-export-login.py
+	@$(PYTHON) test-boolean-store.py
 	@$(PYTHON) test-semanage.py -a
 clean:
 	rm -rf __pycache__
