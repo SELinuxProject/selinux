@@ -26,6 +26,7 @@ clean distclean:
 	rm -f test-ro-store-self
 	rm -f test-active-modules-error
 	rm -f test-genhomedircon-libuser
+	rm -f test-genhomedircon-slashes
 	rm -f test-commit-last-module
 	rm -f test-read-lock-release
 	rm -f test-install-stale-disabled
@@ -83,6 +84,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-verify-kernel
 	./test-verify-linked
 	./test-genhomedircon-libuser
+	./test-genhomedircon-slashes
 	./test-ro-store-commit-num
 	./test-genhomedircon-ignoredirs
 	./test-check-ext-changes
@@ -124,6 +126,11 @@ test: test-failed-install
 test: test-genhomedircon-libuser
 test-genhomedircon-libuser: regression/test_genhomedircon_libuser.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< ../src/libsemanage.a -Wl,--wrap=fopen -Wl,--wrap=stat $(LDLIBS)
+
+test: test-genhomedircon-slashes
+SLASHES_WRAPS = semanage_findval sepol_context_check getpwent setpwent endpwent getpwnam_r fopen stat semanage_fcontext_iterate
+test-genhomedircon-slashes: regression/test_genhomedircon_slashes.c ../src/genhomedircon.c ../src/path_subs.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/path_subs.c ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(SLASHES_WRAPS)) $(LDLIBS)
 test-failed-install: regression/test_failed_install.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
