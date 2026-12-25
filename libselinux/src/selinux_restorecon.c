@@ -1889,7 +1889,7 @@ static int selinux_restorecon_common(const char *pathname_orig,
 		}
 		rc = pthread_cond_init(&state.idle, NULL);
 		if (rc) {
-			pthread_mutex_destroy(&state.mutex);
+			__pthread_mutex_destroy(&state.mutex);
 			free(threads);
 			errno = rc;
 			error = -1;

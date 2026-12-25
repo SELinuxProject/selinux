@@ -35,3 +35,4 @@ test-restorecon-digest
 /test-label-read-error
 /test-default-lookup-error
 /test-restorecon-openat2
+/test-mutex-init-missing

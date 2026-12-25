@@ -56,10 +56,16 @@ extern void selinux_string_to_class_perm(const char *class, const char *perm,
 #pragma weak pthread_mutex_lock
 #pragma weak pthread_mutex_unlock
 
-#define __pthread_mutex_init(LOCK, ATTR)                \
-	do {                                            \
-		if (pthread_mutex_init != NULL)         \
-			pthread_mutex_init(LOCK, ATTR); \
+/*
+ * Each weak symbol is resolved on its own: a static binary can end up with
+ * pthread_mutex_lock() but without pthread_mutex_init().
+ */
+#define __pthread_mutex_init(LOCK, ATTR)                                      \
+	do {                                                                  \
+		if (pthread_mutex_init != NULL)                               \
+			pthread_mutex_init(LOCK, ATTR);                       \
+		else                                                          \
+			*(LOCK) = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER; \
 	} while (0)
 
 #define __pthread_mutex_destroy(LOCK)                \
@@ -92,7 +98,7 @@ extern void selinux_string_to_class_perm(const char *class, const char *perm,
 #define __pthread_supported                                                  \
 	(pthread_create && pthread_join && pthread_cond_init &&              \
 	 pthread_cond_destroy && pthread_cond_signal && pthread_cond_wait && \
-	 pthread_cond_broadcast)
+	 pthread_cond_broadcast && pthread_mutex_init)
 
 #define SELINUXDIR "/etc/selinux/"
 #define SELINUXCONFIG SELINUXDIR "config"
