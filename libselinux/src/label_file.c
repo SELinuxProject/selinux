@@ -3150,6 +3150,10 @@ static enum selabel_cmp_result spec_node_cmp(const struct spec_node *node1,
 						    "file_kind", iter1, iter2);
 			}
 
+			if (strcmp(lspec1->lr.ctx_raw, lspec2->lr.ctx_raw) != 0)
+				return lspec_incomp(node1->stem, lspec1, lspec2,
+						    "ctx_raw", iter1, iter2);
+
 			iter1++;
 			iter2++;
 		}
@@ -3191,7 +3195,9 @@ static enum selabel_cmp_result spec_node_cmp(const struct spec_node *node1,
 			bool found_successor;
 
 			if (rspec1->file_kind == rspec2->file_kind &&
-			    strcmp(rspec1->regex_str, rspec2->regex_str) == 0) {
+			    strcmp(rspec1->regex_str, rspec2->regex_str) == 0 &&
+			    strcmp(rspec1->lr.ctx_raw, rspec2->lr.ctx_raw) ==
+				    0) {
 				iter1++;
 				iter2++;
 				continue;
@@ -3218,7 +3224,9 @@ static enum selabel_cmp_result spec_node_cmp(const struct spec_node *node1,
 
 				if (rspec1->file_kind == successor->file_kind &&
 				    strcmp(rspec1->regex_str,
-					   successor->regex_str) == 0) {
+					   successor->regex_str) == 0 &&
+				    strcmp(rspec1->lr.ctx_raw,
+					   successor->lr.ctx_raw) == 0) {
 					result = SELABEL_SUBSET;
 					iter1++;
 					iter2 = i + 1;
@@ -3237,7 +3245,9 @@ static enum selabel_cmp_result spec_node_cmp(const struct spec_node *node1,
 
 				if (successor->file_kind == rspec2->file_kind &&
 				    strcmp(successor->regex_str,
-					   rspec2->regex_str) == 0) {
+					   rspec2->regex_str) == 0 &&
+				    strcmp(successor->lr.ctx_raw,
+					   rspec2->lr.ctx_raw) == 0) {
 					result = SELABEL_SUPERSET;
 					iter1 = i + 1;
 					iter2++;
