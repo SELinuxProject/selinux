@@ -81,13 +81,14 @@ int process_path(const char *path, struct restore_opts *opts, size_t nthreads,
 
 	rc = selinux_restorecon_parallel(path, opts->restorecon_flags,
 					 nthreads);
+	/* Files relabeled before a failure still count. */
+	if (opts->restorecon_flags & SELINUX_RESTORECON_COUNT_RELABELED)
+		*relabeled_files += selinux_restorecon_get_relabeled_files();
 	if (rc < 0)
 		return rc;
 
 	if (opts->restorecon_flags & SELINUX_RESTORECON_COUNT_ERRORS)
 		*skipped_errors += selinux_restorecon_get_skipped_errors();
-	if (opts->restorecon_flags & SELINUX_RESTORECON_COUNT_RELABELED)
-		*relabeled_files += selinux_restorecon_get_relabeled_files();
 
 	return 0;
 }
