@@ -72,6 +72,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-restorecon-relabeled
 	./test-literal-duplicates ../utils/sefcontext_compile
 	./test-avc-netlink-handover
+	./test-raw-context-to-color
 	./test-digest-none
 	./test-digest-rule-order
 	./test-restorecon-alt-rootpath
@@ -124,6 +125,7 @@ clean:
 	rm -f test-literal-duplicates
 	rm -f test-avc-netlink-handover
 	rm -f test-digest-none
+	rm -f test-raw-context-to-color
 	rm -f test-digest-rule-order
 	rm -f test-restorecon-alt-rootpath
 	rm -f test-restorecon-foreign-proc
@@ -270,6 +272,10 @@ test-digest-rule-order: test_digest_rule_order.c ../src/libselinux.a
 
 ALT_ROOTPATH_WRAPS = $(ERROR_WRAPS) getxattr fgetxattr fsetxattr fremovexattr statfs statfs64 fstatfs fstatfs64
 test: test-restorecon-alt-rootpath
+
+test: test-raw-context-to-color
+test-raw-context-to-color: test_raw_context_to_color.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=access,--wrap=connect $(PCRE_LDLIBS) -ldl -pthread
 test-restorecon-alt-rootpath: test_restorecon_alt_rootpath.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ALT_ROOTPATH_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
