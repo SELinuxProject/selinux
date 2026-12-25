@@ -97,22 +97,29 @@ struct rest_flags {
 	bool count_errors;
 	bool count_relabeled;
 	bool skip_multilink;
+	bool have_proc;
 };
 
-static bool have_proc;
-
+/*
+ * Whether /proc/self/fd names the files that this process has open. A procfs
+ * alone does not say so: the one of a PID namespace that the caller is not
+ * in, as in the mount namespace of a container that was entered by itself,
+ * has no /proc/self. The answer is for one call: the caller can have another
+ * root directory or mount namespace at the next.
+ */
 static bool probe_proc(void)
 {
 	struct statfs sb;
 
-	if (statfs("/proc", &sb) < 0)
+	if (statfs("/proc/self/fd", &sb) < 0)
 		return false;
 	if (sb.f_type != PROC_SUPER_MAGIC)
 		return false;
 	return true;
 }
 
-static int fd_path_getfilecon(int fd, const char *pathname, char **con)
+static int fd_path_getfilecon(int fd, const char *pathname, char **con,
+			      bool have_proc)
 {
 	char proc_path[32];
 	int rc;
@@ -128,7 +135,8 @@ static int fd_path_getfilecon(int fd, const char *pathname, char **con)
 	return lgetfilecon_raw(pathname, con);
 }
 
-static int fd_path_setfilecon(int fd, const char *pathname, char *con)
+static int fd_path_setfilecon(int fd, const char *pathname, char *con,
+			      bool have_proc)
 {
 	char proc_path[32];
 	int rc;
@@ -156,8 +164,6 @@ static void restorecon_init(void)
 	efile_count = 0;
 	if (!ignore_mounts)
 		efile_count = exclude_non_seclabel_mounts();
-
-	have_proc = probe_proc();
 }
 
 static pthread_once_t fc_once = PTHREAD_ONCE_INIT;
@@ -854,7 +860,7 @@ static int restorecon_sb(int fd, const char *pathname, const struct stat *sb,
 		selinux_log(SELINUX_INFO, "%s matched by %s\n", pathname,
 			    newcon);
 
-	if (fd_path_getfilecon(fd, pathname, &curcon) < 0) {
+	if (fd_path_getfilecon(fd, pathname, &curcon, flags->have_proc) < 0) {
 		/* Ignore files removed during relabeling if ignore_noent is set */
 		if (flags->ignore_noent && errno == ENOENT)
 			goto out;
@@ -898,7 +904,8 @@ static int restorecon_sb(int fd, const char *pathname, const struct stat *sb,
 		}
 
 		if (!flags->nochange) {
-			if (fd_path_setfilecon(fd, pathname, newcon) < 0) {
+			if (fd_path_setfilecon(fd, pathname, newcon,
+					       flags->have_proc) < 0) {
 				/* Ignore files removed during relabeling if ignore_noent is set */
 				if (flags->ignore_noent && errno == ENOENT) {
 					goto out;
@@ -1707,6 +1714,7 @@ static int selinux_restorecon_common(const char *pathname_orig,
 		(restorecon_flags & SELINUX_RESTORECON_IGNORE_NOENTRY) ? true :
 									 false;
 	state.flags.warnonnomatch = true;
+	state.flags.have_proc = probe_proc();
 	state.flags.conflicterror =
 		(restorecon_flags & SELINUX_RESTORECON_CONFLICT_ERROR) ? true :
 									 false;

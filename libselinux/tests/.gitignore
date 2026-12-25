@@ -50,3 +50,4 @@ test-restorecon-digest
 /test-digest-none
 /test-digest-rule-order
 /test-restorecon-alt-rootpath
+/test-restorecon-foreign-proc
