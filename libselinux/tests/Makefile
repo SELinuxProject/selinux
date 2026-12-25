@@ -72,6 +72,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-restorecon-relabeled
 	./test-literal-duplicates ../utils/sefcontext_compile
 	./test-digest-none
+	./test-digest-rule-order
 	./test-restorecon-foreign-proc
 
 clean:
@@ -108,6 +109,7 @@ clean:
 	rm -f test-restorecon-relabeled
 	rm -f test-literal-duplicates
 	rm -f test-digest-none
+	rm -f test-digest-rule-order
 	rm -f test-restorecon-foreign-proc
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
@@ -236,6 +238,10 @@ test-literal-duplicates: test_literal_duplicates.c ../src/libselinux.a
 test: test-digest-none
 test-digest-none: test_digest_none.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=getfilecon_raw,--wrap=setfilecon_raw,--wrap=getxattr,--wrap=fsetxattr,--wrap=fremovexattr,--wrap=fstatfs,--wrap=fstatfs64 $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-digest-rule-order
+test-digest-rule-order: test_digest_rule_order.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-restorecon-foreign-proc
 test-restorecon-foreign-proc: test_restorecon_foreign_proc.c ../src/libselinux.a

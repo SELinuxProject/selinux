@@ -53,7 +53,9 @@
 struct lookup_result {
 	const char *regex_str;
 	struct selabel_lookup_rec *lr;
+	uint32_t lineno; /* only set for regex specs */
 	uint16_t prefix_len;
+	uint8_t inputno; /* only set for regex specs */
 	uint8_t file_kind;
 	bool has_meta_chars;
 	struct lookup_result *next;

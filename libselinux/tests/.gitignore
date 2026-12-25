@@ -42,4 +42,5 @@ test-restorecon-digest
 /test-restorecon-relabeled
 /test-literal-duplicates
 /test-digest-none
+/test-digest-rule-order
 /test-restorecon-foreign-proc
