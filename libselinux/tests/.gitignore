@@ -44,6 +44,7 @@ test-restorecon-digest
 /test-restorecon-xdev-overlay
 /test-literal-duplicates
 /test-avc-netlink-handover
+/test-lsetfilecon-default
 /test-raw-context-to-color
 /test-digest-none
 /test-digest-rule-order

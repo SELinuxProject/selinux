@@ -74,6 +74,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-restorecon-xdev-overlay
 	./test-literal-duplicates ../utils/sefcontext_compile
 	./test-avc-netlink-handover
+	./test-lsetfilecon-default
 	./test-raw-context-to-color
 	./test-digest-none
 	./test-digest-rule-order
@@ -137,6 +138,7 @@ clean:
 	rm -f test-restorecon-xdev-overlay
 	rm -f test-literal-duplicates
 	rm -f test-avc-netlink-handover
+	rm -f test-lsetfilecon-default
 	rm -f test-digest-none
 	rm -f test-raw-context-to-color
 	rm -f test-digest-rule-order
@@ -287,6 +289,10 @@ test-literal-duplicates: test_literal_duplicates.c ../src/libselinux.a
 
 test-avc-netlink-handover: test_avc_netlink_handover.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=socket,--wrap=bind,--wrap=security_compute_av_flags_raw $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-lsetfilecon-default
+test-lsetfilecon-default: test_lsetfilecon_default.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=lsetfilecon_raw $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-digest-none
 test-digest-none: test_digest_none.c ../src/libselinux.a
