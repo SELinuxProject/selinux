@@ -2405,8 +2405,19 @@ class fcontextRecords(semanageRecords):
             self.equal_ind = False
         semanageRecords.commit(self)
 
+    def validate_equal(self, path):
+        # file_contexts.subs holds one "target substitute" pair per line,
+        # separated by white space, so neither path can be empty or
+        # contain white space of any kind.
+        if path == "":
+            raise ValueError(_("Invalid file specification"))
+        if re.search(r"\s", path):
+            raise ValueError(_("File specification can not include spaces"))
+
     def add_equal(self, target, substitute):
         self.begin()
+        self.validate_equal(target)
+        self.validate_equal(substitute)
         if target != "/" and target[-1] == "/":
             raise ValueError(_("Target %s is not valid. Target is not allowed to end with '/'") % target)
 
@@ -2441,6 +2452,7 @@ class fcontextRecords(semanageRecords):
 
     def modify_equal(self, target, substitute):
         self.begin()
+        self.validate_equal(substitute)
         if substitute != "/" and substitute[-1] == "/":
             raise ValueError(_("Substitute %s is not valid. Substitute is not allowed to end with '/'") % substitute)
 
