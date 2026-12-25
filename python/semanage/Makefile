@@ -36,6 +36,7 @@ test:
 	@$(PYTHON) test-login-import.py
 	@$(PYTHON) test-boolean-import.py
 	@$(PYTHON) test-boolean-delete.py
+	@$(PYTHON) test-export-login.py
 	@$(PYTHON) test-semanage.py -a
 clean:
 	rm -rf __pycache__

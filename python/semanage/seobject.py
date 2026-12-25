@@ -723,10 +723,13 @@ class loginRecords(semanageRecords):
         l = []
         ddict = self.get_all(True)
         for k in sorted(ddict.keys()):
+            # semanage import takes a name with a blank as one word only
+            # between quotes
+            name = "'%s'" % k if " " in k else k
             if ddict[k][1]:
-                l.append("-a -s %s -r '%s' %s" % (ddict[k][0], ddict[k][1], k))
+                l.append("-a -s %s -r '%s' %s" % (ddict[k][0], ddict[k][1], name))
             else:
-                l.append("-a -s %s %s" % (ddict[k][0], k))
+                l.append("-a -s %s %s" % (ddict[k][0], name))
         return l
 
     def list(self, heading=1, locallist=0):
