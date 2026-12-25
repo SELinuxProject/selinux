@@ -414,7 +414,7 @@ class ImportDeletionsTests(unittest.TestCase):
             "ibendport": ["-a -t test_data_t -r 's0:c0' -z mlx5_0 2"],
             "node": ["-a -M 255.255.255.0 -p ipv4 -t test_data_t -r 's0:c0' 10.0.0.0"],
             "interface": ["-a -t test_data_t -r 's0:c0' eth9"],
-            "fcontext": ["-a -f a -t test_data_t -r 's0:c0' '/opt(/.*)?'"]})
+            "fcontext": ["-a -f a -t test_data_t -s system_u -r 's0:c0' '/opt(/.*)?'"]})
 
     def test_add_and_modify(self):
         # A record that is added by an import can be modified by it
@@ -430,21 +430,28 @@ class ImportDeletionsTests(unittest.TestCase):
         tenants = "/srv/tenants(/.*)?"
         local = seobject.fcontextRecords().customized
         self.fcontext("-a", "-f", "a", "-t", "test_t", "-r", "s0", tenants)
-        self.assertEqual(local(), ["-a -f a -t test_t -r 's0' '%s'" % tenants])
+        self.assertEqual(local(), ["-a -f a -t test_t -s system_u -r 's0' '%s'" % tenants])
         self.fcontext("-m", "-f", "a", "-t", "test_data_t", tenants)
-        self.assertEqual(local(), ["-a -f a -t test_data_t -r 's0' '%s'" % tenants])
+        self.assertEqual(local(), ["-a -f a -t test_data_t -s system_u -r 's0' '%s'" % tenants])
 
         # ... also when it is modified twice by one import
         self.do_import(
             "fcontext -m -f a -t test_t -r 's0-s0:c0' '%s'\n"
             "fcontext -m -f a -t test_data_t '%s'\n" % (tenants, tenants), lambda: None)
-        self.assertEqual(local(), ["-a -f a -t test_data_t -r 's0-s0:c0' '%s'" % tenants])
+        self.assertEqual(local(), ["-a -f a -t test_data_t -s system_u -r 's0-s0:c0' '%s'" % tenants])
+
+        # A local <<none>> has no context to keep: the one of the policy
+        # is what is modified then
+        self.fcontext("-m", "-f", "a", "-t", "<<none>>", tenants)
+        self.assertEqual(local(), ["-a -f a -t '<<none>>' '%s'" % tenants])
+        self.fcontext("-m", "-f", "a", "-t", "test_data_t", tenants)
+        self.assertEqual(local(), ["-a -f a -t test_data_t -s system_u -r 's0:c0' '%s'" % tenants])
 
         # Without a local rule the one of the policy is modified
         self.fcontext("-d", "-f", "a", tenants)
         self.assertEqual(local(), [])
         self.fcontext("-m", "-f", "a", "-t", "test_data_t", tenants)
-        self.assertEqual(local(), ["-a -f a -t test_data_t -r 's0:c0' '%s'" % tenants])
+        self.assertEqual(local(), ["-a -f a -t test_data_t -s system_u -r 's0:c0' '%s'" % tenants])
 
     def test_deleteall(self):
         self.assertEqual(self.do_import(SRV, self.specs), [["/srv(/.*)?"]])

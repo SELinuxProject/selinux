@@ -42,6 +42,7 @@ test:
 	@$(PYTHON) test-boolean-store.py
 	@$(PYTHON) test-modify-without-type.py
 	@$(PYTHON) test-user-modify.py
+	@$(PYTHON) test-fcontext-export.py
 	@$(PYTHON) test-import-deletions.py
 	@$(PYTHON) test-fcontext-equiv.py
 	@$(PYTHON) test-fcontext-no-audit.py
