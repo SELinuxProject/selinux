@@ -37,10 +37,12 @@ static int dbase_activedb_cache(semanage_handle_t *handle,
 	record_t **records = NULL;
 	unsigned int rcount = 0;
 	unsigned int i = 0;
+	int status;
 
-	/* Already cached */
-	if (!dbase_llist_needs_resync(handle, &dbase->llist))
-		return STATUS_SUCCESS;
+	/* Already cached, or the serial is unreadable: keep the cache */
+	status = dbase_llist_needs_resync(handle, &dbase->llist);
+	if (status <= 0)
+		return status;
 
 	/* Update cache serial */
 	dbase_llist_cache_init(&dbase->llist);

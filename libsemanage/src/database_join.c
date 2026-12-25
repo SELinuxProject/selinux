@@ -51,15 +51,17 @@ static int dbase_join_cache(semanage_handle_t *handle, dbase_join_t *dbase)
 	record1_t **records1 = NULL;
 	record2_t **records2 = NULL;
 	unsigned int rcount1 = 0, rcount2 = 0, i = 0, j = 0;
+	int status;
 
 	/* Synchronize child caches before mutating a join in a new transaction */
 	if (dbase->cache_in_transaction != handle->is_in_transaction)
 		dbase_llist_drop_cache(&dbase->llist);
 	dbase->cache_in_transaction = handle->is_in_transaction;
 
-	/* Already cached */
-	if (!dbase_llist_needs_resync(handle, &dbase->llist))
-		return STATUS_SUCCESS;
+	/* Already cached, or the serial is unreadable: keep the cache */
+	status = dbase_llist_needs_resync(handle, &dbase->llist);
+	if (status <= 0)
+		return status;
 
 	/* Update cache serial */
 	dbase_llist_cache_init(&dbase->llist);
