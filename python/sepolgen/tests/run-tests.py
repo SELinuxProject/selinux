@@ -12,6 +12,7 @@ from test_policygen_hint import *
 from test_policygen_xperms import *
 from test_matching import *
 from test_interfaces import *
+from test_attributes import *
 from test_objectmodel import *
 from test_module import *
 from test_shared_perms import *

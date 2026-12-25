@@ -73,3 +73,9 @@
 
 ; The policy compiler requires at least one rule
 (allow kernel_t default_t (file (open read write)))
+
+; Define an attribute with access of its own for the sepolgen-ifgen test
+(typeattribute test_attr)
+(typeattributeset test_attr (ftpd_t httpd_t))
+(expandtypeattribute (test_attr) false)
+(allow test_attr var_t (file (getattr read)))
