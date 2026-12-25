@@ -38,3 +38,4 @@ test-restorecon-digest
 /test-default-lookup-error
 /test-label-cmp
 /test-literal-order
+/test-restorecon-openat2

@@ -1180,7 +1180,8 @@ static int safe_open(const char *path, struct stat *sb)
 		return nfd;
 	}
 
-	if (errno != ENOSYS && errno != EINVAL)
+	/* A seccomp filter that predates openat2 may deny it with EPERM. */
+	if (errno != ENOSYS && errno != EINVAL && errno != EPERM)
 		return -1;
 #endif
 
