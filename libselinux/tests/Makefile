@@ -78,6 +78,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-lsetfilecon-default
 	./test-getdefaultcon-status
 	./test-raw-context-to-color
+	./test-digest-none
 
 clean:
 	rm -f test-context-level
@@ -118,6 +119,7 @@ clean:
 	rm -f test-lsetfilecon-default
 	rm -f test-getdefaultcon-status
 	rm -f test-raw-context-to-color
+	rm -f test-digest-none
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -264,3 +266,7 @@ test-getdefaultcon-status: test_getdefaultcon_status.c ../utils/getdefaultcon.c 
 test: test-raw-context-to-color
 test-raw-context-to-color: test_raw_context_to_color.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=access,--wrap=connect $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-digest-none
+test-digest-none: test_digest_none.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=getfilecon_raw,--wrap=setfilecon_raw,--wrap=getxattr,--wrap=fsetxattr,--wrap=fremovexattr,--wrap=fstatfs,--wrap=fstatfs64 $(PCRE_LDLIBS) -ldl -pthread

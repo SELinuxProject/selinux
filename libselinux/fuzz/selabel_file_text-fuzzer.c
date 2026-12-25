@@ -236,9 +236,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		assert(res->regex_str[0] != '\0');
 		assert(res->lr->ctx_raw);
 		assert(res->lr->ctx_raw[0] != '\0');
-		assert(strcmp(res->lr->ctx_raw, "<<none>>") != 0);
+		if (strcmp(res->lr->ctx_raw, "<<none>>") == 0)
+			/* only returned for find_all, and never validated */
+			assert(find_all);
+		else
+			assert(res->lr->validated);
 		assert(!res->lr->ctx_trans);
-		assert(res->lr->validated);
 		assert(res->prefix_len <= strlen(res->regex_str));
 	}
 

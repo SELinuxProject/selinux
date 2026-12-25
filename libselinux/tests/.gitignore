@@ -47,3 +47,4 @@ test-restorecon-digest
 /test-lsetfilecon-default
 /test-getdefaultcon-status
 /test-raw-context-to-color
+/test-digest-none

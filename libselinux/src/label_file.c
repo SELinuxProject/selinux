@@ -2222,7 +2222,8 @@ FUZZ_EXTERN void free_lookup_result(struct lookup_result *result)
  * all_node_specs() - Return all definitions in the given node and all transitive children.
  * @node:      The top level node to return all definitions for.
  * @file_kind: The kind of the file to look up (translated from file type into LABEL_FILE_KIND_*).
- * @find_all:  Whether return all file context definitions or just any.
+ * @find_all:  Whether return all file context definitions, including <<none>> ones, or just any
+ *             that assigns a context.
  * @buf:       A pre-allocated buffer for a potential result to avoid allocating it on the heap or
  *             NULL. Mutual exclusive with @find_all.
  *
@@ -2248,7 +2249,7 @@ static struct lookup_result *all_node_specs(struct spec_node *node,
 		    lspec->file_kind != file_kind)
 			continue;
 
-		if (strcmp(lspec->lr.ctx_raw, "<<none>>") == 0)
+		if (!find_all && strcmp(lspec->lr.ctx_raw, "<<none>>") == 0)
 			continue;
 
 		if (likely(!find_all && buf)) {
@@ -2284,7 +2285,7 @@ static struct lookup_result *all_node_specs(struct spec_node *node,
 		    file_kind != rspec->file_kind)
 			continue;
 
-		if (strcmp(rspec->lr.ctx_raw, "<<none>>") == 0)
+		if (!find_all && strcmp(rspec->lr.ctx_raw, "<<none>>") == 0)
 			continue;
 
 		if (likely(!find_all && buf)) {
@@ -2351,7 +2352,8 @@ fail:
  * @key:       The absolute file path to look up.
  * @file_kind: The kind of the file to look up (translated from file type into LABEL_FILE_KIND_*).
  * @partial:   Whether to partially match the given file path or completely.
- * @find_all:  Whether to find all file context definitions or just the most specific.
+ * @find_all:  Whether to find all file context definitions, including <<none>> ones, or just
+ *             the most specific.
  * @jit:       Whether to enable JIT compilation of regexes.
  * @buf:       A pre-allocated buffer for a potential result to avoid allocating it on the heap or
  *             NULL. Mutual exclusive with @find_all.
@@ -2399,7 +2401,8 @@ static struct lookup_result *lookup_check_node(struct spec_node *node,
 #error "Please use a compiler that supports __atomic builtins"
 #endif
 
-						if (strcmp(lspec->lr.ctx_raw,
+						if (!find_all &&
+						    strcmp(lspec->lr.ctx_raw,
 							   "<<none>>") == 0) {
 							errno = ENOENT;
 							if (partial) {
@@ -2491,8 +2494,8 @@ static struct lookup_result *lookup_check_node(struct spec_node *node,
 #endif
 				}
 
-				if (strcmp(rspec->lr.ctx_raw, "<<none>>") ==
-				    0) {
+				if (!find_all && strcmp(rspec->lr.ctx_raw,
+							"<<none>>") == 0) {
 					errno = ENOENT;
 					if (partial)
 						continue;
@@ -2880,6 +2883,11 @@ static bool hash_all_partial_matches(struct selabel_handle *rec,
 		return false;
 	}
 
+	/*
+	 * <<none>> entries override less specific ones, so they are part of
+	 * the digest, but on their own they do not label anything.
+	 */
+	bool any_context = false;
 	Sha1Context context;
 	Sha1Initialise(&context);
 
@@ -2888,16 +2896,25 @@ static bool hash_all_partial_matches(struct selabel_handle *rec,
 		uint8_t file_kind = m->file_kind;
 		const char *ctx_raw = m->lr->ctx_raw;
 
+		if (strcmp(ctx_raw, "<<none>>") != 0)
+			any_context = true;
+
 		Sha1Update(&context, regex_str, strlen(regex_str) + 1);
 		Sha1Update(&context, &file_kind, sizeof(file_kind));
 		Sha1Update(&context, ctx_raw, strlen(ctx_raw) + 1);
+	}
+
+	free_lookup_result(matches);
+
+	if (!any_context) {
+		errno = ENOENT;
+		return false;
 	}
 
 	SHA1_HASH sha1_hash;
 	Sha1Finalise(&context, &sha1_hash);
 	memcpy(digest, sha1_hash.bytes, SHA1_HASH_SIZE);
 
-	free_lookup_result(matches);
 	return true;
 }
 
