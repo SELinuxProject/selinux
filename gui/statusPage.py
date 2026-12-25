@@ -17,6 +17,7 @@
 
 ## Author: Dan Walsh
 import os
+import re
 import sys
 from gi.repository import Gtk
 import selinux
@@ -184,14 +185,21 @@ class statusPage:
             if selinux.is_selinux_enabled():
                 selinux.restorecon(selinux.selinux_path())
         fd = open(backup_path, "w")
+        wrote_enforcing = wrote_type = False
         for l in lines:
-            if l.startswith("SELINUX="):
+            if re.match(r"\s*SELINUX\s*=", l, re.I):
                 fd.write("SELINUX=%s\n" % enforcing)
+                wrote_enforcing = True
                 continue
-            if l.startswith("SELINUXTYPE="):
+            if re.match(r"\s*SELINUXTYPE\s*=", l, re.I):
                 fd.write("SELINUXTYPE=%s\n" % type)
+                wrote_type = True
                 continue
-            fd.write(l)
+            fd.write(l.rstrip("\n") + "\n")
+        if not wrote_enforcing:
+            fd.write("SELINUX=%s\n" % enforcing)
+        if not wrote_type:
+            fd.write("SELINUXTYPE=%s\n" % type)
         fd.close()
         os.rename(backup_path, path)
 

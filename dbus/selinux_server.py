@@ -126,14 +126,21 @@ class selinux_server(dbus.service.Object):
             if selinux.is_selinux_enabled():
                 selinux.restorecon(selinux.selinux_path())
         fd = open(backup_path, "w")
+        wrote_enforcing = wrote_policy = False
         for l in lines:
-            if enforcing and l.startswith("SELINUX="):
+            if enforcing and re.match(r"\s*SELINUX\s*=", l, re.I):
                 fd.write("SELINUX=%s\n" % enforcing)
+                wrote_enforcing = True
                 continue
-            if policy and l.startswith("SELINUXTYPE="):
+            if policy and re.match(r"\s*SELINUXTYPE\s*=", l, re.I):
                 fd.write("SELINUXTYPE=%s\n" % policy)
+                wrote_policy = True
                 continue
-            fd.write(l)
+            fd.write(l.rstrip("\n") + "\n")
+        if enforcing and not wrote_enforcing:
+            fd.write("SELINUX=%s\n" % enforcing)
+        if policy and not wrote_policy:
+            fd.write("SELINUXTYPE=%s\n" % policy)
         fd.close()
         os.rename(backup_path, path)
 

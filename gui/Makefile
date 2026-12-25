@@ -70,3 +70,4 @@ test:
 	$(PYTHON) tests/test_status_page.py -v
 	$(PYTHON) tests/test_config_fallback.py -v
 	$(PYTHON) tests/test_logins_page.py -v
+	$(PYTHON) tests/test_write_config.py -v
