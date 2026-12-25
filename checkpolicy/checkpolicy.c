@@ -394,6 +394,7 @@ int main(int argc, char **argv)
 		     optimize = 0, disable_neverallow = 0;
 	unsigned int line_marker_for_allow = 0;
 	unsigned int multiple_decls = 0;
+	unsigned int handle_unknown_set = 0;
 	struct val_to_name v;
 	int ret, ch, fd, target = SEPOL_TARGET_SELINUX;
 	unsigned int policyvers = 0;
@@ -460,6 +461,7 @@ int main(int argc, char **argv)
 			show_version = 1;
 			break;
 		case 'U':
+			handle_unknown_set = 1;
 			if (!strcasecmp(optarg, "deny")) {
 				handle_unknown = DENY_UNKNOWN;
 				break;
@@ -625,6 +627,9 @@ int main(int argc, char **argv)
 		}
 
 		policydbp->policyvers = policyvers;
+		/* Keep the input's setting unless -U asks for another one. */
+		if (handle_unknown_set)
+			policydbp->handle_unknown = handle_unknown;
 	} else {
 		if (conf) {
 			fprintf(stderr,
