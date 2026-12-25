@@ -236,6 +236,8 @@ int main(void)
 	page_fd = open(name, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 	assert(page_fd >= 0);
 	assert(ftruncate(page_fd, pagesize) == 0);
+	/* not the selinuxfs of the host, if it has one */
+	fini_selinuxmnt();
 	set_selinuxmnt(selinuxfs);
 
 	/* without an event there is no report and the cache survives */
