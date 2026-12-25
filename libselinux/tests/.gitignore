@@ -52,3 +52,4 @@ test-restorecon-digest
 /test-restorecon-alt-rootpath
 /test-restorecon-foreign-proc
 /test-avc-open-setenforce
+/test-context-check-failure

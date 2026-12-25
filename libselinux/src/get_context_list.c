@@ -119,7 +119,7 @@ static int get_context_user(FILE *fp, context_t fromcon, const char *user,
 	char *usercon_str2;
 	context_t usercon;
 
-	int rc;
+	int rc, saved_errno;
 
 	errno = EINVAL;
 
@@ -260,6 +260,19 @@ static int get_context_user(FILE *fp, context_t fromcon, const char *user,
 			usercon_str2 = NULL;
 			new_reachable[*nreachable + 1] = NULL;
 			*nreachable += 1;
+		} else if (errno != EINVAL && errno != ENOENT) {
+			/* The context was not rejected: it could not be
+			   checked.  Return -2 so that the caller fails
+			   rather than treat it as unreachable. */
+			saved_errno = errno;
+			selinux_log(SELINUX_ERROR,
+				    "%s: can't check context %s: %m\n",
+				    __FUNCTION__, usercon_str2);
+			free(usercon_str2);
+			context_free(usercon);
+			errno = saved_errno;
+			rc = -2;
+			goto out;
 		}
 		free(usercon_str2);
 		context_free(usercon);
@@ -432,6 +445,10 @@ static int get_ordered_context_list_internal(const char *user,
 		rc = get_context_user(fp, con, user, &reachable, &nreachable);
 
 		fclose_errno_safe(fp);
+		if (rc == -2) {
+			free(fname);
+			goto unchecked;
+		}
 		if (rc < 0 && errno != ENOENT) {
 			selinux_log(
 				SELINUX_ERROR,
@@ -446,6 +463,8 @@ static int get_ordered_context_list_internal(const char *user,
 		__fsetlocking(fp, FSETLOCKING_BYCALLER);
 		rc = get_context_user(fp, con, user, &reachable, &nreachable);
 		fclose_errno_safe(fp);
+		if (rc == -2)
+			goto unchecked;
 		if (rc < 0 && errno != ENOENT) {
 			selinux_log(
 				SELINUX_ERROR,
@@ -487,5 +506,15 @@ failsafe:
 		goto out;
 	}
 	nreachable = 1; /* one context in the list */
+	goto out;
+
+unchecked:
+	/* A candidate context could not be checked, which does not make it
+	   unreachable: fail instead of returning the contexts that follow it
+	   or the failsafe context in its place. */
+	freeconary(reachable);
+	reachable = NULL;
+	nreachable = 0;
+	rc = -1;
 	goto out;
 }
