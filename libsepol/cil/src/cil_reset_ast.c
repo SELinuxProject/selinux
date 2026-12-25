@@ -488,6 +488,48 @@ static void cil_reset_booleanif(struct cil_booleanif *bif)
 	cil_list_destroy(&bif->datum_expr, CIL_FALSE);
 }
 
+/*
+ * Anonymous arguments are resolved at the call and not where the macro uses
+ * them, so they have to be reset at the call as well. Named arguments are
+ * resolved again in CIL_PASS_CALL2.
+ */
+static void cil_reset_call(struct cil_call *call)
+{
+	struct cil_list_item *item;
+
+	if (call->args == NULL) {
+		return;
+	}
+
+	cil_list_for_each(item, call->args) {
+		struct cil_args *arg = item->data;
+
+		if (arg->arg_str != NULL || arg->arg == NULL) {
+			continue;
+		}
+
+		switch (arg->flavor) {
+		case CIL_CATSET:
+			cil_reset_catset((struct cil_catset *)arg->arg);
+			break;
+		case CIL_LEVEL:
+			cil_reset_level((struct cil_level *)arg->arg);
+			break;
+		case CIL_LEVELRANGE:
+			cil_reset_levelrange((struct cil_levelrange *)arg->arg);
+			break;
+		case CIL_CLASSPERMISSION: {
+			struct cil_classpermission *cp =
+				(struct cil_classpermission *)arg->arg;
+			cil_reset_classperms_list(cp->classperms);
+			break;
+		}
+		default:
+			break;
+		}
+	}
+}
+
 static int __cil_reset_node(struct cil_tree_node *node,
 			    __attribute__((unused)) uint32_t *finished,
 			    __attribute__((unused)) void *extra_args)
@@ -655,8 +697,10 @@ static int __cil_reset_node(struct cil_tree_node *node,
 		cil_reset_ordered(node->data);
 		break;
 	case CIL_TUNABLEIF:
-	case CIL_CALL:
 		break; /* Not effected by optional block disabling */
+	case CIL_CALL:
+		cil_reset_call(node->data);
+		break;
 	case CIL_MACRO:
 		break; /* Nothing to reset */
 	default:
