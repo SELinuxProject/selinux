@@ -40,3 +40,4 @@ test-restorecon-digest
 /test-literal-order
 /test-restorecon-openat2
 /test-mutex-init-missing
+/test-restorecon-relabeled

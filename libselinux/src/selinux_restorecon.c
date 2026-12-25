@@ -1697,6 +1697,7 @@ static int selinux_restorecon_common(const char *pathname_orig,
 	fc_count = 0;
 	progress_total = 0;
 	skipped_errors = 0;
+	relabeled_files = 0;
 
 	if (state.flags.verbose && state.flags.progress)
 		state.flags.verbose = false;
