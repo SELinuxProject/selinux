@@ -368,13 +368,13 @@ role_datum_t *declare_role(unsigned char isattr)
 		}
 	}
 
-	if (ret == 0) {
-		ret2 = ebitmap_set_bit(&dest_role->dominates,
-				       dest_role->s.value - 1, 1);
-		if (ret2 != 0) {
-			yyerror("out of memory");
-			return NULL;
-		}
+	/* a role dominates itself; dest_role is this block's own datum and
+	 * an earlier declaration may be in a block that ends up disabled */
+	ret2 = ebitmap_set_bit(&dest_role->dominates, dest_role->s.value - 1,
+			       1);
+	if (ret2 != 0) {
+		yyerror("out of memory");
+		return NULL;
 	}
 
 	return dest_role;

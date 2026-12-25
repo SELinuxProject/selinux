@@ -66,6 +66,7 @@ test: checkpolicy checkmodule tests/test-type-enabled
 	sh ./tests/test_empty_allowxperm.sh
 	sh ./tests/test_nlmsg_ranges.sh
 	sh ./tests/test_typebounds_alias.sh
+	sh ./tests/test_role_self_dominance.sh
 	sh ./tests/test_nested_attributes.sh
 	sh ./tests/test_user_optional_range.sh
 	sh ./tests/test_filename_trans_self.sh
