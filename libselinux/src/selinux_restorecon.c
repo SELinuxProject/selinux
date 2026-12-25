@@ -495,6 +495,7 @@ oom:
  * An association between an inode and a context.
  */
 typedef struct file_spec {
+	dev_t dev; /* device number */
 	ino_t ino; /* inode number */
 	char *con; /* matched context */
 	char *file; /* full pathname */
@@ -509,7 +510,7 @@ static pthread_mutex_t fl_mutex = PTHREAD_MUTEX_INITIALIZER;
  * different context that matched the inode, then use the first context
  * that matched.
  */
-static int filespec_add(ino_t ino, const char *con, const char *file,
+static int filespec_add(dev_t dev, ino_t ino, const char *con, const char *file,
 			const struct rest_flags *flags)
 {
 	file_spec_t *prevfl, *fl;
@@ -528,9 +529,9 @@ static int filespec_add(ino_t ino, const char *con, const char *file,
 	h = (ino + (ino >> HASH_BITS)) & HASH_MASK;
 	for (prevfl = &fl_head[h], fl = fl_head[h].next; fl;
 	     prevfl = fl, fl = fl->next) {
-		if (ino == fl->ino) {
+		if (ino == fl->ino && dev == fl->dev) {
 			ret = lstat(fl->file, &sb);
-			if (ret < 0 || sb.st_ino != ino) {
+			if (ret < 0 || sb.st_ino != ino || sb.st_dev != dev) {
 				freecon(fl->con);
 				free(fl->file);
 				fl->file = strdup(file);
@@ -572,6 +573,7 @@ static int filespec_add(ino_t ino, const char *con, const char *file,
 	fl = malloc(sizeof(file_spec_t));
 	if (!fl)
 		goto oom;
+	fl->dev = dev;
 	fl->ino = ino;
 	fl->con = strdup(con);
 	if (!fl->con)
@@ -807,7 +809,8 @@ static int restorecon_sb(int fd, const char *pathname, const struct stat *sb,
 	}
 
 	if (flags->add_assoc) {
-		rc = filespec_add(sb->st_ino, newcon, pathname, flags);
+		rc = filespec_add(sb->st_dev, sb->st_ino, newcon, pathname,
+				  flags);
 
 		if (rc < 0) {
 			selinux_log(SELINUX_ERROR, "filespec_add error: %s\n",
@@ -1471,11 +1474,34 @@ static void *selinux_restorecon_thread(void *arg)
 
 		/* Emulate FTS_XDEV behavior */
 		if (state->flags.set_xdev && ent_sb.st_dev != state->dev_num) {
-			close(ent_fd);
-			if (rd_fd >= 0)
-				close(rd_fd);
-			prune_pathbuf(state);
-			continue;
+			bool other_fs = true;
+
+#ifdef STATX_ATTR_MOUNT_ROOT
+			/*
+			 * A directory with another device number starts
+			 * another file system. Anything else was found in a
+			 * directory of this file system and belongs to it
+			 * unless it is a mount point itself: overlayfs
+			 * without xino reports the device number of the
+			 * underlying layer for every non-directory. Skip it
+			 * as well if the kernel cannot tell.
+			 */
+			struct statx stx;
+
+			if (!is_dir &&
+			    statx(ent_fd, "", AT_EMPTY_PATH, 0, &stx) == 0 &&
+			    (stx.stx_attributes_mask & STATX_ATTR_MOUNT_ROOT) &&
+			    !(stx.stx_attributes & STATX_ATTR_MOUNT_ROOT))
+				other_fs = false;
+#endif
+
+			if (other_fs) {
+				close(ent_fd);
+				if (rd_fd >= 0)
+					close(rd_fd);
+				prune_pathbuf(state);
+				continue;
+			}
 		}
 
 		if (is_dir) {
