@@ -2417,7 +2417,7 @@ class fcontextRecords(semanageRecords):
             self.commit()
             return
 
-        self.validate(target)
+        self.validate(target, equal=True)
 
         for fdict in (self.equiv, self.equiv_dist):
             for i in fdict:
@@ -2463,14 +2463,18 @@ class fcontextRecords(semanageRecords):
 
         return con
 
-    def validate(self, target):
+    def validate(self, target, equal=False):
         if target == "" or target.find("\n") >= 0:
             raise ValueError(_("Invalid file specification"))
         if target.find(" ") != -1:
             raise ValueError(_("File specification can not include spaces"))
         for fdict in (self.equiv, self.equiv_dist):
             for i in fdict:
-                if target.startswith(i + "/"):
+                # libselinux substitutes the equivalent path itself as well as
+                # everything below it, so a file spec for the path itself,
+                # e.g. DIR or DIR(/.*)?, would never be matched either. Only
+                # another equivalence may be defined for the same path.
+                if target.startswith((i + "/", i + "(/")) or (target == i and not equal):
                     t = re.sub(i, fdict[i], target)
                     raise ValueError(_("File spec %s conflicts with equivalency rule '%s %s'; Try adding '%s' instead") % (target, i, fdict[i], t))
 

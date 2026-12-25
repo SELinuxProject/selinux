@@ -43,6 +43,7 @@ test:
 	@$(PYTHON) test-user-modify.py
 	@$(PYTHON) test-fcontext-export.py
 	@$(PYTHON) test-import-deletions.py
+	@$(PYTHON) test-fcontext-equiv.py
 	@$(PYTHON) test-semanage.py -a
 clean:
 	rm -rf __pycache__
