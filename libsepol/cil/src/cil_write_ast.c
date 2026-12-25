@@ -30,7 +30,6 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <inttypes.h>
-#include <ctype.h>
 
 #include "cil_internal.h"
 #include "cil_flavor.h"
@@ -1703,18 +1702,23 @@ static int __write_parse_ast_node_helper(struct cil_tree_node *node,
 		else
 			fprintf(args->out, "()\n");
 	} else {
+		/* The characters of an unquoted symbol, see cil_lexer.l */
+		static const char symbol_chars[] =
+			"abcdefghijklmnopqrstuvwxyz"
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+			"0123456789"
+			"[].@=/*-_$%+!|&^:~`#{}'<>?,";
 		char *str = (char *)node->data;
-		size_t len = strlen(str);
-		size_t i;
 
-		for (i = 0; i < len; i++) {
-			if (isspace((unsigned char)str[i])) {
-				fprintf(args->out, "\"%s\"\n", str);
-				return SEPOL_OK;
-			}
-		}
-
-		fprintf(args->out, "%s\n", (char *)node->data);
+		/*
+		 * The parser drops the quotes of a quoted string, so
+		 * quote everything that would not be read back as a
+		 * single symbol, including the empty string.
+		 */
+		if (str[0] == '\0' || str[strspn(str, symbol_chars)] != '\0')
+			fprintf(args->out, "\"%s\"\n", str);
+		else
+			fprintf(args->out, "%s\n", str);
 	}
 
 	return SEPOL_OK;
