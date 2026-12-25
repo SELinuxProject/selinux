@@ -39,6 +39,7 @@ test:
 	@$(PYTHON) test-boolean-delete.py
 	@$(PYTHON) test-export-login.py
 	@$(PYTHON) test-boolean-store.py
+	@$(PYTHON) test-modify-without-type.py
 	@$(PYTHON) test-semanage.py -a
 clean:
 	rm -rf __pycache__
