@@ -512,6 +512,12 @@ static int netif_data_cmp(const void *a, const void *b)
 	size_t b_len = strlen(b_name);
 	int a_iswildcard = a_stem != a_len;
 	int b_iswildcard = b_stem != b_len;
+	const char *names[2] = { a_name, b_name };
+	size_t literals[2] = { 0, 0 };
+	size_t questions[2] = { 0, 0 };
+	size_t stars[2] = { 0, 0 };
+	const char *p;
+	int i, in_star;
 	int rc;
 
 	/* order non-wildcards first */
@@ -528,10 +534,44 @@ static int netif_data_cmp(const void *a, const void *b)
 	if (rc)
 		return -rc;
 
-	/* order '?' (0x3f) before '*' (0x2A) */
-	rc = spaceship_cmp(a_name[a_stem], b_name[b_stem]);
+	/*
+	 * The first matching entry is used, so a pattern must be ordered
+	 * before every pattern that matches a superset of its names. Such a
+	 * superset never has more literal characters; with as many literal
+	 * characters it never has more '?', and with as many '?' as well it
+	 * never has fewer '*'. Wildcards not separated by a literal character
+	 * match the same names with any number of '*' among them, so count
+	 * at most one '*' per such run.
+	 */
+	for (i = 0; i < 2; i++) {
+		in_star = 0;
+		for (p = names[i]; *p; p++) {
+			if (*p == '?') {
+				questions[i]++;
+			} else if (*p == '*') {
+				stars[i] += !in_star;
+				in_star = 1;
+			} else {
+				literals[i]++;
+				in_star = 0;
+			}
+		}
+	}
+
+	/* order by decreasing number of literal characters */
+	rc = spaceship_cmp(literals[0], literals[1]);
 	if (rc)
 		return -rc;
+
+	/* order by decreasing number of '?' */
+	rc = spaceship_cmp(questions[0], questions[1]);
+	if (rc)
+		return -rc;
+
+	/* order by increasing number of '*' */
+	rc = spaceship_cmp(stars[0], stars[1]);
+	if (rc)
+		return rc;
 
 	/* order alphabetically */
 	return strcmp(a_name, b_name);
