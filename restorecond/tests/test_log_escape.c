@@ -165,7 +165,12 @@ int main(void)
 	watch_list_free(fd);
 	close(fd);
 	free(line);
-	if (asprintf(&line, "rm -rf '%s'", top) < 0 || system(line) != 0)
+	free(path);
+	if (asprintf(&line, "rm -rf '%s'", top) < 0)
+		return 2;
+	fd = system(line);
+	free(line);
+	if (fd != 0)
 		return 2;
 	return failures ? 1 : 0;
 }
