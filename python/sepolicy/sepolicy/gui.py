@@ -630,7 +630,9 @@ class SELinuxGui():
 
     def remove_cur(self, ctr):
         i = 0
-        for k in self.cur_dict:
+        # ctr is a top level row of update_treestore, so count the changes
+        # in the order update_gui() lists them, not in the order of cur_dict
+        for k in ("boolean", "fcontext", "port", "user", "login", "fcontext-equiv"):
             for j in self.cur_dict[k]:
                 if i == ctr:
                     del self.cur_dict[k][j]
