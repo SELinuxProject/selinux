@@ -2877,6 +2877,7 @@ int cil_booleanif_to_policydb(policydb_t *pdb, const struct cil_db *db,
 		if (!avrulex_ioctl_table) {
 			cil_log(CIL_INFO,
 				"Failure to create hashtab for avrulex\n");
+			rc = SEPOL_ERR;
 			goto exit;
 		}
 
@@ -2885,6 +2886,7 @@ int cil_booleanif_to_policydb(policydb_t *pdb, const struct cil_db *db,
 		if (!avrulex_nlmsg_table) {
 			cil_log(CIL_INFO,
 				"Failure to create hashtab for avrulex\n");
+			rc = SEPOL_ERR;
 			goto exit;
 		}
 
@@ -2931,6 +2933,7 @@ int cil_booleanif_to_policydb(policydb_t *pdb, const struct cil_db *db,
 		if (!avrulex_ioctl_table) {
 			cil_log(CIL_INFO,
 				"Failure to create hashtab for avrulex\n");
+			rc = SEPOL_ERR;
 			goto exit;
 		}
 
@@ -2939,6 +2942,7 @@ int cil_booleanif_to_policydb(policydb_t *pdb, const struct cil_db *db,
 		if (!avrulex_nlmsg_table) {
 			cil_log(CIL_INFO,
 				"Failure to create hashtab for avrulex\n");
+			rc = SEPOL_ERR;
 			goto exit;
 		}
 
@@ -6149,6 +6153,7 @@ int cil_binary_create_allocated_pdb(const struct cil_db *db,
 					  ROLE_TRANS_TABLE_SIZE);
 	if (!role_trans_table) {
 		cil_log(CIL_INFO, "Failure to create hashtab for role_trans\n");
+		rc = SEPOL_ERR;
 		goto exit;
 	}
 
@@ -6156,6 +6161,7 @@ int cil_binary_create_allocated_pdb(const struct cil_db *db,
 					     AVRULEX_TABLE_SIZE);
 	if (!avrulex_ioctl_table) {
 		cil_log(CIL_INFO, "Failure to create hashtab for avrulex\n");
+		rc = SEPOL_ERR;
 		goto exit;
 	}
 
@@ -6163,6 +6169,7 @@ int cil_binary_create_allocated_pdb(const struct cil_db *db,
 					     AVRULEX_TABLE_SIZE);
 	if (!avrulex_nlmsg_table) {
 		cil_log(CIL_INFO, "Failure to create hashtab for avrulex\n");
+		rc = SEPOL_ERR;
 		goto exit;
 	}
 
