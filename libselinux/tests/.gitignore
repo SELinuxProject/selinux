@@ -55,3 +55,4 @@ test-restorecon-digest
 /test-context-check-failure
 /test-restorecon-xattr-symlink
 /test-setexecfilecon
+/test-selinuxmnt-oom

@@ -86,8 +86,10 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-context-check-failure
 	./test-restorecon-xattr-symlink
 	./test-setexecfilecon
+	./test-selinuxmnt-oom
 
 clean:
+	rm -f test-selinuxmnt-oom
 	rm -f test-setexecfilecon
 	rm -f test-restorecon-xattr-symlink
 	rm -f test-avc-open-setenforce
@@ -302,6 +304,11 @@ SETEXECFILECON_WRAPS = is_selinux_enabled security_getenforce string_to_security
 test: test-setexecfilecon
 test-setexecfilecon: test_setexecfilecon.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SETEXECFILECON_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
+
+SELINUXMNT_WRAPS = strdup free statfs statfs64 statvfs statvfs64 access
+test: test-selinuxmnt-oom
+test-selinuxmnt-oom: test_selinuxmnt_oom.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SELINUXMNT_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 XATTR_WRAPS = getxattr fgetxattr removexattr fremovexattr statfs statfs64
 test: test-restorecon-xattr-symlink

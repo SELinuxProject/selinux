@@ -16,6 +16,13 @@
 #include "selinux_internal.h"
 #include "setrans_internal.h"
 
+/*
+ * The default mount point is kept in static storage: the constructor has no
+ * way to report an allocation failure, and a NULL selinux_mnt means that
+ * SELinux is disabled.
+ */
+static char default_selinuxmnt[] = SELINUXMNT;
+
 char *selinux_mnt = NULL;
 size_t selinux_page_size = 0;
 
@@ -90,13 +97,17 @@ static void init_selinuxmnt(void)
 
 void fini_selinuxmnt(void)
 {
-	free(selinux_mnt);
+	if (selinux_mnt != default_selinuxmnt)
+		free(selinux_mnt);
 	selinux_mnt = NULL;
 }
 
 void set_selinuxmnt(const char *mnt)
 {
-	selinux_mnt = strdup(mnt);
+	if (strcmp(mnt, SELINUXMNT) == 0)
+		selinux_mnt = default_selinuxmnt;
+	else
+		selinux_mnt = strdup(mnt);
 }
 
 static void init_lib(void) __attribute__((constructor));
