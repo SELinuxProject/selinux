@@ -298,9 +298,9 @@ int cil_verify_constraint_leaf_expr_syntax(enum cil_flavor l_flavor,
 		}
 	} else {
 		if (r_flavor == CIL_CONS_U1 || r_flavor == CIL_CONS_R1 ||
-		    r_flavor == CIL_CONS_T1) {
+		    r_flavor == CIL_CONS_T1 || r_flavor == CIL_CONS_L1) {
 			cil_log(CIL_ERR,
-				"u1, r1, and t1 are not allowed on the right side\n");
+				"u1, r1, t1, and l1 are not allowed on the right side\n");
 			goto exit;
 		} else if (r_flavor == CIL_CONS_U3 || r_flavor == CIL_CONS_R3 ||
 			   r_flavor == CIL_CONS_T3) {

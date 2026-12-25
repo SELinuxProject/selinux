@@ -124,8 +124,95 @@ static void test_cil_constraint_no_levels(void)
 	test_exprs("validatetrans file", plain_exprs, 1);
 }
 
+static const char *const l1_right_exprs[] = {
+	"(dom l2 l1)", "(dom l1 l1)",	      "(dom h1 l1)", "(dom h2 l1)",
+	"(eq t1 l1)",  "(not (domby l2 l1))", NULL,
+};
+
+static const char *const level_pair_exprs[] = {
+	"(domby l1 l2)",
+	"(domby l1 h2)",
+	"(domby h1 l2)",
+	"(domby h1 h2)",
+	"(domby l1 h1)",
+	"(domby l2 h2)",
+	NULL,
+};
+
+static char log_buf[1024];
+
+static void capture_log_handler(__attribute__((unused)) int lvl,
+				const char *msg)
+{
+	size_t len = strlen(log_buf);
+
+	snprintf(log_buf + len, sizeof(log_buf) - len, "%s", msg);
+}
+
+static void stderr_log_handler(__attribute__((unused)) int lvl, const char *msg)
+{
+	fprintf(stderr, "%s", msg);
+}
+
+/* Is "(<rule> <expr>)" compiled, whatever it then builds to? */
+static int compile_expr(const char *rule, const char *expr)
+{
+	cil_db_t *db = NULL;
+	char cil[128];
+	int rc;
+
+	snprintf(cil, sizeof(cil), "(%s %s)\n", rule, expr);
+	log_buf[0] = '\0';
+
+	cil_db_init(&db);
+	cil_set_mls(db, mls);
+	cil_set_log_handler(capture_log_handler);
+	rc = cil_add_file(db, "base.cil", base, strlen(base));
+	if (rc == SEPOL_OK)
+		rc = cil_add_file(db, "rule.cil", cil, strlen(cil));
+	if (rc == SEPOL_OK)
+		rc = cil_compile(db);
+	cil_set_log_handler(stderr_log_handler);
+	cil_db_destroy(&db);
+
+	return rc;
+}
+
+/*
+ * The binary policy has no l1 for the right side of a comparison, as it has
+ * no u1, r1 or t1 there: "(dom l2 l1)" must not be taken for "(dom l2 h2)".
+ */
+static void test_cil_constraint_l1_on_right(void)
+{
+	static const char *const rules[] = {
+		"mlsconstrain (file (write))",
+		"constrain (file (write))",
+		"mlsvalidatetrans file",
+		"validatetrans file",
+		NULL,
+	};
+	const char *const *rule, *const *expr;
+
+	for (rule = rules; *rule; rule++) {
+		for (expr = l1_right_exprs; *expr; expr++) {
+			CU_ASSERT_NOT_EQUAL(compile_expr(*rule, *expr),
+					    SEPOL_OK);
+			CU_ASSERT_PTR_NOT_NULL(
+				strstr(log_buf,
+				       "l1 are not allowed on the right side"));
+		}
+		for (expr = level_pair_exprs; *expr; expr++)
+			CU_ASSERT_EQUAL(compile_expr(*rule, *expr), SEPOL_OK);
+	}
+}
+
 int cil_constraint_add_tests(CU_pSuite suite)
 {
+	if (NULL == CU_add_test(suite, "cil_constraint_l1_on_right",
+				test_cil_constraint_l1_on_right)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
 	if (NULL == CU_add_test(suite, "cil_constraint_levels",
 				test_cil_constraint_levels)) {
 		CU_cleanup_registry();
