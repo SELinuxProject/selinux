@@ -211,6 +211,13 @@ number to use the given number of threads (if possible).  This option
 overrides the
 .B RESTORECON_THREADS
 environment variable.
+.sp
+A file that has more than one name in the tree, by hard links or by a bind
+mount, and whose names match entries with different contexts gets the context
+of one of them. With more than one thread, which one it gets can differ from
+run to run; with
+.B \-T 1
+it is the same in each run.
 .SH "ENVIRONMENT"
 .TP
 .B RESTORECON_THREADS
