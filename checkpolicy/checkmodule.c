@@ -114,7 +114,6 @@ static int write_binary_policy(policydb_t *p, FILE *outfp,
 	struct policy_file pf;
 
 	p->policyvers = policyvers;
-	p->handle_unknown = handle_unknown;
 
 	policy_file_init(&pf);
 	pf.type = PF_USE_STDIO;
@@ -156,6 +155,7 @@ int main(int argc, char **argv)
 	unsigned int line_marker_for_allow = 0;
 	unsigned int policy_type = POLICY_BASE;
 	unsigned int policyvers = MOD_POLICYDB_VERSION_MAX;
+	unsigned int handle_unknown_set = 0;
 	int ch;
 	int show_version = 0;
 	policydb_t modpolicydb;
@@ -193,6 +193,7 @@ int main(int argc, char **argv)
 			werror = 1;
 			break;
 		case 'U':
+			handle_unknown_set = 1;
 			if (!strcasecmp(optarg, "deny")) {
 				handle_unknown = DENY_UNKNOWN;
 				break;
@@ -289,6 +290,22 @@ int main(int argc, char **argv)
 		 * default; -m is redundant with -b but harmless.
 		 */
 		policy_type = modpolicydb.policy_type;
+
+		/*
+		 * Likewise preserve the input's handle_unknown setting
+		 * unless -U was given. Apply -U here rather than when
+		 * writing the binary module so that it reaches the CIL
+		 * output as well.
+		 */
+		if (handle_unknown_set) {
+			if (handle_unknown && (policy_type != POLICY_BASE)) {
+				fprintf(stderr,
+					"%s:  Handling of unknown classes and permissions is only valid in the base module.\n",
+					argv[0]);
+				exit(1);
+			}
+			modpolicydb.handle_unknown = handle_unknown;
+		}
 	} else {
 		if (policydb_init(&modpolicydb)) {
 			fprintf(stderr, "%s: out of memory!\n", argv[0]);
