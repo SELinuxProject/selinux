@@ -18,3 +18,4 @@ test-genhomedircon-default-root
 /test-genhomedircon-minuid
 /test-verify-kernel
 /test-verify-linked
+/test-genhomedircon-shells

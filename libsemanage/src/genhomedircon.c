@@ -474,33 +474,44 @@ static bool is_nologin_shell(const char *path)
 	       strcmp(path, "/usr" PATH_NOLOGIN_SHELL) == 0;
 }
 
-static semanage_list_t *get_shell_list(void)
+/* The list may be empty: the shells file need not name any login shell. */
+static int get_shell_list(semanage_list_t **out)
 {
 	FILE *shells;
-	char *temp = NULL;
+	char *temp = NULL, *shell;
 	semanage_list_t *list = NULL;
 	size_t buff_len = 0;
-	ssize_t len;
+
+	*out = NULL;
 
 	shells = fopen(PATH_SHELLS_FILE, "re");
-	if (!shells)
-		return default_shell_list();
-	while ((len = getline(&temp, &buff_len, shells)) > 0) {
-		if (temp[len - 1] == '\n')
-			temp[len - 1] = 0;
-		if (is_nologin_shell(temp))
+	if (!shells) {
+		*out = default_shell_list();
+		return *out ? STATUS_SUCCESS : STATUS_ERR;
+	}
+	while (getline(&temp, &buff_len, shells) > 0) {
+		/*
+		 * As getusershell(3): an entry starts at the first slash and
+		 * ends at white space or a comment.
+		 */
+		shell = temp + strcspn(temp, "#/");
+		if (*shell != '/')
 			continue;
-		if (semanage_list_push(&list, temp)) {
+		shell[strcspn(shell, "# \t\n\v\f\r")] = '\0';
+		if (is_nologin_shell(shell))
+			continue;
+		if (semanage_list_push(&list, shell)) {
 			free(temp);
 			semanage_list_destroy(&list);
 			fclose(shells);
-			return NULL;
+			return STATUS_ERR;
 		}
 	}
 	free(temp);
 	fclose(shells);
 
-	return list;
+	*out = list;
+	return STATUS_SUCCESS;
 }
 
 /* Helper function called via semanage_fcontext_iterate() */
@@ -689,8 +700,7 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 		return STATUS_SUCCESS;
 	}
 
-	shells = get_shell_list();
-	if (!shells) {
+	if (get_shell_list(&shells) != STATUS_SUCCESS) {
 		ERR(s->h_semanage, "Allocation failure!");
 		goto fail;
 	}
