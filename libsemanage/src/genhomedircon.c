@@ -609,6 +609,7 @@ done:
 
 /*
  * Parses `file` for `key` seperated by `sep` into `out`.
+ * `last` selects the last instead of the first line that sets `key`.
  * Returns:
  *   true on success.
  *   false on failure.
@@ -616,14 +617,16 @@ done:
  *   `fallback_set` is initalised to false, and set to true if a fallback was used.
  */
 static bool parse_uid_config(const char *file, const char *key, const char *sep,
-			     uid_t fallback, uid_t *out, bool *fallback_set)
+			     bool last, uid_t fallback, uid_t *out,
+			     bool *fallback_set)
 {
 	assert(out);
 	assert(fallback_set);
 
 	*fallback_set = false;
 
-	char *uid_str = semanage_findval(file, key, sep);
+	char *uid_str = last ? semanage_findval_last(file, key, sep) :
+			       semanage_findval(file, key, sep);
 	if (!uid_str || !*uid_str) {
 		free(uid_str);
 		*fallback_set = true;
@@ -704,8 +707,9 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 	*out = NULL;
 
 	/* As for the homes of passwd entries below, the root directory
-	 * is never used as a home root. */
-	path = semanage_findval(PATH_ETC_USERADD, "HOME", "=");
+	 * is never used as a home root.
+	 * As for useradd, the last HOME= line is the one that counts. */
+	path = semanage_findval_last(PATH_ETC_USERADD, "HOME", "=");
 	if (path)
 		normalize_homedir(path);
 	if (path && *path && strcmp(path, "/") != 0) {
@@ -794,16 +798,18 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 	     "  Falling back to default value of `%s`.",                 \
 	     #val);
 
+	/* For shadow a later line in login.defs replaces an earlier one.
+	   libuser.conf has sections and is left at the first match.  */
 	uid_t minuid;
 	bool fallback_set;
-	if (!parse_uid_config(PATH_ETC_LOGIN_DEFS, "UID_MIN", NULL,
+	if (!parse_uid_config(PATH_ETC_LOGIN_DEFS, "UID_MIN", NULL, true,
 			      FALLBACK_MINUID, &minuid, &fallback_set))
 		genhomedircon_warn_conv_fail("UID_MIN", FALLBACK_MINUID);
 
 	const bool logindefs_minuid_fallback_set = fallback_set;
 
 	uid_t temp;
-	if (!parse_uid_config(PATH_ETC_LIBUSER, "LU_UIDNUMBER", "=",
+	if (!parse_uid_config(PATH_ETC_LIBUSER, "LU_UIDNUMBER", "=", false,
 			      FALLBACK_LU_UIDNUMBER, &temp, &fallback_set))
 		genhomedircon_warn_conv_fail("LU_UIDNUMBER",
 					     FALLBACK_LU_UIDNUMBER);
@@ -814,7 +820,7 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 	uid_t maxuid;
 	/* We don't actually check fallback_set here, PATH_ETC_LOGIN_DEFS is the one source of
 	   truth for UID_MAX.  */
-	if (!parse_uid_config(PATH_ETC_LOGIN_DEFS, "UID_MAX", NULL,
+	if (!parse_uid_config(PATH_ETC_LOGIN_DEFS, "UID_MAX", NULL, true,
 			      FALLBACK_MAXUID, &maxuid, &fallback_set))
 		genhomedircon_warn_conv_fail("UID_MAX", FALLBACK_MAXUID);
 

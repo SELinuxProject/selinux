@@ -26,3 +26,4 @@ test-genhomedircon-default-root
 /test-genhomedircon-ignoredirs
 /test-check-ext-changes
 /test-activedb-flush
+/test-genhomedircon-login-defs
