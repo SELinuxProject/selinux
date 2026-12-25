@@ -1066,7 +1066,7 @@ class portRecords(semanageRecords):
         except RuntimeError:
             pass
 
-    def __genkey(self, port, proto):
+    def __genkey(self, port, proto, stored=False):
         protocols = {"tcp": SEMANAGE_PROTO_TCP,
                      "udp": SEMANAGE_PROTO_UDP,
                      "sctp": SEMANAGE_PROTO_SCTP,
@@ -1090,7 +1090,9 @@ class portRecords(semanageRecords):
             low = int(ports[0])
             high = int(ports[1])
 
-        if low < 1 or low > high or high > 65535:
+        # Releases up to 3.11 stored a record for port 0 or for a range from
+        # port 0: such a local record can still be deleted.
+        if low < (0 if stored else 1) or low > high or high > 65535:
             raise ValueError(_("Invalid Port"))
 
         (rc, k) = semanage_port_key_create(self.sh, low, high, proto_d)
@@ -1236,7 +1238,7 @@ class portRecords(semanageRecords):
             high = semanage_port_get_high(port)
             port_str = "%s-%s" % (low, high)
 
-            (k, proto_d, low, high) = self.__genkey(port_str, proto_str)
+            (k, proto_d, low, high) = self.__genkey(port_str, proto_str, stored=True)
             if rc < 0:
                 raise ValueError(_("Could not create a key for %s") % port_str)
 
@@ -1253,17 +1255,18 @@ class portRecords(semanageRecords):
         self.commit()
 
     def __delete(self, port, proto):
-        (k, proto_d, low, high) = self.__genkey(port, proto)
-        (rc, exists) = semanage_port_exists(self.sh, k)
-        if rc < 0:
-            raise ValueError(_("Could not check if port {proto}/{port} is defined").format(proto=proto, port=port))
-        if not exists:
-            raise ValueError(_("Port {proto}/{port} is not defined").format(proto=proto, port=port))
-
+        (k, proto_d, low, high) = self.__genkey(port, proto, stored=True)
+        # A local record for a range from port 0 is not in the policy as it
+        # is, so look at the local records first.
         (rc, exists) = semanage_port_exists_local(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not check if port {proto}/{port} is defined").format(proto=proto, port=port))
         if not exists:
+            (rc, exists) = semanage_port_exists(self.sh, k)
+            if rc < 0:
+                raise ValueError(_("Could not check if port {proto}/{port} is defined").format(proto=proto, port=port))
+            if not exists:
+                raise ValueError(_("Port {proto}/{port} is not defined").format(proto=proto, port=port))
             raise ValueError(_("Port {proto}/{port} is defined in policy, cannot be deleted").format(proto=proto, port=port))
 
         rc = semanage_port_del_local(self.sh, k)

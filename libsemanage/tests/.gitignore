@@ -28,3 +28,4 @@ test-genhomedircon-default-root
 /test-activedb-flush
 /test-genhomedircon-login-defs
 /test-record-read-error
+/test-port-legacy-range

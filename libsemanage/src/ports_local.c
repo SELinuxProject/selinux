@@ -6,6 +6,7 @@ typedef struct semanage_port_key record_key_t;
 typedef struct semanage_port record_t;
 #define DBASE_RECORD_DEFINED
 
+#include <errno.h>
 #include <stdlib.h>
 #include "port_internal.h"
 #include "debug.h"
@@ -17,6 +18,15 @@ int semanage_port_modify_local(semanage_handle_t *handle,
 			       const semanage_port_t *data)
 {
 	dbase_config_t *dconfig = semanage_port_dbase_local(handle);
+	int low = semanage_port_get_low(data);
+	int high = semanage_port_get_high(data);
+
+	if (low < 1 || low > high || high > 0xffff) {
+		errno = EINVAL;
+		ERR(handle, "port range %d - %d is invalid", low, high);
+		return STATUS_ERR;
+	}
+
 	return dbase_modify(handle, dconfig, key, data);
 }
 

@@ -48,6 +48,7 @@ clean distclean:
 	rm -f test-activedb-flush
 	rm -f test-genhomedircon-login-defs
 	rm -f test-record-read-error
+	rm -f test-port-legacy-range
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid
 	./$(EXECUTABLE)
@@ -79,6 +80,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-activedb-flush
 	./test-genhomedircon-login-defs
 	./test-record-read-error
+	./test-port-legacy-range
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -192,4 +194,8 @@ test-python-module-buffer:
 
 test: test-record-read-error
 test-record-read-error: regression/test_record_read_error.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-port-legacy-range
+test-port-legacy-range: regression/test_port_legacy_range.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)

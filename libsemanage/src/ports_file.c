@@ -119,7 +119,12 @@ static int port_parse(semanage_handle_t *handle, parse_info_t *info,
 		high = low;
 	}
 
-	if (low < 1 || low > high || high > 0xffff) {
+	/*
+	 * Releases up to 3.11 stored a record for port 0 or for a range
+	 * from port 0.  Read it, so that it can be listed and deleted; it
+	 * is kept out of the policy when the local records are merged.
+	 */
+	if (low < 0 || low > high || high > 0xffff) {
 		ERR(handle, "port range %d - %d is invalid (%s: %u):\n%s", low,
 		    high, info->filename, info->lineno, info->orig_line);
 		goto err;

@@ -45,6 +45,7 @@ test:
 	@$(PYTHON) test-import-deletions.py
 	@$(PYTHON) test-fcontext-equiv.py
 	@$(PYTHON) test-fcontext-no-audit.py
+	@$(PYTHON) test-port-zero.py
 	@$(PYTHON) test-semanage.py -a
 clean:
 	rm -rf __pycache__
