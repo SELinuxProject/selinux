@@ -57,7 +57,7 @@ relabel: install
 	/sbin/restorecon $(DESTDIR)$(SBINDIR)/restorecond 
 
 clean:
-	-rm -f restorecond *.o *~ tests/test_watch_dots tests/test_user_overflow tests/test_log_escape tests/test_linked_home tests/test_user_stdin tests/test_watch_openat2 tests/test_config_replace tests/test_user_fallback
+	-rm -f restorecond *.o *~ tests/test_watch_dots tests/test_user_overflow tests/test_log_escape tests/test_linked_home tests/test_user_stdin tests/test_watch_openat2 tests/test_restore_refresh tests/test_config_replace tests/test_user_fallback
 
 tests/test_watch_dots: tests/test_watch_dots.c watch.c stringslist.o restorecond.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< stringslist.o $(LDLIBS)
@@ -77,6 +77,9 @@ tests/test_user_stdin: tests/test_user_stdin.c user.c restorecond.h
 tests/test_watch_openat2: tests/test_watch_openat2.c watch.o stringslist.o utmpwatcher.o restorecond.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< watch.o stringslist.o utmpwatcher.o $(LDLIBS)
 
+tests/test_restore_refresh: tests/test_restore_refresh.c restore.o restorecond.h restore.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< restore.o $(LDLIBS)
+
 tests/test_config_replace: tests/test_config_replace.c watch.o stringslist.o restorecond.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< watch.o stringslist.o $(LDLIBS)
 
@@ -84,12 +87,13 @@ tests/test_config_replace: tests/test_config_replace.c watch.o stringslist.o res
 tests/test_user_fallback: tests/test_user_fallback.c restorecond.c watch.o stringslist.o restorecond.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< watch.o stringslist.o -Wl,--wrap=getuid,--wrap=getpwuid $(LDLIBS)
 
-test: tests/test_watch_dots tests/test_user_overflow tests/test_log_escape tests/test_linked_home tests/test_user_stdin tests/test_watch_openat2 tests/test_config_replace tests/test_user_fallback
+test: tests/test_watch_dots tests/test_user_overflow tests/test_log_escape tests/test_linked_home tests/test_user_stdin tests/test_watch_openat2 tests/test_restore_refresh tests/test_config_replace tests/test_user_fallback
 	./tests/test_watch_dots
 	./tests/test_user_overflow
 	./tests/test_log_escape
 	./tests/test_linked_home
 	./tests/test_user_stdin
 	./tests/test_watch_openat2
+	./tests/test_restore_refresh
 	./tests/test_config_replace
 	./tests/test_user_fallback

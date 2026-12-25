@@ -45,5 +45,6 @@ struct restore_opts {
 };
 
 void restore_init(struct restore_opts *opts);
+void restore_refresh(struct restore_opts *opts);
 
 #endif
