@@ -805,6 +805,9 @@ class seluserRecords(semanageRecords):
             else:
                 selevel = untranslate(selevel)
 
+        if prefix == "":
+            prefix = "user"
+
         if len(roles) < 1:
             raise ValueError(_("You must add at least one role for %s") % name)
 
@@ -1020,11 +1023,11 @@ class seluserRecords(semanageRecords):
         ddict = self.get_all(True)
         for k in sorted(ddict.keys()):
             prefix, level, srange, roles = ddict[k]
-            popt = "-P %s " % prefix if prefix and prefix != "user" else ""
+            popt = "-P %s " % prefix if prefix else ""
             if level or srange:
-                l.append("-a %s-L %s -r %s -R '%s' %s" % (popt, level, srange, roles, k))
+                l.append("-a -L %s -r %s -R '%s' %s%s" % (level, srange, roles, popt, k))
             else:
-                l.append("-a %s-R '%s' %s" % (popt, roles, k))
+                l.append("-a -R '%s' %s%s" % (roles, popt, k))
         return l
 
     def list(self, heading=1, locallist=0):

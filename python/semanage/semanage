@@ -234,7 +234,7 @@ def parser_add_type(parser, name):
 
 
 def parser_add_level(parser, name):
-    parser.add_argument('-L', '--level', default='s0', help=_('Default SELinux Level for SELinux user, s0 Default. (MLS/MCS Systems only)'))
+    parser.add_argument('-L', '--level', default='', help=_('Default SELinux Level for SELinux user, s0 Default. (MLS/MCS Systems only)'))
 
 
 def parser_add_range(parser, name):
@@ -416,7 +416,7 @@ def setupUserParser(subparsers):
     userParser.add_argument('-R', '--roles', default=[],
                             action=CheckRole,
                             help=_("SELinux Roles. You must enclose multiple roles within quotes, separate by spaces. Or specify -R multiple times."))
-    userParser.add_argument('-P', '--prefix', default="user",
+    userParser.add_argument('-P', '--prefix', default="",
                             help=_("Labeling prefix for the SELinux user, used by genhomedircon when generating home directory labels. Defaults to 'user'."))
     userParser.add_argument('selinux_name', nargs='?', default=None, help=_('selinux_name'))
     userParser.set_defaults(func=handleUser)
