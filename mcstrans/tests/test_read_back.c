@@ -102,6 +102,20 @@ int main(void)
 	translated("s5:c3", "SECRET A B");
 	untranslated("s5:c1,c2");
 
+	/*
+	 * A word that ends in punctuation beside the same word without it,
+	 * and a word without ASCII letters: the text is read as another level.
+	 */
+	load("Base=Levels\ns5=Secret\n"
+	     "ModifierGroup=Words\nc1=FVEY\nc2=FVEY+\nc3=NOFORN\nc4=\u0414\u0421\u041f\n");
+	translated("s5:c1", "Secret FVEY");
+	translated("s5:c3", "Secret NOFORN");
+	untranslated("s5:c2");
+	untranslated("s5:c4");
+	untranslated("s0-s5:c2");
+	check(untrans_context, "Secret FVEY+", "s5:c1");
+	check(untrans_context, "Secret \u0414\u0421\u041f", "s5");
+
 	/* One label for two levels, and a range split at another dash. */
 	load("s1=A\ns2=A\ns3=A-B\ns4=B-C\ns6=C\n");
 	translated("s1", "A");
