@@ -37,6 +37,7 @@ clean distclean:
 	rm -f test-genhomedircon-minuid
 	rm -f test-ro-store-records
 	rm -f test-verify-kernel
+	rm -f test-verify-linked
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid
 	./$(EXECUTABLE)
@@ -57,6 +58,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-genhomedircon-minuid
 	./test-ro-store-records
 	./test-verify-kernel
+	./test-verify-linked
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -76,6 +78,10 @@ test-failed-commit: regression/test_failed_commit.c ../src/libsemanage.a
 
 test: test-verify-kernel
 test-verify-kernel: regression/test_verify_kernel.c ../src/libsemanage.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-verify-linked
+test-verify-linked: regression/test_verify_linked.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 PARENT_WRAPS = semanage_findval sepol_context_check getpwent setpwent endpwent fopen stat semanage_fcontext_iterate asprintf

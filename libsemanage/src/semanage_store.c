@@ -2591,9 +2591,9 @@ int semanage_verify_modules(semanage_handle_t *sh, char **module_filenames,
 	return 0;
 }
 
-/* Execute the linker verification programs for the linked (but not
- * expanded) base.  Returns 0 if every verifier returned success, -1
- * on error.
+/* Execute the verification programs for the linked policy, which is
+ * the kernel policy of the modules before the local changes are
+ * applied.  Returns 0 if every verifier returned success, -1 on error.
  */
 int semanage_verify_linked(semanage_handle_t *sh)
 {

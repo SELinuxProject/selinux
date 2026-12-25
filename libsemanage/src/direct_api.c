@@ -1683,6 +1683,11 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 		retval = semanage_write_policydb(sh, out, SEMANAGE_LINKED);
 		if (retval < 0)
 			goto cleanup;
+
+		/* Run the linked policy verifier, if any. */
+		retval = semanage_verify_linked(sh);
+		if (retval < 0)
+			goto cleanup;
 	} else {
 		/* Load the existing linked policy, w/o local changes */
 		retval = sepol_policydb_create(&out);

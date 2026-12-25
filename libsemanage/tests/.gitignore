@@ -17,3 +17,4 @@ test-genhomedircon-default-root
 /test-pending-user
 /test-genhomedircon-minuid
 /test-verify-kernel
+/test-verify-linked
