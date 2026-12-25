@@ -244,7 +244,11 @@ def savefile(new, orig, X_ind):
         if rc == Gtk.ResponseType.YES:
             copy = True
     else:
-        ans = input(_("Do you want to save changes to '%s' (y/N): ") % orig)
+        try:
+            ans = input(_("Do you want to save changes to '%s' (y/N): ") % orig)
+        except EOFError:
+            # Nobody has said no: the caller keeps the edited copy.
+            raise OSError(_("the question was not answered"))
         if re.match(_("[yY]"), ans):
             copy = True
     if copy:

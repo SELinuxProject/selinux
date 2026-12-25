@@ -54,7 +54,7 @@ class SavefileTests(unittest.TestCase):
     def save(self, orig_mode, copy_mode, answer="y"):
         """Save a changed copy with the permissions copy_mode to a file with
         orig_mode, or to no file if that is None, with the answer of the
-        user to the question."""
+        user to the question, or with the end of the input if that is None."""
         if os.path.lexists(self.orig):
             os.unlink(self.orig)
         if orig_mode is not None:
@@ -71,6 +71,8 @@ class SavefileTests(unittest.TestCase):
 
             def ask(question):
                 self.questions.append(question)
+                if answer is None:
+                    raise EOFError
                 return answer
             self.sandbox.input = ask
             self.sandbox.savefile(fd, self.orig, False)
@@ -105,6 +107,13 @@ class SavefileTests(unittest.TestCase):
                 self.assertEqual("%o" % mode(self.orig), "%o" % orig_mode)
                 self.assertNotEqual(os.stat(self.orig).st_mtime_ns, 10**18)
         self.assertEqual(len(self.questions), len(modes))
+
+    def test_no_answer(self):
+        "Verify that the end of the input is reported as a failure to save"
+        with self.assertRaises(OSError):
+            self.save(0o600, 0o644, answer=None)
+        self.assertEqual(self.content(), "report\n")
+        self.assertEqual(len(self.questions), 1)
 
     def test_removed_file(self):
         "Verify that a file which is gone is created for the user only"
