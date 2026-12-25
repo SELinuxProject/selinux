@@ -38,3 +38,4 @@ test-restorecon-digest
 /test-restorecon-openat2
 /test-mutex-init-missing
 /test-digest-none
+/test-restorecon-foreign-proc

@@ -68,6 +68,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-restorecon-openat2
 	./test-mutex-init-missing
 	./test-digest-none
+	./test-restorecon-foreign-proc
 
 clean:
 	rm -f test-context-level
@@ -99,6 +100,7 @@ clean:
 	rm -f test-restorecon-openat2
 	rm -f test-mutex-init-missing
 	rm -f test-digest-none
+	rm -f test-restorecon-foreign-proc
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -214,3 +216,7 @@ test-mutex-init-missing: test_mutex_init_missing.c ../src/libselinux.a
 test: test-digest-none
 test-digest-none: test_digest_none.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=getfilecon_raw,--wrap=setfilecon_raw,--wrap=getxattr,--wrap=fsetxattr,--wrap=fremovexattr,--wrap=fstatfs,--wrap=fstatfs64 $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-restorecon-foreign-proc
+test-restorecon-foreign-proc: test_restorecon_foreign_proc.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ERROR_WRAPS) statfs statfs64) $(PCRE_LDLIBS) -ldl -pthread
