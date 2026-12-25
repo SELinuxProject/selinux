@@ -1499,14 +1499,23 @@ static int add_user(genhomedircon_settings_t *s,
 {
 	if (selogin[0] == '%') {
 		genhomedircon_user_entry_t *orig = find_user(*head, name);
-		if (orig != NULL && orig->login[0] == '%') {
-			ERR(s->h_semanage,
-			    "User %s is already mapped to"
-			    " group %s, but also belongs to group %s. Add an"
-			    " explicit mapping for this user to"
-			    " override group mappings.",
-			    name, orig->login + 1, selogin + 1);
-			return STATUS_ERR;
+		if (orig != NULL && strcmp(orig->login, selogin) == 0) {
+			// listed more than once in the same group
+			return STATUS_SUCCESS;
+		} else if (orig != NULL && orig->login[0] == '%') {
+			/*
+			 * Only this user is left as it is: the other
+			 * members of the group still get their entries.
+			 */
+			WARN(s->h_semanage,
+			     "User %s is already mapped to"
+			     " group %s, but also belongs to group %s:"
+			     " the mapping of group %s is not used for the"
+			     " home directory of this user. Add an"
+			     " explicit mapping for this user to"
+			     " override group mappings.",
+			     name, orig->login + 1, selogin + 1, selogin + 1);
+			return STATUS_SUCCESS;
 		} else if (orig != NULL) {
 			// user mappings take precedence
 			return STATUS_SUCCESS;
@@ -1700,9 +1709,18 @@ static int get_group_users(genhomedircon_settings_t *s,
 		goto cleanup;
 
 	if (group == NULL) {
-		ERR(s->h_semanage, "Can't find group named %s.", grname);
+		/* Only this mapping is left out. */
+		WARN(s->h_semanage,
+		     "Can't find group named %s, ignoring its login mapping.",
+		     grname);
 		goto cleanup;
 	}
+
+	/*
+	 * The lookup has left 0 in retval: what fails from here on must not
+	 * be taken for success, with the rest of the group left out.
+	 */
+	retval = STATUS_ERR;
 
 	size_t nmembers = 0;
 	char **members = group->gr_mem;

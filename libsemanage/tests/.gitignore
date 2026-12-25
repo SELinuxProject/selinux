@@ -31,3 +31,4 @@ test-genhomedircon-default-root
 /test-port-legacy-range
 /test-setfiles-link
 /test-refresh-cil-checksum
+/test-genhomedircon-group
