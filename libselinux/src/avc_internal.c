@@ -98,12 +98,15 @@ int avc_process_policyload(uint32_t seqno)
 
 /* netlink socket code */
 static int fd = -1;
+/* the status page has been processed since the socket was bound */
+static int fd_caught_up;
 
 int avc_netlink_open(int blocking)
 {
 	int len, rc = 0;
 	struct sockaddr_nl addr;
 
+	fd_caught_up = 0;
 	fd = socket(PF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_SELINUX);
 	if (fd < 0) {
 		rc = fd;
@@ -336,6 +339,17 @@ int avc_netlink_acquire_fd(void)
 	}
 
 	avc_app_main_loop = 1;
+
+	/*
+	 * avc_has_perm() leaves the status page alone from here on, and a
+	 * socket has no event from before it was bound. Process once for
+	 * each socket what the page reports, or an event in between is lost.
+	 */
+	if (!fd_caught_up) {
+		fd_caught_up = 1;
+		if (avc_running && !avc_using_threads)
+			(void)selinux_status_updated();
+	}
 
 	return fd;
 }
