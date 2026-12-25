@@ -25,6 +25,7 @@ clean distclean:
 	rm -f test-genhomedircon-parent test-ro-store-policydb
 	rm -f test-ro-store-self
 	rm -f test-active-modules-error
+	rm -f test-genhomedircon-libuser
 	rm -f test-commit-last-module
 	rm -f test-read-lock-release
 	rm -f test-install-stale-disabled
@@ -81,6 +82,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-ro-store-records
 	./test-verify-kernel
 	./test-verify-linked
+	./test-genhomedircon-libuser
 	./test-ro-store-commit-num
 	./test-genhomedircon-ignoredirs
 	./test-check-ext-changes
@@ -118,6 +120,10 @@ test-failed-commit: regression/test_failed_commit.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: test-failed-install
+
+test: test-genhomedircon-libuser
+test-genhomedircon-libuser: regression/test_genhomedircon_libuser.c ../src/genhomedircon.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< ../src/libsemanage.a -Wl,--wrap=fopen -Wl,--wrap=stat $(LDLIBS)
 test-failed-install: regression/test_failed_install.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 

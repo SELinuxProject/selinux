@@ -19,6 +19,7 @@ test-genhomedircon-default-root
 /test-genhomedircon-minuid
 /test-verify-kernel
 /test-verify-linked
+/test-genhomedircon-libuser
 /test-ro-store-commit-num
 /test-genhomedircon-ignoredirs
 /test-check-ext-changes
