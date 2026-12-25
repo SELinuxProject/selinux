@@ -504,8 +504,14 @@ class Sandbox:
     def __includefile(self, option, opt, value, parser):
         fd = open(value, "r")
         for i in fd.readlines():
+            # Only the newline is not part of the name, and the last line
+            # may lack one. An empty line names no file.
+            if i.endswith("\n"):
+                i = i[:-1]
+            if not i:
+                continue
             try:
-                self.__include(option, opt, i[:-1], parser)
+                self.__include(option, opt, i, parser)
             except IOError as e:
                 sys.stderr.write(str(e))
             except TypeError as e:
@@ -515,6 +521,11 @@ class Sandbox:
     def __resolve(self, name):
         """Return the resolved name and the descriptor to copy it from,
         which is None if the name is no file. The caller closes it."""
+        # Resolving an empty name ends at the current directory, which the
+        # user has not named: "." does that.
+        if not name:
+            return None, None
+
         if not self.__mount:
             # Nothing is copied.
             rp = os.path.realpath(name)
@@ -750,7 +761,8 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                 self.__tmpdir = self.__options.tmpdir
                 self.__runuserdir = self.__options.runuserdir
 
-            if len(cmds) == 0:
+            # fullpath() would find the first directory of PATH for ""
+            if len(cmds) == 0 or not cmds[0]:
                 self.usage(_("Command required"))
             cmds[0] = fullpath(cmds[0])
             if not os.access(cmds[0], os.X_OK):
