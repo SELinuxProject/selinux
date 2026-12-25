@@ -30,9 +30,9 @@ DISABLED = -1
 modearray = ("disabled", "permissive", "enforcing")
 
 SELINUXDIR = "/etc/selinux/"
-# Fallback configuration roots searched (in order) for installed policy
-# types when populating the type menu. Writes always go to SELINUXDIR
-# via selinux_path().
+# Configuration roots searched (in order) for the config file to start
+# from when saving, and for installed policy types when populating the
+# type menu. Writes always go to SELINUXDIR via selinux_path().
 SELINUX_CONFDIRS = (SELINUXDIR, "/usr/lib/selinux/")
 RELABELFILE = "/.autorelabel"
 
@@ -173,9 +173,16 @@ class statusPage:
     def write_selinux_config(self, enforcing, type):
         path = selinux.selinux_path() + "config"
         backup_path = path + ".bck"
-        fd = open(path)
+        # The config file may be in a fallback root only: read the first found
+        source = next((confdir + "config" for confdir in SELINUX_CONFDIRS
+                       if os.path.exists(confdir + "config")), path)
+        fd = open(source)
         lines = fd.readlines()
         fd.close()
+        if not os.path.isdir(selinux.selinux_path()):
+            os.mkdir(selinux.selinux_path(), 0o755)
+            if selinux.is_selinux_enabled():
+                selinux.restorecon(selinux.selinux_path())
         fd = open(backup_path, "w")
         for l in lines:
             if l.startswith("SELINUX="):
