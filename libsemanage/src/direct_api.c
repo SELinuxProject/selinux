@@ -1280,8 +1280,14 @@ semanage_compile_hll_modules(semanage_handle_t *sh,
 		if (status != 0)
 			return -1;
 
-		/* RO sources can change independently of the writable CIL cache. */
-		if (!external_hll && !semanage_get_ignore_module_cache(sh)) {
+		/*
+		 * RO sources can change independently of the writable CIL
+		 * cache. A CIL module has no cache to ignore: its CIL file
+		 * is the source and semanage_compile_module() does not
+		 * checksum it.
+		 */
+		if (!strcasecmp(modinfos[i].lang_ext, "cil") ||
+		    (!external_hll && !semanage_get_ignore_module_cache(sh))) {
 			status = stat(cil_path, &sb);
 			if (status == 0) {
 				status = map_compressed_file(sh, cil_path,
