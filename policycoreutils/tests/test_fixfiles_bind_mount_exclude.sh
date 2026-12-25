@@ -60,10 +60,10 @@ VERBOSE=-v
 FORCEFLAG=-F
 DIGESTFLAG=
 THREADS=
-FC="$tmp/file_contexts"
+SPECFILE="$tmp/file_contexts"
 TMP_MOUNT="$tmp/root"
 m="$tmp/fs"
-export SETFILES VERBOSE FORCEFLAG DIGESTFLAG THREADS FC TMP_MOUNT m
+export SETFILES VERBOSE FORCEFLAG DIGESTFLAG THREADS SPECFILE TMP_MOUNT m
 
 out=$(unshare -m bash -c 'fix_labels_on_mountpoint "$@"' bash \
 	/ "$tmp/elsewhere" "$tmp/fs/excluded" "$tmp/fs/private[1]" \

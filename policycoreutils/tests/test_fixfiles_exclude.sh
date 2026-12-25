@@ -40,13 +40,20 @@ echo '/.* system_u:object_r:default_t:s0' > \
 echo '/old system_u:object_r:default_t:s0' > "$tmp/previous"
 
 # Record each argument in brackets, so that split names show.  Then run the
-# real program, if the test has put it into $tmp/real.
+# real program, if the test has put it into $tmp/real.  The empty spec file
+# that fixfiles passes stands for the default file contexts, which are those
+# of the scratch configuration here.
 for name in setfiles restorecon; do
 	cat > "$tmp/bin/$name" <<-EOF
 	#!/bin/bash
 	printf '[%s]' "\$@" >> "$tmp/args"
 	echo >> "$tmp/args"
-	[ ! -x "$tmp/real/$name" ] || exec "$tmp/real/$name" "\$@"
+	[ -x "$tmp/real/$name" ] || exit 0
+	for arg; do
+		shift
+		set -- "\$@" "\${arg:-$tmp/conf/targeted/contexts/files/file_contexts}"
+	done
+	exec "$tmp/real/$name" "\$@"
 	EOF
 done
 # A stat that names the file types as one with a translation does.
@@ -155,7 +162,7 @@ mkdir "$tmp/other"
 echo "$tmp/other" >> "$tmp/conf/fixfiles_exclude_dirs"
 run -M check
 args=$(sed "s|$tmp/run/fixfiles\.[^]/]*||g" <<< "$args")
-[[ $args == "[-v]$excludes[-n][-q]["*"/file_contexts][-r][][$tmp/fs]" ]] ||
+[[ $args == "[-v]$excludes[-n][-q][][-r][][$tmp/fs]" ]] ||
 	fail "fixfiles -M check: expected $excludes, got $args"
 count=$((count + 1))
 # The name of the mount point is escaped there as well.
@@ -169,7 +176,7 @@ run -M check
 set_mounts "$tmp/fs/private1" "$tmp/fs/slashes" "$tmp/fs/dots" \
 	"$tmp/fs/dots/sub/mount"
 run check
-[[ $args == *"file_contexts][$tmp/fs/dots][$tmp/fs/private1]" ]] ||
+[[ $args == *"[-q][][$tmp/fs/dots][$tmp/fs/private1]" ]] ||
 	fail "wrong mounts are relabeled: $args"
 
 # A mount point whose name looks like the escaped name of an excluded one, or
@@ -179,7 +186,7 @@ set_mounts "$tmp/fs/with space" "$tmp/fs/with space/below" \
 run check
 expected="[$tmp/fs/\\[x\\]\\*\\?\\{y,z}][$tmp/fs/a b"$'\t\n'"]"
 expected+="[$tmp/fs/with\\\\040space]"
-[[ $args == *"file_contexts]$expected" ]] ||
+[[ $args == *"[-q][]$expected" ]] ||
 	fail "mount points are not passed literally: expected $expected, got $args"
 # With -N there is one restorecon for each mount point that is not excluded.
 run -N 2000-01-01 check
@@ -194,7 +201,7 @@ cat > "$tmp/mounts" <<EOF
 /dev/vda $tmp/fs ext4 rw,seclabel 0 0
 EOF
 run check
-[[ $args == *"file_contexts][$tmp/fs]" ]] ||
+[[ $args == *"[-q][][$tmp/fs]" ]] ||
 	fail "wrong mounts are relabeled: $args"
 grep -q -x -F "$tmp/fs/ro only" <<< "$out" ||
 	fail "the read-only mount is not reported: $out"
@@ -204,7 +211,7 @@ for name in / // /. /./; do
 	echo "$name" > "$tmp/conf/fixfiles_exclude_dirs"
 	set_mounts / "$tmp/fs"
 	run check
-	[[ $args == *"[-e][/]"*"file_contexts][$tmp/fs]" ]] ||
+	[[ $args == *"[-e][/]"*"[-q][][$tmp/fs]" ]] ||
 		fail "wrong mounts are relabeled with $name excluded: $args"
 	run -M check
 	[[ $args != *"[-e]"* ]] ||
@@ -281,7 +288,7 @@ fi
 check_followed() {
 	echo "$tmp/fs/sticky/link" > "$tmp/conf/fixfiles_exclude_dirs"
 	run -F check
-	[[ $args == *"[-e][$tmp/fs/kept]"*"file_contexts][$tmp/fs]" ]] ||
+	[[ $args == *"[-e][$tmp/fs/kept]"*"[-q][][$tmp/fs]" ]] ||
 		fail "a link in a sticky directory is not followed: $args"
 	[[ $out != *"$warning"* ]] ||
 		fail "a link of the caller is reported: $out"
@@ -314,7 +321,7 @@ check_not_followed() {
 			fail "fixfiles $mode: $name is followed: $args"
 		# Its mount is relabeled: named to setfiles, or with a
 		# restorecon of its own for -N.
-		[[ $args == *"file_contexts][$tmp/fs][$tmp/fs/kept]" ]] ||
+		[[ $args == *"[-q][][$tmp/fs][$tmp/fs/kept]" ]] ||
 			[ "$mode $(wc -l < "$tmp/args")" = "-N 2000-01-01 check 2" ] ||
 			fail "fixfiles $mode: $tmp/fs/kept is left out: $args"
 		grep -q -F "fixfiles: $link $warning" <<< "$out" ||

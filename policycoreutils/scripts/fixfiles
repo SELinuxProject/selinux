@@ -231,8 +231,13 @@ if [ -n "$SELINUXCONFIG" ]; then
     . "$SELINUXCONFIG"
 fi
 FC=$(selinux_resolve "${SELINUXTYPE}/contexts/files/file_contexts")
+# The spec file for setfiles.  For an empty one, setfiles looks up the default
+# file contexts as restorecon does: file_contexts and each of the files that
+# go with it may be in a different one of SELINUX_CONFDIRS.
+SPECFILE=""
 if [ -z "$FC" ]; then
     FC=/etc/security/selinux/file_contexts
+    SPECFILE=$FC
 fi
 
 #
@@ -398,7 +403,7 @@ fix_labels_on_mountpoint() {
 	done
 	shift
 	escape_pattern "$m"
-	${SETFILES} ${VERBOSE} "${excludes[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -q ${FC} -r "${TMP_MOUNT}" "${TMP_MOUNT}${ESCAPED_NAME}"
+	${SETFILES} ${VERBOSE} "${excludes[@]}" ${FORCEFLAG} ${DIGESTFLAG} ${THREADS} "$@" -q "${SPECFILE}" -r "${TMP_MOUNT}" "${TMP_MOUNT}${ESCAPED_NAME}"
 	umount "${TMP_MOUNT}${m}" || exit 1
 	rm -rf "${TMP_MOUNT}" || echo "Error cleaning up."
 }
@@ -456,7 +461,7 @@ case "$RESTORE_MODE" in
 	            escape_pattern "$m"
 	            mounts+=("$ESCAPED_NAME")
 	        done
-	        ${SETFILES} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} "$@" -q ${THREADS} ${FC} "${mounts[@]}"
+	        ${SETFILES} ${VERBOSE} "${EXCLUDE_ARGS[@]}" ${FORCEFLAG} ${DIGESTFLAG} "$@" -q ${THREADS} "${SPECFILE}" "${mounts[@]}"
 	    else
 	        # we bind mount so we can fix the labels of files that have already been
 	        # mounted over
@@ -467,7 +472,7 @@ case "$RESTORE_MODE" in
 	                echo "${OPTION}ing ${m} (${fs_index}/${#FILESYSTEMS_TO_RELABEL[@]})"
 	            fi
 	            TMP_MOUNT="$(mktemp -p /run -d fixfiles.XXXXXXXXXX)"
-	            export SETFILES VERBOSE FORCEFLAG DIGESTFLAG THREADS FC TMP_MOUNT m
+	            export SETFILES VERBOSE FORCEFLAG DIGESTFLAG THREADS SPECFILE TMP_MOUNT m
 	            if type unshare &> /dev/null; then
 	                unshare -m bash -c 'fix_labels_on_mountpoint "$@"' bash "${EXCLUDE_PATHS[@]}" -- "$@" || exit $?
 	            else
