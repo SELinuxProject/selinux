@@ -1207,6 +1207,7 @@ int main(int argc, char *argv[])
 	bool login_shell = true;
 	char *shell_argv0 = NULL;
 	int enforcing;
+	sigset_t wait_set; /* signals held back while the tty is relabeled */
 
 #ifdef USE_PAM
 	int rc;
@@ -1363,7 +1364,21 @@ int main(int argc, char *argv[])
 	 *
 	 * Once we authenticate the user, we know that we want to proceed with
 	 * the action. Prior to this point, no changes are made the to system.
+	 *
+	 * From here on the tty label has to be put back before newrole exits,
+	 * so hold back the signals that would terminate it; the parent
+	 * collects them while it waits for the shell. SIGCHLD gets its default
+	 * action, as an inherited SIG_IGN would keep it from being generated.
 	 */
+	if (sigemptyset(&wait_set) || sigaddset(&wait_set, SIGCHLD) ||
+	    sigaddset(&wait_set, SIGHUP) || sigaddset(&wait_set, SIGINT) ||
+	    sigaddset(&wait_set, SIGQUIT) || sigaddset(&wait_set, SIGTERM) ||
+	    sigprocmask(SIG_BLOCK, &wait_set, NULL) ||
+	    signal(SIGCHLD, SIG_DFL) == SIG_ERR) {
+		fprintf(stderr, _("Unable to block signals\n"));
+		goto err_close_pam;
+	}
+
 	fd = relabel_tty(ttyn, new_context, &tty_context, &new_tty_context,
 			 enforcing);
 	if (fd < 0)
@@ -1396,13 +1411,28 @@ int main(int argc, char *argv[])
 		pid_t pid;
 		int exit_code = 0;
 		int status = 0;
+		int sig;
 
+		/*
+		 * Wait for the shell, collecting the signals held back above.
+		 * SIGINT and SIGQUIT are left to the shell, which gets them
+		 * from the terminal as well. SIGTERM and SIGHUP are passed on
+		 * to the shell and still end newrole, but only after the
+		 * cleanup below.
+		 */
 		do {
-			pid = waitpid(childPid, &status, 0);
-		} while (pid < 0 && errno == EINTR);
+			/* Should sigwait() fail, block in waitpid() instead */
+			if (sigwait(&wait_set, &sig))
+				sig = 0;
+			if (sig == SIGTERM || sig == SIGHUP)
+				(void)kill(childPid, sig);
+			pid = waitpid(childPid, &status, sig ? WNOHANG : 0);
+		} while (pid == 0 && sig != SIGTERM && sig != SIGHUP);
 
 		/* Preserve child exit status, unless there is another error. */
-		if (WIFEXITED(status))
+		if (pid == 0)
+			exit_code = 128 + sig;
+		else if (WIFEXITED(status))
 			exit_code = WEXITSTATUS(status);
 		else if (WIFSIGNALED(status))
 			exit_code = 128 + WTERMSIG(status);
@@ -1445,6 +1475,10 @@ int main(int argc, char *argv[])
 	}
 
 	/* CHILD */
+	/* The shell starts with an empty signal mask, as it did before */
+	if (set_signal_handles())
+		goto err_close_pam;
+
 	/* Make the tty re-opened by relabel_tty() descriptors 0 through 2 */
 	if (ttyn) {
 		if (dup2(fd, STDIN_FILENO) < 0 || dup2(fd, STDOUT_FILENO) < 0 ||
