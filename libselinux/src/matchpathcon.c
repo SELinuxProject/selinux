@@ -611,8 +611,26 @@ int selinux_lsetfilecon_default(const char *path)
 	struct stat st;
 	int rc = -1;
 	char *scontext = NULL;
+	char stackpath[PATH_MAX + 1];
+
 	if (lstat(path, &st) != 0)
 		return rc;
+
+	/*
+	 * The file contexts are keyed by canonical pathname, so resolve
+	 * the name like matchpathcon() and selinux_file_context_verify()
+	 * do.  Otherwise a symlink in a leading component, "..", or a
+	 * relative name selects the context of a different file than the
+	 * one that gets labeled.  Unlike those, fail if the name cannot be
+	 * resolved rather than label the file based on the unresolved name.
+	 */
+	if (S_ISLNK(st.st_mode)) {
+		if (realpath_not_final(path, stackpath) < 0)
+			return rc;
+	} else if (!realpath(path, stackpath)) {
+		return rc;
+	}
+	path = stackpath;
 
 	if (!hnd && (matchpathcon_init_prefix(NULL, NULL) < 0))
 		return -1;

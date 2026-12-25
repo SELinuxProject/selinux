@@ -74,6 +74,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-restorecon-xdev-overlay
 	./test-literal-duplicates ../utils/sefcontext_compile
 	./test-avc-netlink-handover
+	./test-lsetfilecon-default
 
 clean:
 	rm -f test-context-level
@@ -111,6 +112,7 @@ clean:
 	rm -f test-restorecon-xdev-overlay
 	rm -f test-literal-duplicates
 	rm -f test-avc-netlink-handover
+	rm -f test-lsetfilecon-default
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -245,3 +247,7 @@ test-literal-duplicates: test_literal_duplicates.c ../src/libselinux.a
 
 test-avc-netlink-handover: test_avc_netlink_handover.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=socket,--wrap=bind,--wrap=security_compute_av_flags_raw $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-lsetfilecon-default
+test-lsetfilecon-default: test_lsetfilecon_default.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=lsetfilecon_raw $(PCRE_LDLIBS) -ldl -pthread

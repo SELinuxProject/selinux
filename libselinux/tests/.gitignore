@@ -44,3 +44,4 @@ test-restorecon-digest
 /test-restorecon-xdev-overlay
 /test-literal-duplicates
 /test-avc-netlink-handover
+/test-lsetfilecon-default
