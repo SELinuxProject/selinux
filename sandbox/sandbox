@@ -649,8 +649,11 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                     return rc
                 selinux.setexeccon(self.__execcon)
                 os.execv(self.__cmds[0], self.__cmds)
-            rc = os.waitpid(pid, 0)
-            return os.WEXITSTATUS(rc[1])
+            status = os.waitpid(pid, 0)[1]
+            if os.WIFSIGNALED(status):
+                # as the shell and seunshare do
+                return 128 + os.WTERMSIG(status)
+            return os.WEXITSTATUS(status)
 
         def finish():
             """Save the files that the command has changed and remove the
