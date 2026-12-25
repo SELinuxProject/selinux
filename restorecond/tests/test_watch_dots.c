@@ -31,6 +31,11 @@ const char *homedir = "/";
 volatile sig_atomic_t terminate = 0;
 struct restore_opts r_opts;
 
+/* The file contexts are not reloaded here. */
+void restore_refresh(struct restore_opts *opts __attribute__((unused)))
+{
+}
+
 void exitApp(const char *msg)
 {
 	perror(msg);

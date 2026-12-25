@@ -319,6 +319,8 @@ void watch_list_add(int fd, const char *path)
 		printf("%d: Dir=%s, File=%s\n", ptr->wd, ptr->dir, file);
 
 end:
+	restore_refresh(&r_opts);
+
 	/*
 	 * Relabel what is there now. The directory is watched by this point,
 	 * so nothing created during the scan is missed.
@@ -377,6 +379,8 @@ int watch_list_find(int wd, const char *file)
 				if (asprintf(&path, "%s/%s", ptr->dir, file) <
 				    0)
 					exitApp("Error allocating memory.");
+
+				restore_refresh(&r_opts);
 
 				if (selinux_restorecon(
 					    path, r_opts.restorecon_flags) <

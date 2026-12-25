@@ -57,7 +57,7 @@ relabel: install
 	/sbin/restorecon $(DESTDIR)$(SBINDIR)/restorecond 
 
 clean:
-	-rm -f restorecond *.o *~ tests/test_watch_dots tests/test_log_escape tests/test_user_overflow tests/test_watch_openat2
+	-rm -f restorecond *.o *~ tests/test_watch_dots tests/test_log_escape tests/test_user_overflow tests/test_watch_openat2 tests/test_restore_refresh
 
 tests/test_watch_dots: tests/test_watch_dots.c watch.c stringslist.o restorecond.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< stringslist.o $(LDLIBS)
@@ -71,8 +71,12 @@ tests/test_user_overflow: tests/test_user_overflow.c user.c restorecond.h
 tests/test_watch_openat2: tests/test_watch_openat2.c watch.o stringslist.o utmpwatcher.o restorecond.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< watch.o stringslist.o utmpwatcher.o $(LDLIBS)
 
-test: tests/test_watch_dots tests/test_log_escape tests/test_user_overflow tests/test_watch_openat2
+tests/test_restore_refresh: tests/test_restore_refresh.c restore.o restorecond.h restore.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< restore.o $(LDLIBS)
+
+test: tests/test_watch_dots tests/test_log_escape tests/test_user_overflow tests/test_watch_openat2 tests/test_restore_refresh
 	./tests/test_watch_dots
 	./tests/test_log_escape
 	./tests/test_user_overflow
 	./tests/test_watch_openat2
+	./tests/test_restore_refresh

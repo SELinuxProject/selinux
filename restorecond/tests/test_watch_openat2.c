@@ -33,6 +33,12 @@ void exitApp(const char *msg)
 	abort();
 }
 
+/* The file contexts are not reloaded here. */
+void restore_refresh(struct restore_opts *opts)
+{
+	(void)opts;
+}
+
 int selinux_restorecon(const char *pathname, unsigned int restorecon_flags)
 {
 	(void)pathname;
