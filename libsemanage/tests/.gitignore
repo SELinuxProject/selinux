@@ -6,6 +6,7 @@ test-install-stale-disabled
 /test-failed-commit
 test-ro-store-policydb
 /test-ro-store-cil-cache
+/test-ro-store-records
 /test-ro-store-self
 /test-ro-store-unreadable
 test-read-lock-release
