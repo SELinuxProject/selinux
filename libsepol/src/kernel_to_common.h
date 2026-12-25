@@ -91,5 +91,6 @@ int strs_stack_empty(const struct strs *stack);
 struct strs *isids_to_strs(const char *const *sid_to_str, unsigned num_sids,
 			   struct ocontext *isids);
 int sort_ocontexts(struct policydb *pdb, int keep_range_order);
+int netif_data_cmp(const void *a, const void *b);
 
 int check_for_supported_policy(struct policydb *pdb);

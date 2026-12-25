@@ -7,6 +7,7 @@
 #include <sepol/policydb/policydb.h>
 #include <sepol/interfaces.h>
 #include "iface_internal.h"
+#include "kernel_to_common.h"
 
 /* Create a low level structure from record */
 static int iface_from_record(sepol_handle_t *handle, const policydb_t *policydb,
@@ -185,9 +186,23 @@ int sepol_iface_modify(sepol_handle_t *handle, sepol_policydb_t *p,
 		prev = c;
 	}
 
-	/* Attach to context list */
-	iface->next = policydb->ocontexts[OCON_NETIF];
-	policydb->ocontexts[OCON_NETIF] = iface;
+	/*
+	 * Attach to context list. With the netif_wildcard policy capability
+	 * the first matching entry applies, so keep the order of the policy
+	 * compilers (literal names first, then from the most to the least
+	 * specific pattern) whatever the order in which records are loaded.
+	 */
+	prev = NULL;
+	for (c = head; c; c = c->next) {
+		if (netif_data_cmp(&iface, &c) < 0)
+			break;
+		prev = c;
+	}
+	iface->next = c;
+	if (prev == NULL)
+		policydb->ocontexts[OCON_NETIF] = iface;
+	else
+		prev->next = iface;
 	return STATUS_SUCCESS;
 
 err:

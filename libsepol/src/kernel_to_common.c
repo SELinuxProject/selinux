@@ -499,7 +499,7 @@ static int portcon_data_cmp(const void *a, const void *b)
 	return rc;
 }
 
-static int netif_data_cmp(const void *a, const void *b)
+int netif_data_cmp(const void *a, const void *b)
 {
 	/* keep in sync with cil_post.c:cil_post_netifcon_compare() */
 	const struct ocontext *const *aa = a;
