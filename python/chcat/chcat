@@ -121,7 +121,6 @@ def chcat_add(orig, newcat, objects, login_ind):
 
     errors = 0
     sensitivity = newcat[0]
-    cat = newcat[1]
     for f in objects:
         (rc, c) = selinux.getfilecon(f)
         con = c.split(":")[3:]
@@ -129,18 +128,15 @@ def chcat_add(orig, newcat, objects, login_ind):
         if sensitivity != clist[0]:
             print(_("Can not modify sensitivity levels using '+' on %s") % f)
 
-        if len(clist) > 1:
-            if cat in clist[1:]:
-                print(_("{target} is already in {category}").format(target=f, category=orig))
-                continue
-            clist.append(cat)
-            cats = clist[1:]
-            cats.sort()
-            cat_string = cats[0]
-            for c in cats[1:]:
-                cat_string = "%s,%s" % (cat_string, c)
-        else:
-            cat_string = cat
+        # newcat[1:] are all the categories that the name stands for
+        cats = clist[1:]
+        missing = [cat for cat in newcat[1:] if cat not in cats]
+        if len(missing) == 0:
+            print(_("{target} is already in {category}").format(target=f, category=orig))
+            continue
+        cats += missing
+        cats.sort()
+        cat_string = ",".join(cats)
 
         cmd = ["chcon", "-l", "%s:%s" % (sensitivity, cat_string), "--", f]
         try:
@@ -189,7 +185,6 @@ def chcat_remove(orig, newcat, objects, login_ind):
 
     errors = 0
     sensitivity = newcat[0]
-    cat = newcat[1]
 
     for f in objects:
         (rc, c) = selinux.getfilecon(f)
@@ -199,25 +194,16 @@ def chcat_remove(orig, newcat, objects, login_ind):
             print(_("Can not modify sensitivity levels using '+' on %s") % f)
             continue
 
-        if len(clist) > 1:
-            if cat not in clist[1:]:
-                print(_("{target} is not in {category}").format(target=f, category=orig))
-                continue
-            clist.remove(cat)
-            if len(clist) > 1:
-                cat_string = clist[1]
-                for c in clist[2:]:
-                    cat_string = "%s,%s" % (cat_string, c)
-            else:
-                cat_string = ""
-        else:
+        # newcat[1:] are all the categories that the name stands for
+        cats = [cat for cat in clist[1:] if cat not in newcat[1:]]
+        if len(cats) == len(clist[1:]):
             print(_("{target} is not in {category}").format(target=f, category=orig))
             continue
 
-        if len(cat_string) == 0:
+        if len(cats) == 0:
             new_serange = sensitivity
         else:
-            new_serange = '%s:%s' % (sensitivity, cat_string)
+            new_serange = '%s:%s' % (sensitivity, ",".join(cats))
 
         cmd = ["chcon", "-l", new_serange, "--", f]
         try:
