@@ -179,15 +179,6 @@ static int cil_resolve_classperms_set(struct cil_tree_node *current,
 	}
 	cp_set->set = (struct cil_classpermission *)datum;
 
-	/* This could be an anonymous classpermission */
-	if (datum->name == NULL) {
-		rc = cil_resolve_classperms_list(current,
-						 cp_set->set->classperms, db);
-		if (rc != SEPOL_OK) {
-			goto exit;
-		}
-	}
-
 	return SEPOL_OK;
 
 exit:
@@ -836,15 +827,6 @@ int cil_resolve_rangetransition(struct cil_tree_node *current,
 			goto exit;
 		}
 		rangetrans->range = (struct cil_levelrange *)range_datum;
-
-		/* This could still be an anonymous levelrange even if range_str is set, if range_str is a param_str*/
-		if (rangetrans->range->datum.name == NULL) {
-			rc = cil_resolve_levelrange(current, rangetrans->range,
-						    db);
-			if (rc != SEPOL_OK) {
-				goto exit;
-			}
-		}
 	} else {
 		rc = cil_resolve_levelrange(current, rangetrans->range, db);
 		if (rc != SEPOL_OK) {
@@ -1034,14 +1016,6 @@ int cil_resolve_userlevel(struct cil_tree_node *current, struct cil_db *db)
 		}
 		usrlvl->level = (struct cil_level *)lvl_datum;
 		user->dftlevel = usrlvl->level;
-
-		/* This could still be an anonymous level even if level_str is set, if level_str is a param_str*/
-		if (user->dftlevel->datum.name == NULL) {
-			rc = cil_resolve_level(current, user->dftlevel, db);
-			if (rc != SEPOL_OK) {
-				goto exit;
-			}
-		}
 	} else if (usrlvl->level != NULL) {
 		rc = cil_resolve_level(current, usrlvl->level, db);
 		if (rc != SEPOL_OK) {
@@ -1091,14 +1065,6 @@ int cil_resolve_userrange(struct cil_tree_node *current, struct cil_db *db)
 		}
 		userrange->range = (struct cil_levelrange *)range_datum;
 		user->range = userrange->range;
-
-		/* This could still be an anonymous levelrange even if levelrange_str is set, if levelrange_str is a param_str*/
-		if (user->range->datum.name == NULL) {
-			rc = cil_resolve_levelrange(current, user->range, db);
-			if (rc != SEPOL_OK) {
-				goto exit;
-			}
-		}
 	} else if (userrange->range != NULL) {
 		rc = cil_resolve_levelrange(current, userrange->range, db);
 		if (rc != SEPOL_OK) {
@@ -1173,15 +1139,6 @@ int cil_resolve_selinuxuser(struct cil_tree_node *current, struct cil_db *db)
 			goto exit;
 		}
 		selinuxuser->range = (struct cil_levelrange *)lvlrange_datum;
-
-		/* This could still be an anonymous levelrange even if range_str is set, if range_str is a param_str*/
-		if (selinuxuser->range->datum.name == NULL) {
-			rc = cil_resolve_levelrange(current, selinuxuser->range,
-						    db);
-			if (rc != SEPOL_OK) {
-				goto exit;
-			}
-		}
 	} else if (selinuxuser->range != NULL) {
 		rc = cil_resolve_levelrange(current, selinuxuser->range, db);
 		if (rc != SEPOL_OK) {
@@ -1874,14 +1831,6 @@ int cil_resolve_levelrange(struct cil_tree_node *current,
 			goto exit;
 		}
 		lvlrange->low = (struct cil_level *)low_datum;
-
-		/* This could still be an anonymous level even if low_str is set, if low_str is a param_str */
-		if (lvlrange->low->datum.name == NULL) {
-			rc = cil_resolve_level(current, lvlrange->low, db);
-			if (rc != SEPOL_OK) {
-				goto exit;
-			}
-		}
 	} else if (lvlrange->low != NULL) {
 		rc = cil_resolve_level(current, lvlrange->low, db);
 		if (rc != SEPOL_OK) {
@@ -1896,14 +1845,6 @@ int cil_resolve_levelrange(struct cil_tree_node *current,
 			goto exit;
 		}
 		lvlrange->high = (struct cil_level *)high_datum;
-
-		/* This could still be an anonymous level even if high_str is set, if high_str is a param_str */
-		if (lvlrange->high->datum.name == NULL) {
-			rc = cil_resolve_level(current, lvlrange->high, db);
-			if (rc != SEPOL_OK) {
-				goto exit;
-			}
-		}
 	} else if (lvlrange->high != NULL) {
 		rc = cil_resolve_level(current, lvlrange->high, db);
 		if (rc != SEPOL_OK) {
@@ -2030,15 +1971,6 @@ int cil_resolve_context(struct cil_tree_node *current,
 			goto exit;
 		}
 		context->range = (struct cil_levelrange *)lvlrange_datum;
-
-		/* This could still be an anonymous levelrange even if levelrange_str is set, if levelrange_str is a param_str*/
-		if (context->range->datum.name == NULL) {
-			rc = cil_resolve_levelrange(current, context->range,
-						    db);
-			if (rc != SEPOL_OK) {
-				goto exit;
-			}
-		}
 	} else if (context->range != NULL) {
 		rc = cil_resolve_levelrange(current, context->range, db);
 		if (rc != SEPOL_OK) {
@@ -3376,21 +3308,21 @@ static int cil_resolve_call_args(struct cil_tree_node *current,
 			break;
 		case CIL_LEVEL:
 			if (arg->arg_str == NULL && arg->arg != NULL) {
-				continue; // anonymous, no need to resolve
+				continue; // anonymous, resolved later
 			} else {
 				sym_index = CIL_SYM_LEVELS;
 			}
 			break;
 		case CIL_LEVELRANGE:
 			if (arg->arg_str == NULL && arg->arg != NULL) {
-				continue; // anonymous, no need to resolve
+				continue; // anonymous, resolved later
 			} else {
 				sym_index = CIL_SYM_LEVELRANGES;
 			}
 			break;
 		case CIL_CATSET:
 			if (arg->arg_str == NULL && arg->arg != NULL) {
-				continue; // anonymous, no need to resolve
+				continue; // anonymous, resolved later
 			} else {
 				sym_index = CIL_SYM_CATS;
 			}
@@ -3404,7 +3336,7 @@ static int cil_resolve_call_args(struct cil_tree_node *current,
 			break;
 		case CIL_CLASSPERMISSION:
 			if (arg->arg_str == NULL && arg->arg != NULL) {
-				continue;
+				continue; // anonymous, resolved later
 			} else {
 				sym_index = CIL_SYM_CLASSPERMSETS;
 			}
@@ -3486,6 +3418,77 @@ static int cil_resolve_call_args(struct cil_tree_node *current,
 				}
 				n = n->parent;
 			}
+		}
+	}
+
+	return SEPOL_OK;
+
+exit:
+	return rc;
+}
+
+/*
+ * The names in an anonymous argument are written by the caller, so they have to
+ * be resolved in the namespace of the call, like named arguments are, and not
+ * in the namespace of the macro when a rule in the macro uses the parameter.
+ * This cannot be done with the named arguments in CIL_PASS_CALL2, because the
+ * aliases and classcommons have not been resolved at that point. Instead, each
+ * kind of argument is resolved in the pass that resolves its named equivalent.
+ * A call is visited before its contents, so this is before any use.
+ */
+static int cil_resolve_call_anon_args(struct cil_tree_node *current,
+				      struct cil_db *db, enum cil_pass pass)
+{
+	struct cil_call *call = current->data;
+	struct cil_list_item *item;
+	int rc = SEPOL_OK;
+
+	if (call->args == NULL) {
+		return SEPOL_OK;
+	}
+
+	cil_list_for_each(item, call->args) {
+		struct cil_args *arg = item->data;
+
+		if (arg->arg_str != NULL || arg->arg == NULL) {
+			continue; /* named, see cil_resolve_call_args() */
+		}
+
+		switch (arg->flavor) {
+		case CIL_CATSET:
+			if (pass == CIL_PASS_MLS) {
+				rc = cil_resolve_catset(
+					current, (struct cil_catset *)arg->arg,
+					db);
+			}
+			break;
+		case CIL_LEVEL:
+			if (pass == CIL_PASS_MISC3) {
+				rc = cil_resolve_level(
+					current, (struct cil_level *)arg->arg,
+					db);
+			}
+			break;
+		case CIL_LEVELRANGE:
+			if (pass == CIL_PASS_MISC3) {
+				rc = cil_resolve_levelrange(
+					current,
+					(struct cil_levelrange *)arg->arg, db);
+			}
+			break;
+		case CIL_CLASSPERMISSION:
+			if (pass == CIL_PASS_MISC3) {
+				struct cil_classpermission *cp =
+					(struct cil_classpermission *)arg->arg;
+				rc = cil_resolve_classperms_list(
+					current, cp->classperms, db);
+			}
+			break;
+		default:
+			break;
+		}
+		if (rc != SEPOL_OK) {
+			goto exit;
 		}
 	}
 
@@ -4056,6 +4059,9 @@ static int __cil_resolve_ast_node(struct cil_tree_node *node,
 		break;
 	case CIL_PASS_MLS:
 		switch (node->flavor) {
+		case CIL_CALL:
+			rc = cil_resolve_call_anon_args(node, db, pass);
+			break;
 		case CIL_CATSET:
 			rc = cil_resolve_catset(
 				node, (struct cil_catset *)node->data, db);
@@ -4078,6 +4084,9 @@ static int __cil_resolve_ast_node(struct cil_tree_node *node,
 		break;
 	case CIL_PASS_MISC3:
 		switch (node->flavor) {
+		case CIL_CALL:
+			rc = cil_resolve_call_anon_args(node, db, pass);
+			break;
 		case CIL_TYPEATTRIBUTESET:
 			rc = cil_resolve_typeattributeset(node, db);
 			break;
