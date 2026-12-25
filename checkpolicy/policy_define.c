@@ -214,11 +214,11 @@ cleanup:
 }
 
 /*
- * Set flags of a type on its datum of the current avrule_decl, as
- * define_typebounds_helper() does for bounds, so that they only take
- * effect if the enclosing optional block is enabled.
+ * Return the datum of a type in the current avrule_decl, for what is to
+ * take effect only if the enclosing optional block is enabled. t may be
+ * an alias: the datum is that of the type that it stands for.
  */
-static int set_local_type_flags(type_datum_t *t, uint32_t flags)
+static type_datum_t *get_local_type_datum(type_datum_t *t)
 {
 	char *id;
 	uint32_t value, i;
@@ -235,13 +235,21 @@ static int set_local_type_flags(type_datum_t *t, uint32_t flags)
 	id = strdup(policydbp->p_type_val_to_name[value - 1]);
 	if (!id) {
 		yyerror("Out of memory!");
-		return -1;
+		return NULL;
 	}
 	t = get_local_type(id, value, 0);
-	if (!t) {
+	if (!t)
 		yyerror("Out of memory!");
+
+	return t;
+}
+
+/* Set flags of a type on its datum of the current avrule_decl. */
+static int set_local_type_flags(type_datum_t *t, uint32_t flags)
+{
+	t = get_local_type_datum(t);
+	if (!t)
 		return -1;
-	}
 	t->flags |= flags;
 
 	return 0;
@@ -1535,8 +1543,6 @@ int define_typeattribute(void)
 static int define_typebounds_helper(const char *bounds_id, const char *type_id)
 {
 	type_datum_t *bounds, *type;
-	char *id;
-	uint32_t value;
 
 	if (!is_id_in_scope(SYM_TYPES, bounds_id)) {
 		yyerror2("type %s is not within scope", bounds_id);
@@ -1560,17 +1566,10 @@ static int define_typebounds_helper(const char *bounds_id, const char *type_id)
 		return -1;
 	}
 
-	id = strdup(type_id);
-	if (!id) {
-		yyerror("Out of memory!");
+	/* type_id may be an alias: the bounds are those of its type */
+	type = get_local_type_datum(type);
+	if (!type)
 		return -1;
-	}
-	value = (type->flavor != TYPE_ALIAS) ? type->s.value : type->primary;
-	type = get_local_type(id, value, 0);
-	if (!type) {
-		yyerror("Out of memory!");
-		return -1;
-	}
 
 	if (!type->bounds)
 		type->bounds = bounds->s.value;
