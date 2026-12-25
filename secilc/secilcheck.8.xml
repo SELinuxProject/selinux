@@ -32,6 +32,7 @@
 
    <refsect1 id="description"><title>DESCRIPTION</title>
       <para><emphasis role="italic">secilcheck</emphasis> invokes the CIL neverallow checker with specified <emphasis role="italic">argument</emphasis>s.</para>
+      <para>A neverallow rule on an attribute that has no types in the binary policy covers nothing. <emphasis role="italic">secilcheck</emphasis> warns that such a rule is not checked, and its exit status is not changed by it. <citerefentry><refentrytitle>checkpolicy</refentrytitle><manvolnum>8</manvolnum></citerefentry> writes an attribute with <emphasis role="italic">expandattribute</emphasis> set to true into the binary policy without its types. To have the rule checked, give the types of the attribute in a <emphasis role="italic">typeattributeset</emphasis> statement in one of the <emphasis role="italic">file</emphasis>s.</para>
    </refsect1>
 
    <refsect1 id="options"><title>OPTIONS</title>

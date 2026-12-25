@@ -5687,6 +5687,31 @@ exit:
 	return rc;
 }
 
+/*
+ * A rule on an attribute without types covers nothing and cannot be violated.
+ * That is what a binary policy has of an attribute that was expanded when
+ * the policy was built: checkpolicy keeps its name and not its types. The
+ * rule may well be violated by the types that the attribute had, so say
+ * that it is not checked.
+ */
+static void cil_warn_neverallow_attr(struct cil_tree_node *node,
+				     struct cil_symtab_datum *datum)
+{
+	struct cil_typeattribute *attr;
+
+	if (NODE(datum)->flavor != CIL_TYPEATTRIBUTE)
+		return;
+
+	attr = (struct cil_typeattribute *)datum;
+	if (attr->types == NULL || !ebitmap_is_empty(attr->types))
+		return;
+
+	cil_tree_log(
+		node, CIL_WARN,
+		"The neverallow is not checked: attribute %s has no types in the policy",
+		datum->fqn);
+}
+
 static int cil_check_neverallow(const struct cil_db *db, policydb_t *pdb,
 				struct cil_tree_node *node, int *violation)
 {
@@ -5707,6 +5732,7 @@ static int cil_check_neverallow(const struct cil_db *db, policydb_t *pdb,
 	rule = __cil_init_sepol_avrule(kind, node);
 	rule->next = NULL;
 
+	cil_warn_neverallow_attr(node, cil_rule->src);
 	rc = __cil_add_sepol_type(pdb, db, cil_rule->src, &rule->stypes.types);
 	if (rc != SEPOL_OK) {
 		goto exit;
@@ -5724,6 +5750,7 @@ static int cil_check_neverallow(const struct cil_db *db, policydb_t *pdb,
 			goto exit;
 		}
 	} else {
+		cil_warn_neverallow_attr(node, tgt);
 		rc = __cil_add_sepol_type(pdb, db, tgt, &rule->ttypes.types);
 		if (rc != SEPOL_OK) {
 			goto exit;
