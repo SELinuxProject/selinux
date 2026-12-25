@@ -267,6 +267,25 @@ specification other than
 .BR <<none>> \|.
 .RE
 .RE
+.IP
+The
+.IR .homedirs ,
+.IR .local ,
+.I .subs
+and
+.I .subs_dist
+files that go with
+.I spec_file
+are only read from its own directory.  If
+.I spec_file
+is an empty string, the default file contexts are used as by
+.BR restorecon (8):
+the file_contexts file of the policy and each of these files are looked up in
+.I /etc/selinux
+and then in
+.IR /usr/lib/selinux ,
+see
+.BR selabel_file (5).
 .TP 
 .IR pathname \ ...
 The pathname for the root directory of each file system to be relabeled

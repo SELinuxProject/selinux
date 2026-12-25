@@ -691,18 +691,20 @@ int main(int argc, char **argv)
 		cb.func_validate = canoncon;
 		selinux_set_callback(SELINUX_CB_VALIDATE, cb);
 
-		if (stat(argv[optind], &sb) < 0) {
-			perror(argv[optind]);
+		/* With an empty spec file, use the default file contexts. */
+		altpath = argv[optind][0] ? argv[optind] : NULL;
+
+		if (altpath && stat(altpath, &sb) < 0) {
+			perror(altpath);
 			exit(-1);
 		}
-		if (!S_ISREG(sb.st_mode)) {
+		if (altpath && !S_ISREG(sb.st_mode)) {
 			fprintf(stderr,
 				"%s:  spec file %s is not a regular file.\n",
-				argv[0], argv[optind]);
+				argv[0], altpath);
 			exit(-1);
 		}
 
-		altpath = argv[optind];
 		optind++;
 	} else if (argc < 2)
 		usage(argv[0]);
