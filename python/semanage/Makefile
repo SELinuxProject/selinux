@@ -34,6 +34,7 @@ install: all
 test:
 	@$(PYTHON) test-permissive-store.py
 	@$(PYTHON) test-login-import.py
+	@$(PYTHON) test-boolean-import.py
 	@$(PYTHON) test-semanage.py -a
 clean:
 	rm -rf __pycache__

@@ -2753,6 +2753,10 @@ class fcontextRecords(semanageRecords):
 
 class booleanRecords(semanageRecords):
 
+    # The booleans whose local customizations a transaction of semanage
+    # import has removed, and whose active values are still to be reset
+    reset_pending = []
+
     def __init__(self, args = None):
         semanageRecords.__init__(self, args)
         self.dict = {}
@@ -2855,12 +2859,7 @@ class booleanRecords(semanageRecords):
         self.__delete(name)
         self.commit()
 
-        # New transaction to reset the boolean to its default value.
-        # Calling __reset_value in the same transaction as the removal of
-        # local customizations does nothing
-        self.begin()
-        self.__reset_value(name)
-        self.commit()
+        self.__reset_values([name])
 
     def deleteall(self):
         deleted = []
@@ -2877,12 +2876,34 @@ class booleanRecords(semanageRecords):
 
         self.commit()
 
-        # New transaction to reset all affected booleans to their default values.
-        # Calling __reset_value in the same transaction as the removal of
-        # local customizations does nothing
+        self.__reset_values(deleted)
+
+    # New transaction to reset the affected booleans to their default values.
+    # Calling __reset_value in the same transaction as the removal of
+    # local customizations sets the removed values again.
+    def __reset_values(self, names):
+        # In semanage import, begin() and commit() do nothing and the
+        # removal is not committed yet: reset_deleted() does it later.
+        if semanageRecords.transaction:
+            booleanRecords.reset_pending.extend(names)
+            return
+
         self.begin()
 
-        for boolean in deleted:
+        for boolean in names:
+            self.__reset_value(boolean)
+
+        self.commit()
+
+    # For semanage import: reset the booleans whose local customizations
+    # were removed in a transaction that has been committed since.
+    def reset_deleted(self):
+        names = booleanRecords.reset_pending
+        booleanRecords.reset_pending = []
+
+        self.begin()
+
+        for boolean in names:
             self.__reset_value(boolean)
 
         self.commit()
@@ -2897,6 +2918,15 @@ class booleanRecords(semanageRecords):
         (rc, k) = semanage_bool_key_create(self.sh, name)
         if rc < 0:
             raise ValueError(_("Could not create a key for %s") % name)
+
+        # The transaction that removed the customization may have removed
+        # the boolean from the policy as well (semanage import)
+        (rc, exists) = semanage_bool_exists(self.sh, k)
+        if rc < 0:
+            raise ValueError(_("Could not check if boolean %s is defined") % name)
+        if not exists:
+            semanage_bool_key_free(k)
+            return
 
         (rc, b) = semanage_bool_query(self.sh, k)
         if rc < 0:
