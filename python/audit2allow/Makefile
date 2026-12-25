@@ -28,6 +28,7 @@ audit2why:
 
 test: all test_dummy_policy
 	@$(PYTHON) test_audit2allow.py -v
+	@$(PYTHON) tests/test_policy_hint.py -v
 
 test_dummy_policy: test_dummy_policy.cil
 	$(SECILC) -o $@ -f /dev/null $<

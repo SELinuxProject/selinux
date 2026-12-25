@@ -323,6 +323,7 @@ semodule -i {packagename}
         g = policygen.PolicyGenerator()
 
         g.set_gen_dontaudit(self.__options.dontaudit)
+        g.set_policy_path(self.__options.policy)
 
         if self.__options.module:
             g.set_module_name(self.__options.module)
