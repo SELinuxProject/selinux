@@ -16,5 +16,6 @@ test-genhomedircon-default-root
 /test-pending-user
 /test-ro-store-commit-num
 /test-port-legacy-range
+/test-setfiles-link
 /test-hll-filter
 test-genhomedircon-conflict
