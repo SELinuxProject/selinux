@@ -35,6 +35,7 @@ test-genhomedircon-default-root
 /test-seuser-audit
 /test-seuser-duplicate
 /test-final-stat-error
+/test-split-fc
 /test-install-file-ext
 /test-genhomedircon-null-user
 /test-genhomedircon-member-name
