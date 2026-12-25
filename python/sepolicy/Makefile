@@ -38,6 +38,7 @@ test:
 	@$(PYTHON) tests/test_gui_format_update.py -v
 	@$(PYTHON) tests/test_gui_review.py -v
 	@$(PYTHON) tests/test_gui_refused_update.py -v
+	@$(PYTHON) tests/test_gui_confirmation.py -v
 	@$(PYTHON) tests/test_gui_policy_type.py -v
 	@$(PYTHON) tests/test_gui_login_mappings.py -v
 	@$(PYTHON) tests/test_gui_apply.py -v
