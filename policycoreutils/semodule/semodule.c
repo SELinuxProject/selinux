@@ -434,7 +434,6 @@ int main(int argc, char *argv[])
 	int result;
 	int status = EXIT_FAILURE;
 	const char *genhomedirconargv[] = { "genhomedircon", "-B", "-n" };
-	create_signal_handlers();
 	if (strcmp(basename(argv[0]), "genhomedircon") == 0) {
 		argc = 3;
 		argv = (char **)genhomedirconargv;
@@ -492,6 +491,8 @@ int main(int argc, char *argv[])
 				argv[0], errno ? strerror(errno) : "");
 			goto cleanup;
 		}
+		/* The transaction is ours now: do not let a signal end it halfway. */
+		create_signal_handlers();
 	}
 
 	if ((result = semanage_set_default_priority(sh, priority)) != 0) {
