@@ -485,6 +485,21 @@ int watch(int fd, const char *watch_file)
 	return 0;
 }
 
+/*
+ * The home directory of the user that this instance runs for, without the
+ * symbolic links that the path of the account goes through, as /home when
+ * it is a link to /srv/home. The "~" entries are opened without following
+ * links, and are labeled by the path that they are opened by, as restorecon
+ * labels a file by its real path. Returns @dir itself when it cannot be
+ * resolved, and NULL without memory.
+ */
+char *watch_homedir(const char *dir)
+{
+	char *path = realpath(dir, NULL);
+
+	return path ? path : strdup(dir);
+}
+
 static void process_config(int fd, FILE *cfg)
 {
 	char *line_buf = NULL;

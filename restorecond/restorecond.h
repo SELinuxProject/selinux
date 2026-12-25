@@ -37,6 +37,7 @@ extern int server(int, const char *watch_file);
 
 extern void exitApp(const char *msg) __attribute__((__noreturn__));
 extern void read_config(int fd, const char *watch_file);
+extern char *watch_homedir(const char *dir);
 
 extern int watch(int fd, const char *watch_file);
 extern void watch_list_add(int inotify_fd, const char *path);

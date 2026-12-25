@@ -3,5 +3,6 @@ tests/test_watch_dots
 tests/test_user_overflow
 tests/test_user_stdin
 tests/test_log_escape
+tests/test_linked_home
 tests/test_watch_openat2
 tests/test_restore_refresh

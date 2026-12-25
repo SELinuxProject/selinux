@@ -237,7 +237,7 @@ int main(int argc, char **argv)
 	if (!pwd)
 		exitApp("getpwuid");
 
-	homedir = strdup(pwd->pw_dir);
+	homedir = watch_homedir(pwd->pw_dir);
 	if (!homedir)
 		exitApp("strdup");
 
