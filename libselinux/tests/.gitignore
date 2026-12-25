@@ -37,5 +37,6 @@ test-restorecon-digest
 /test-default-lookup-error
 /test-restorecon-openat2
 /test-mutex-init-missing
+/test-restorecon-relabeled
 /test-digest-none
 /test-restorecon-foreign-proc
