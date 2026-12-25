@@ -31,7 +31,7 @@ static bool stored;
 static char label[128];
 
 static bool fail_relabel;
-static int fail_remove;
+static int fail_get, fail_set, fail_remove;
 static unsigned int attempts, reads, writes, removals;
 
 int __wrap_getfilecon_raw(const char *path, char **context);
@@ -94,6 +94,10 @@ ssize_t __wrap_getxattr(const char *path, const char *name, void *value,
 	(void)path;
 	assert(!strcmp(name, "security.sehash"));
 	reads++;
+	if (fail_get) {
+		errno = fail_get;
+		return -1;
+	}
 	if (!stored) {
 		errno = ENODATA;
 		return -1;
@@ -110,6 +114,10 @@ int __wrap_fsetxattr(int fd, const char *name, const void *value, size_t size,
 	(void)flags;
 	assert(!strcmp(name, "security.sehash"));
 	assert(size == sizeof(digest));
+	if (fail_set) {
+		errno = fail_set;
+		return -1;
+	}
 	memcpy(digest, value, size);
 	stored = true;
 	writes++;
@@ -270,6 +278,35 @@ int main(void)
 	check(rc == 0 && stored && memcmp(digest, first, sizeof(first)) &&
 		      strstr(label, "second_t"),
 	      "a completed relabel stores the digest of the new specifications");
+
+	/* the digest cannot be read: the files are relabeled all the same */
+	before = attempts;
+	fail_get = EACCES;
+	rc = relabel(fc_second, SELINUX_RESTORECON_COUNT_ERRORS);
+	check(rc == 0 && attempts == before + 1,
+	      "the directory is not skipped if its digest cannot be read");
+	rc = relabel(fc_first, SELINUX_RESTORECON_COUNT_ERRORS);
+	check(rc == 0 && attempts == before + 2 && strstr(label, "first_t"),
+	      "the files are relabeled if the digest cannot be read");
+	check(selinux_restorecon_get_skipped_errors() == 0,
+	      "and that is not counted as an error");
+	fail_get = 0;
+	check(stored && !memcmp(digest, first, sizeof(first)),
+	      "the completed relabel stores its digest");
+
+	/* the digest cannot be written: the files are relabeled all the same */
+	before = attempts;
+	fail_set = ENOSPC;
+	rc = relabel(fc_second, SELINUX_RESTORECON_COUNT_ERRORS);
+	check(rc == 0 && attempts == before + 1 && strstr(label, "second_t"),
+	      "the files are relabeled if the digest cannot be written");
+	check(selinux_restorecon_get_skipped_errors() == 0,
+	      "and that is not counted as an error");
+	check(!stored, "no digest is left that does not match the labels");
+	fail_set = 0;
+	rc = relabel(fc_second, 0);
+	check(rc == 0 && attempts == before + 2 && stored,
+	      "the next relabel is not skipped, and stores the digest");
 
 	assert(unlink(file) == 0);
 	assert(rmdir(root) == 0);
