@@ -145,7 +145,7 @@ class selinux_server(dbus.service.Object):
     def change_default_policy(self, value, sender):
         if not self.is_authorized(sender, "org.selinux.change_default_policy"):
             raise dbus.exceptions.DBusException("Not authorized")
-        if not re.fullmatch(r'[A-Za-z0-9_.]+', str(value)):
+        if not re.fullmatch(r'[A-Za-z0-9_.-]+', str(value)):
             raise ValueError("Invalid policy name: %s" % value)
         path = selinux.selinux_path() + value
         if os.path.isdir(path):
