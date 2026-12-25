@@ -80,6 +80,52 @@ class CopyfileTests(unittest.TestCase):
         self.assertEqual(mode(os.path.join(self.dest, "Private", "2026")),
                          0o750)
 
+    def test_existing_parent_more_open(self):
+        "Verify that no file is copied below a directory that is more open than its own"
+        private = os.path.join(self.src, "Private")
+        copy = os.path.join(self.dest, "Private")
+        for original, existing in ((0o700, 0o755), (0o700, 0o711),
+                                   (0o700, 0o770), (0o750, 0o755),
+                                   (0o750, 0o770), (0o755, 0o775)):
+            case = "%o %o" % (original, existing)
+            os.chmod(private, original)
+            os.mkdir(copy)
+            os.chmod(copy, existing)
+            with self.assertRaises(ValueError, msg=case) as e:
+                self.copy(self.file)
+            self.assertIn(copy + " is open to other users", str(e.exception))
+            self.assertEqual(os.listdir(copy), [], case)
+            self.assertEqual(mode(copy), existing, case)
+            os.rmdir(copy)
+
+    def test_existing_parent_below_private_one(self):
+        "Verify that every directory of the path is looked at"
+        copy = os.path.join(self.dest, "Private", "2026")
+        os.makedirs(copy, 0o700)
+        os.chmod(copy, 0o755)
+        with self.assertRaises(ValueError) as e:
+            self.copy(self.file)
+        self.assertIn(copy + " is open to other users", str(e.exception))
+        self.assertEqual(os.listdir(copy), [])
+
+    def test_existing_parent_not_more_open(self):
+        "Verify that a directory which is as open as that of the original is used"
+        private = os.path.join(self.src, "Private")
+        copy = os.path.join(self.dest, "Private")
+        for original, existing in ((0o700, 0o700), (0o755, 0o755),
+                                   (0o755, 0o700), (0o750, 0o710),
+                                   (0o711, 0o711), (0o775, 0o755)):
+            case = "%o %o" % (original, existing)
+            os.chmod(private, original)
+            os.mkdir(copy)
+            os.chmod(copy, existing)
+            self.copy(self.file)
+            with open(os.path.join(copy, "2026", "taxes.txt")) as f:
+                self.assertEqual(f.read(), "taxes\n", case)
+            self.assertEqual(mode(copy), existing, case)
+            self.assertEqual(mode(os.path.join(copy, "2026")), 0o700, case)
+            shutil.rmtree(copy)
+
 
 if __name__ == "__main__":
     unittest.main()

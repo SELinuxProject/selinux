@@ -167,17 +167,30 @@ def copyfile(file, srcdir, dest):
 
         dirfd = os.open(dest, os.O_RDONLY | os.O_DIRECTORY)
         try:
-            for name in subdirs:
+            source = srcdir
+            for i, name in enumerate(subdirs):
+                source += "/" + name
                 try:
                     # The directory of the file may be what keeps others
                     # away from it: do not leave that of the copy to the
                     # umask.
                     os.mkdir(name, 0o700, dir_fd=dirfd)
+                    made = True
                 except FileExistsError:
-                    pass
+                    made = False
                 fd = os.open(name, nofollow, dir_fd=dirfd)
                 os.close(dirfd)
                 dirfd = fd
+                # With -H or -T the directory may be there already, left by
+                # an earlier run or made by a program in the sandbox, with
+                # any mode. Refuse to copy below one that lets in users
+                # whom the directory of the original keeps out, rather
+                # than change a mode that may be meant.
+                if not made:
+                    extra = stat.S_IMODE(os.fstat(dirfd).st_mode) \
+                        & ~stat.S_IMODE(os.stat(source).st_mode) & 0o077
+                    if extra:
+                        raise ValueError(_("%s is open to other users and %s is not: not copying %s there. Remove the directory or change its mode.") % ("/".join([dest] + subdirs[:i + 1]), source, file))
             dest = "/".join([dest] + subdirs + [bname])
             sfd = os.open(file, os.O_RDONLY | os.O_NONBLOCK)
             try:

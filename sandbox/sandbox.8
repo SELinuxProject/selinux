@@ -53,6 +53,11 @@ Use alternate homedir to mount over your home directory.  Defaults to temporary.
 .TP
 \fB\-i\fR \fB\-\-include\fR
 Copy this file into the appropriate temporary sandbox directory. Command can be repeated.
+In a directory given with \-H or \-T, the directories of the file may be there already.
+.B sandbox
+refuses to copy the file below one that is open to users whom the directory of the original keeps out;
+remove that directory or change its mode.
+The same holds for a file that is named as an argument of the command.
 .TP
 \fB\-I\fR \fB\-\-includefile\fR
 Copy all files listed in inputfile into the
