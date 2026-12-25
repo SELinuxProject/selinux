@@ -67,6 +67,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-default-lookup-error ../utils/sefcontext_compile
 	./test-restorecon-openat2
 	./test-mutex-init-missing
+	./test-digest-none
 
 clean:
 	rm -f test-context-level
@@ -97,6 +98,7 @@ clean:
 	rm -f test-label-read-error
 	rm -f test-restorecon-openat2
 	rm -f test-mutex-init-missing
+	rm -f test-digest-none
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -208,3 +210,7 @@ test-restorecon-openat2: test_restorecon_openat2.c ../src/libselinux.a
 
 test-mutex-init-missing: test_mutex_init_missing.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=malloc,--wrap=pthread_mutex_init,--wrap=pthread_mutex_lock,--wrap=security_getenforce,--wrap=selinux_status_open,--wrap=selinux_status_close,--wrap=getfilecon_raw,--wrap=lgetfilecon_raw $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-digest-none
+test-digest-none: test_digest_none.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=getfilecon_raw,--wrap=setfilecon_raw,--wrap=getxattr,--wrap=fsetxattr,--wrap=fremovexattr,--wrap=fstatfs,--wrap=fstatfs64 $(PCRE_LDLIBS) -ldl -pthread
