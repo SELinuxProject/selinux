@@ -10,6 +10,7 @@ from test_policygen import *
 from test_policygen_hint import *
 from test_matching import *
 from test_interfaces import *
+from test_attributes import *
 from test_objectmodel import *
 from test_module import *
 

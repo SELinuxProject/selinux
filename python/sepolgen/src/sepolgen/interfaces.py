@@ -277,6 +277,8 @@ class InterfaceVector:
                     attr_vec = attributes.attributes[attr]
                     for a in attr_vec.access:
                         av = copy.copy(a)
+                        # Do not share the permission set with the attribute
+                        av.perms = refpolicy.IdSet(a.perms)
                         if av.src_type == attr_vec.name:
                             av.src_type = typeattribute.type
                         if av.tgt_type == attr_vec.name:
