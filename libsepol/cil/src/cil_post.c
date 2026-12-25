@@ -351,6 +351,10 @@ int cil_post_genfscon_compare(const void *a, const void *b)
 	if (rc == 0) {
 		rc = strcmp(agenfscon->path_str, bgenfscon->path_str);
 	}
+	if (rc == 0) {
+		/* CIL_FILECON_ANY sorts before the specific file types */
+		rc = spaceship_cmp(agenfscon->file_type, bgenfscon->file_type);
+	}
 
 	return rc;
 }
@@ -2602,6 +2606,72 @@ exit:
 	return rc;
 }
 
+/*
+ * genfscon rules for the same path with different file types are distinct,
+ * but a rule without a file type applies to every file type. It is sorted
+ * directly before the rules with a file type for the same path, which are
+ * either redundant or in conflict with it.
+ */
+static int __cil_post_process_genfscon_rules(struct cil_db *db)
+{
+	struct cil_sort *sort = db->genfscon;
+	struct cil_genfscon *any = NULL;
+	struct cil_list_item li;
+	uint32_t i, count = 0;
+	int reported = 0;
+	int rc;
+	enum cil_log_level log_level = cil_get_log_level();
+
+	rc = __cil_post_process_context_rules(sort, cil_post_genfscon_compare,
+					      cil_post_genfscon_context_compare,
+					      db, CIL_GENFSCON,
+					      CIL_KEY_GENFSCON);
+	if (rc != SEPOL_OK) {
+		return rc;
+	}
+
+	li.flavor = CIL_GENFSCON;
+
+	for (i = 0; i < sort->count; i++) {
+		struct cil_genfscon *genfscon = sort->array[i];
+
+		if (genfscon->file_type == CIL_FILECON_ANY) {
+			any = genfscon;
+			reported = 0;
+		}
+		if (any == NULL || any == genfscon ||
+		    strcmp(any->fs_str, genfscon->fs_str) != 0 ||
+		    strcmp(any->path_str, genfscon->path_str) != 0) {
+			sort->array[count++] = genfscon;
+			continue;
+		}
+		if (db->multiple_decls &&
+		    cil_post_genfscon_context_compare(&any, &genfscon) == 0) {
+			/* redundant, drop it */
+			continue;
+		}
+		rc = SEPOL_ERR;
+		if (log_level < CIL_WARN) {
+			continue;
+		}
+		/* No limit: at most one rule for each file type is left */
+		if (!reported) {
+			cil_log(CIL_WARN, "Found conflicting %s rules\n",
+				CIL_KEY_GENFSCON);
+			li.data = any;
+			cil_tree_walk(db->ast->root, __cil_post_report_conflict,
+				      NULL, NULL, &li);
+			reported = 1;
+		}
+		li.data = genfscon;
+		cil_tree_walk(db->ast->root, __cil_post_report_conflict, NULL,
+			      NULL, &li);
+	}
+	sort->count = count;
+
+	return rc;
+}
+
 static int cil_post_db(struct cil_db *db)
 {
 	int rc = SEPOL_ERR;
@@ -2674,11 +2744,7 @@ static int cil_post_db(struct cil_db *db)
 		goto exit;
 	}
 
-	rc = __cil_post_process_context_rules(db->genfscon,
-					      cil_post_genfscon_compare,
-					      cil_post_genfscon_context_compare,
-					      db, CIL_GENFSCON,
-					      CIL_KEY_GENFSCON);
+	rc = __cil_post_process_genfscon_rules(db);
 	if (rc != SEPOL_OK) {
 		cil_log(CIL_ERR, "Problems processing genfscon rules\n");
 		goto exit;
