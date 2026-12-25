@@ -23,6 +23,7 @@
 import errno
 import os
 import stat
+import struct
 import sys
 import socket
 import random
@@ -219,6 +220,231 @@ def open_resolved(name, kept):
             os.close(dirfd)
 
 
+ACCESS_ACL = "system.posix_acl_access"
+DEFAULT_ACL = "system.posix_acl_default"
+NFS4_ACL = "system.nfs4_acl"
+
+
+def get_acl(fd, name):
+    """Return an ACL attribute of the file that is open as fd, which may
+    be an O_PATH descriptor, or None if it has none"""
+    try:
+        return os.getxattr("/proc/self/fd/%d" % fd, name)
+    except OSError as e:
+        if e.errno in (errno.ENODATA, errno.ENOTSUP):
+            return None
+        raise
+
+
+def nfs4_acl_names(acl):
+    """Tell whether an NFSv4 ACL allows anything to someone other than
+    the owner, the group and everyone, whom the mode stands for"""
+    try:
+        count, = struct.unpack_from(">I", acl)
+        pos = 4
+        for i in range(count):
+            kind, flag, mask, length = struct.unpack_from(">IIII", acl, pos)
+            pos += 16
+            who = acl[pos:pos + length]
+            if len(who) != length:
+                return True
+            pos += (length + 3) & ~3
+            if kind == 0 and who not in (b"OWNER@", b"GROUP@", b"EVERYONE@"):
+                return True
+    except struct.error:
+        return True
+    return False
+
+
+class Access:
+    """Who a file or directory, open as fd, lets in: its owner, the
+    permissions that its mode or its ACL gives to users, to groups and to
+    everyone else, and what else decides about it and is only compared.
+    With like, a mode, an ACL and a default ACL, it is taken as it would
+    be with those: its owner and its group stay what they are."""
+
+    def __init__(self, fd, like=None):
+        st = os.fstat(fd)
+        self.uid = st.st_uid
+        self.gid = st.st_gid
+        if like is not None:
+            self.mode, self.acl, self.default = like
+        else:
+            self.mode = stat.S_IMODE(st.st_mode)
+            self.acl = get_acl(fd, ACCESS_ACL)
+            # what the files made in a directory inherit
+            self.default = None
+            if stat.S_ISDIR(st.st_mode):
+                self.default = get_acl(fd, DEFAULT_ACL)
+        self.users = {}
+        self.groups = {st.st_gid: (self.mode >> 3) & 7}
+        self.other = self.mode & 7
+        acl = self.acl
+        if acl is not None:
+            # the header and the entries of struct posix_acl_xattr_entry
+            if len(acl) < 4 or (len(acl) - 4) % 8 \
+               or struct.unpack_from("<I", acl)[0] != 2:
+                raise ValueError(_("unknown ACL format"))
+            entries = [struct.unpack_from("<HHI", acl, pos)
+                       for pos in range(4, len(acl), 8)]
+            mask = 7
+            for tag, perm, qualifier in entries:
+                if tag == 0x10:    # ACL_MASK
+                    mask = perm & 7
+            self.groups = {}
+            for tag, perm, qualifier in entries:
+                if tag == 0x02:    # ACL_USER
+                    self.users[qualifier] = perm & mask
+                elif tag in (0x04, 0x08):    # ACL_GROUP_OBJ, ACL_GROUP
+                    if tag == 0x04:
+                        qualifier = st.st_gid
+                    # a member of the group has what any of its entries gives
+                    self.groups[qualifier] = self.groups.get(qualifier, 0) | (perm & mask)
+                elif tag == 0x20:    # ACL_OTHER
+                    self.other = perm & 7
+        self.nfs4 = get_acl(fd, NFS4_ACL)
+
+    def wider_than(self, orig):
+        """Tell whether it may let in someone whom orig, the Access of
+        another file or directory, keeps out. Who is in which group is not
+        looked up: a user counts for the least that orig may give."""
+        def least(perms):
+            least = 7
+            for perm in perms:
+                least &= perm
+            return least
+
+        def user(uid):
+            # The owner can give himself what he lacks. The caller can
+            # read the file whose directories these are, or is refused.
+            if uid in (orig.uid, os.geteuid()):
+                return 7
+            if uid in orig.users:
+                return orig.users[uid]
+            return orig.other & least(orig.groups.values())
+
+        def group(gid):
+            if gid in orig.groups:
+                perm = orig.groups[gid]
+            else:
+                perm = orig.other & least(orig.groups.values())
+            # An entry for a user comes before those of his groups, here
+            # as there: a member of the group gets what it has here only
+            # if he has no entry of his own here, and may have one there.
+            return perm & least(perm for uid, perm in orig.users.items()
+                                if uid not in self.users and uid != self.uid)
+
+        # who has no entry here may have one there
+        other = orig.other \
+            & least(perm for uid, perm in orig.users.items()
+                    if uid not in self.users and uid != self.uid) \
+            & least(perm for gid, perm in orig.groups.items()
+                    if gid not in self.groups)
+
+        if user(self.uid) != 7 or self.other & ~other:
+            return True
+        for uid, perm in self.users.items():
+            if perm & ~user(uid):
+                return True
+        for gid, perm in self.groups.items():
+            if perm & ~group(gid):
+                return True
+        if self.default is not None and self.default != orig.default:
+            return True
+        # An NFSv4 ACL is not worked out: one that names somebody has to
+        # be that of the original, for the same owner and group.
+        if self.nfs4 is not None and nfs4_acl_names(self.nfs4) \
+           and (self.nfs4, self.uid, self.gid) != (orig.nfs4, orig.uid, orig.gid):
+            return True
+        return False
+
+
+def drop_acls(fd):
+    """Remove the ACLs of the file or directory that is open as fd"""
+    for name in (DEFAULT_ACL, ACCESS_ACL):
+        try:
+            os.removexattr("/proc/self/fd/%d" % fd, name)
+        except OSError as e:
+            # none, or a file, which has no default ACL
+            if e.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EACCES):
+                raise
+    for name in (DEFAULT_ACL, ACCESS_ACL):
+        if get_acl(fd, name) is not None:
+            raise OSError(errno.EPERM, os.strerror(errno.EPERM), name)
+
+
+def keep_out(fd, sfd, src):
+    """A file or directory that was just made for the copy of src, the
+    original that is open as sfd, is open as fd. Its mode is for its owner
+    only. Take from it what else the directory that it was made in has
+    given it and that decides who gets in once the mode is that of the
+    original: the entries of a default ACL, and with the set-group-ID bit
+    its group. Nothing is copied to it if that cannot be done."""
+    drop_acls(fd)
+    gid = os.fstat(sfd).st_gid
+    if os.fstat(fd).st_gid != gid:
+        try:
+            os.chown("/proc/self/fd/%d" % fd, -1, gid)
+        except OSError:
+            # Not a group of the caller. give_access() will not give
+            # another group what the original has for its own.
+            pass
+    mode = stat.S_IMODE(os.fstat(fd).st_mode) & 0o700
+    if Access(fd, (mode, None, None)).wider_than(Access(sfd)):
+        raise ValueError(_("cannot keep other users away from a copy of %s: not copying it") % src)
+
+
+def copy_attributes(sfd, fd):
+    """Give the copy that is open as fd the extended attributes and the
+    times of the original that is open as sfd, as shutil.copystat() does,
+    but neither its mode nor its ACLs: see give_access()"""
+    src, dst = "/proc/self/fd/%d" % sfd, "/proc/self/fd/%d" % fd
+    try:
+        names = os.listxattr(src)
+    except OSError as e:
+        if e.errno not in (errno.ENOTSUP, errno.ENODATA, errno.EINVAL):
+            raise
+        names = []
+    for name in names:
+        if name in (ACCESS_ACL, DEFAULT_ACL, NFS4_ACL):
+            continue
+        try:
+            os.setxattr(dst, name, os.getxattr(src, name))
+        except OSError as e:
+            if e.errno not in (errno.EPERM, errno.ENOTSUP, errno.ENODATA,
+                               errno.EINVAL, errno.EACCES):
+                raise
+    st = os.fstat(sfd)
+    os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+
+def give_access(fd, sfd, src):
+    """Give the copy that is open as fd the mode and the ACLs of src, the
+    original that is open as sfd, after keep_out(), if it then lets in
+    nobody whom the original keeps out. Else it stays for its owner only:
+    its group may be another one than that of the original, its owner
+    may be, and it may not take the ACL that the mode goes with."""
+    orig = Access(sfd)
+    dst = "/proc/self/fd/%d" % fd
+    for mode, acl, default in ((orig.mode, orig.acl, orig.default),
+                               (orig.mode & 0o700, None, None)):
+        if Access(fd, (mode, acl, default)).wider_than(orig):
+            continue
+        try:
+            # the one that changes who gets in comes last
+            for name, value in ((DEFAULT_ACL, default), (ACCESS_ACL, acl)):
+                if value is not None:
+                    os.setxattr(dst, name, value)
+        except OSError:
+            # Without the ACL, the mode would give the group of the file
+            # what the ACL has for the users and groups that it names.
+            drop_acls(fd)
+            continue
+        os.chmod(dst, mode)
+        return
+    raise ValueError(_("cannot keep other users away from a copy of %s: not copying it") % src)
+
+
 def copyfile(file, pathfd, srcdir, dest):
     # Only copy what is below srcdir: compare whole path components.
     # pathfd is the O_PATH descriptor that open_resolved() returned with
@@ -248,12 +474,21 @@ def copyfile(file, pathfd, srcdir, dest):
         # open_resolved() has found and checked, not its name once more,
         # then reach everything below it relative to that descriptor,
         # never following a symbolic link.
+        # What is made is for the caller only until all of it is there.
+        # The directory that it is made in can give it a group and ACL
+        # entries, which would let others in once it has the mode of the
+        # original: those go first, see keep_out() and give_access().
         def copy(sfd, src, name, dirfd):
             st = os.fstat(sfd)
             if stat.S_ISDIR(st.st_mode):
                 os.mkdir(name, 0o700, dir_fd=dirfd)
                 fd = os.open(name, nofollow, dir_fd=dirfd)
                 try:
+                    try:
+                        keep_out(fd, sfd, src)
+                    except BaseException:
+                        os.rmdir(name, dir_fd=dirfd)
+                        raise
                     for entry in os.listdir(sfd):
                         try:
                             entryfd = os.open(entry,
@@ -276,8 +511,8 @@ def copyfile(file, pathfd, srcdir, dest):
                             copy(entryfd, src + "/" + entry, entry, fd)
                         finally:
                             os.close(entryfd)
-                    shutil.copystat("/proc/self/fd/%d" %sfd,
-                                    "/proc/self/fd/%d" % fd)
+                    copy_attributes(sfd, fd)
+                    give_access(fd, sfd, src)
                 finally:
                     os.close(fd)
             elif not stat.S_ISREG(st.st_mode):
@@ -295,24 +530,61 @@ def copyfile(file, pathfd, srcdir, dest):
                 fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
                              0o600, dir_fd=dirfd)
                 try:
-                    shutil.copy2("/proc/self/fd/%d" % sfd,
-                                 "/proc/self/fd/%d" % fd)
+                    keep_out(fd, sfd, src)
+                    shutil.copyfile("/proc/self/fd/%d" % sfd,
+                                    "/proc/self/fd/%d" % fd)
+                    copy_attributes(sfd, fd)
+                    give_access(fd, sfd, src)
+                except BaseException:
+                    os.unlink(name, dir_fd=dirfd)
+                    raise
                 finally:
                     os.close(fd)
 
         dirfd = os.open(dest, os.O_RDONLY | os.O_DIRECTORY)
+        srcfd = os.open(srcdir, O_PATH | os.O_DIRECTORY)
         try:
-            for name in subdirs:
+            source = srcdir
+            for i, name in enumerate(subdirs):
+                source += "/" + name
+                fd = os.open(name, O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW,
+                             dir_fd=srcfd)
+                os.close(srcfd)
+                srcfd = fd
                 try:
                     # The directory of the file may be what keeps others
                     # away from it: do not leave that of the copy to the
                     # umask.
                     os.mkdir(name, 0o700, dir_fd=dirfd)
+                    made = True
                 except FileExistsError:
-                    pass
+                    made = False
                 fd = os.open(name, nofollow, dir_fd=dirfd)
+                if made:
+                    # what is made in it later must not inherit what the
+                    # directory above gives
+                    try:
+                        keep_out(fd, srcfd, source)
+                    except BaseException:
+                        os.close(fd)
+                        os.rmdir(name, dir_fd=dirfd)
+                        raise
                 os.close(dirfd)
                 dirfd = fd
+                # With -H or -T the directory may be there already, left by
+                # an earlier run or made by a program in the sandbox, with
+                # any mode, group or ACL. Refuse to copy below one that
+                # lets in users whom the directory of the original keeps
+                # out, or of which that cannot be told, rather than change
+                # what may be meant. Both are looked at as they are open
+                # here.
+                if not made and Access(dirfd).wider_than(Access(srcfd)):
+                    raise ValueError(_("%s is open to other users and %s is not: not copying %s there. Remove the directory or change who has access to it.") % ("/".join([dest] + subdirs[:i + 1]), source, file))
+            # The directories that were compared are those of the file.
+            if not os.path.samestat(os.fstat(pathfd),
+                                    os.stat(bname, dir_fd=srcfd,
+                                            follow_symlinks=False)):
+                raise OSError(errno.ESTALE, os.strerror(errno.ESTALE), file)
             dest = "/".join([dest] + subdirs + [bname])
             try:
                 sfd = os.open("/proc/self/fd/%d" % pathfd, os.O_RDONLY | os.O_NONBLOCK)
@@ -325,6 +597,7 @@ def copyfile(file, pathfd, srcdir, dest):
             mtime = os.stat(bname, dir_fd=dirfd, follow_symlinks=False).st_mtime
         finally:
             os.close(dirfd)
+            os.close(srcfd)
 
         SAVE_FILES[file] = (dest, mtime)
 

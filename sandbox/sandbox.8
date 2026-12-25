@@ -69,6 +69,15 @@ a directory given with \-H or \-R should be in such a directory as well.
 .TP
 \fB\-i\fR \fB\-\-include\fR
 Copy this file into the appropriate temporary sandbox directory. Command can be repeated.
+In a directory given with \-H or \-T, the directories of the file may be there already.
+.B sandbox
+refuses to copy the file below one that is open to users whom the directory of the original keeps out,
+going by the owner, the group, the mode and the ACLs of both;
+remove that directory or change who has access to it.
+The copy itself gets the mode and the ACL of the original.
+It does not get the group or the default ACL entries of the directory that it is made in,
+and is for the caller only where it cannot be given the group or the ACL of the original.
+The same holds for a file that is named as an argument of the command.
 .TP
 \fB\-I\fR \fB\-\-includefile\fR
 Copy all files listed in inputfile into the
