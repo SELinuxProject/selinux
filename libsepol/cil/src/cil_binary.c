@@ -3337,6 +3337,12 @@ static int __cil_constrain_expr_leaf_to_sepol_expr(
 		break;
 	}
 
+	if (pdb->mls != CIL_TRUE && expr->attr >= CEXPR_L1L2) {
+		cil_log(CIL_ERR,
+			"MLS constraint expression in non-MLS policy\n");
+		goto exit;
+	}
+
 	if (r_item->flavor == CIL_CONS_OPERAND) {
 		expr->expr_type = CEXPR_ATTR;
 	} else {
