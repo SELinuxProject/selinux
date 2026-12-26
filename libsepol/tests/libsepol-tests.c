@@ -66,6 +66,7 @@
 #include "test-cil-permx-classmap.h"
 #include "test-cil-ocon-range.h"
 #include "test-write.h"
+#include "test-cil-emptyname.h"
 #include "test-cil-validatetrans.h"
 #include "test-cil-filecon-any.h"
 #include "test-cil-write-ast-classorder.h"
@@ -164,6 +165,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_permx_classmap);
 	DECLARE_SUITE(cil_ocon_range);
 	DECLARE_SUITE(write);
+	DECLARE_SUITE(cil_emptyname);
 	DECLARE_SUITE(cil_validatetrans);
 	DECLARE_SUITE(cil_filecon_any);
 	DECLARE_SUITE(cil_write_ast_classorder);
