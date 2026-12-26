@@ -629,12 +629,13 @@ int policydb_init(policydb_t *p)
 
 	/* initialize the module stuff */
 	for (i = 0; i < SYM_NUM; i++) {
-		if (symtab_init(&p->scope[i], symtab_sizes[i])) {
+		rc = symtab_init(&p->scope[i], symtab_sizes[i]);
+		if (rc)
 			goto err;
-		}
 	}
 	if ((p->global = avrule_block_create()) == NULL ||
 	    (p->global->branch_list = avrule_decl_create(1)) == NULL) {
+		rc = -ENOMEM;
 		goto err;
 	}
 	p->decl_val_to_struct = NULL;
