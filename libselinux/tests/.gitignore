@@ -68,3 +68,4 @@ test-restorecon-digest
 /test-compare-order
 /test-validate-lifetime
 /test-matchpathcon-verify
+/test-class-cache-flush

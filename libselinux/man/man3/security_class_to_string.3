@@ -38,6 +38,11 @@ of class
 .IR tclass ,
 or NULL if either argument is invalid.  The returned string must not be modified or freed.
 
+A class value that has not been looked up by name since the last
+.BR selinux_flush_class_cache (3),
+which is also called when a policy load is processed, is translated by these
+two functions using the names it had before the flush.
+
 .BR security_av_string ()
 computes a full access vector string representation using
 .I tclass
