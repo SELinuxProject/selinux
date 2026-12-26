@@ -48,6 +48,7 @@
 #include "test-cil-binary.h"
 #include "test-cil-write-ast.h"
 #include "test-cil-policy.h"
+#include "test-users.h"
 
 #include <CUnit/Basic.h>
 #include <CUnit/Console.h>
@@ -120,6 +121,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_binary);
 	DECLARE_SUITE(cil_write_ast);
 	DECLARE_SUITE(cil_policy);
+	DECLARE_SUITE(users);
 
 	if (verbose)
 		CU_basic_set_mode(CU_BRM_VERBOSE);
