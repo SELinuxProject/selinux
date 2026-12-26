@@ -31,6 +31,7 @@ test:
 	@$(PYTHON) tests/test_generate_ports.py -v
 	@$(PYTHON) tests/test_gui_file_equiv.py -v
 	@$(PYTHON) tests/test_gui_format_update.py -v
+	@$(PYTHON) tests/test_gui_customized.py -v
 	@$(PYTHON) tests/test_generate_spec.py -v
 	@$(PYTHON) tests/test_communicate.py -v
 	@$(PYTHON) tests/test_generate_user_sh.py -v

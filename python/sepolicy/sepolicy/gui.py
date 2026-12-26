@@ -39,6 +39,7 @@ import sepolicy.manpage
 import dbus
 import os
 import re
+import shlex
 import unicodedata
 
 PROGNAME = "selinux-python"
@@ -1085,11 +1086,23 @@ class SELinuxGui():
             if rec[0] == "boolean":
                 self.cust_dict["boolean"][rec[-1]] = {"active": rec[2] == "-1"}
             if rec[0] == "login":
-                self.cust_dict["login"][rec[-1]] = {"seuser": rec[3], "range": rec[5]}
+                # -a -s SEUSER [-r 'RANGE'] NAME: the range is there for a
+                # policy with MLS only, and a name with a blank is quoted.
+                words = shlex.split(i)
+                self.cust_dict["login"][words[-1]] = {"seuser": words[words.index("-s") + 1]}
+                if "-r" in words[:-1]:
+                    self.cust_dict["login"][words[-1]]["range"] = words[words.index("-r") + 1]
             if rec[0] == "interface":
                 self.cust_dict["interface"][rec[-1]] = {"type": rec[3]}
             if rec[0] == "user":
-                self.cust_dict["user"][rec[-1]] = {"level": "s0", "range": rec[3], "role": rec[5]}
+                # -a [-L LEVEL -r RANGE] -R 'ROLES' [-P PREFIX] NAME: the
+                # level and the range are there for a policy with MLS only,
+                # and the roles are one quoted word.
+                words = shlex.split(i)
+                self.cust_dict["user"][words[-1]] = {"role": words[words.index("-R") + 1]}
+                for field, option in (("level", "-L"), ("range", "-r")):
+                    if option in words[:-1]:
+                        self.cust_dict["user"][words[-1]][field] = words[words.index(option) + 1]
             if rec[0] == "port":
                 self.cust_dict["port"][(rec[-1], rec[-2])] = {"type": rec[3]}
             if rec[0] == "node":
