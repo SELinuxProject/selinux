@@ -1233,6 +1233,9 @@ int main(int argc, char *argv[])
 	char *shell_argv0 = NULL;
 	int enforcing;
 	sigset_t wait_set; /* signals held back while the tty is relabeled */
+	int exec_pipe[2]; /* child tells parent that no shell was exec'd */
+	int exec_failed_fd = -1; /* write end, valid in the child only */
+	char exec_failed = 1;
 
 #ifdef USE_PAM
 	int rc;
@@ -1385,6 +1388,24 @@ int main(int argc, char *argv[])
 	}
 
 	/*
+	 * The role change only takes place when the shell is executed, but the
+	 * child has to audit its success before that, while it still has the
+	 * capability to do so.  Through this close-on-exec pipe the child tells
+	 * the parent that it did not execute the shell after all, so that the
+	 * parent can audit the failure.  The parent only looks at it once the
+	 * child is gone, and must not block there if some other process still
+	 * holds the write end.
+	 */
+	if (pipe2(exec_pipe, O_CLOEXEC | O_NONBLOCK)) {
+		int errsv = errno;
+
+		send_audit_message(0, old_context, new_context, ttyn);
+		fprintf(stderr, _("newrole: failure creating pipe: %s\n"),
+			strerror(errsv));
+		goto err_close_pam;
+	}
+
+	/*
 	 * Step 3:  Handle relabeling of the tty.
 	 *
 	 * Once we authenticate the user, we know that we want to proceed with
@@ -1438,6 +1459,8 @@ int main(int argc, char *argv[])
 		int status = 0;
 		int sig;
 
+		close(exec_pipe[1]);
+
 		/*
 		 * Wait for the shell, collecting the signals held back above.
 		 * SIGINT and SIGQUIT are left to the shell, which gets them
@@ -1453,6 +1476,14 @@ int main(int argc, char *argv[])
 				(void)kill(childPid, sig);
 			pid = waitpid(childPid, &status, sig ? WNOHANG : 0);
 		} while (pid == 0 && sig != SIGTERM && sig != SIGHUP);
+
+		/*
+		 * The child did not execute the shell, possibly after it
+		 * audited success: the role change did not take place.
+		 */
+		if (read(exec_pipe[0], &exec_failed, sizeof(exec_failed)) > 0)
+			send_audit_message(0, old_context, new_context, ttyn);
+		close(exec_pipe[0]);
 
 		/* Preserve child exit status, unless there is another error. */
 		if (pid == 0)
@@ -1500,6 +1531,8 @@ int main(int argc, char *argv[])
 	}
 
 	/* CHILD */
+	close(exec_pipe[0]);
+	exec_failed_fd = exec_pipe[1];
 	/* The shell starts with an empty signal mask, as it did before */
 	if (set_signal_handles())
 		goto err_close_pam;
@@ -1585,6 +1618,10 @@ err_close_pam_session:
 			pam_strerror(pam_handle, pam_status));
 #endif
 err_close_pam:
+	/* In the child: have the parent audit that the role change failed. */
+	if (exec_failed_fd >= 0 &&
+	    write(exec_failed_fd, &exec_failed, sizeof(exec_failed)) < 0)
+		fprintf(stderr, _("Failed to report failure to parent\n"));
 #ifdef USE_PAM
 	rc = pam_end(pam_handle, pam_status);
 	if (rc != PAM_SUCCESS)

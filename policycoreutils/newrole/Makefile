@@ -108,8 +108,23 @@ TTY_RESTORE_CFLAGS = $(filter-out -DUSE_PAM -DUSE_AUDIT -DAUDIT_LOG_PRIV -DNAMES
 tests/test_tty_restore: tests/test_tty_restore.c newrole.c
 	$(CC) $(CPPFLAGS) $(TTY_RESTORE_CFLAGS) $(LDFLAGS) -o $@ $< $(LIBSELINUX_LDLIBS)
 
+# This one runs main() too, as AUDIT_LOG_PRIV=y builds it without PAM,
+# with the audit, capability and password calls replaced.
+CAPNGH ?= $(shell test -f $(INCLUDEDIR)/cap-ng.h && echo y)
+EXEC_AUDIT_CFLAGS = $(filter-out -DUSE_PAM -DNAMESPACE_PRIV,$(CFLAGS)) -DUSE_AUDIT -DAUDIT_LOG_PRIV
+EXEC_AUDIT_WRAPS = is_selinux_enabled security_getenforce getprevcon security_check_context setexeccon
+EXEC_AUDIT_WRAPS += audit_getloginuid audit_open audit_log_user_message
+EXEC_AUDIT_WRAPS += capng_setpid capng_clear capng_update capng_apply
+EXEC_AUDIT_WRAPS += getpwuid getusershell endusershell getspnam getpass crypt
+COMMA := ,
+tests/test_exec_audit: tests/test_exec_audit.c newrole.c
+	$(CC) $(CPPFLAGS) $(EXEC_AUDIT_CFLAGS) $(LDFLAGS) -o $@ $< $(addprefix -Wl$(COMMA)--wrap=,$(EXEC_AUDIT_WRAPS)) $(LIBSELINUX_LDLIBS)
+
 TESTS = tests/test_tty_label tests/test_tty_access tests/test_tty_restore
 TESTS += tests/test_tty_class tests/test_relabel_tty
+ifeq ($(AUDITH)$(CAPNGH),yy)
+	TESTS += tests/test_exec_audit
+endif
 ifeq ($(AUDIT_LOG_PRIV),y)
 	TESTS += tests/test_audit_context
 	TESTS += tests/test_securetty_audit
@@ -122,7 +137,7 @@ clean:
 	rm -f newrole *.o tests/test_tty_label tests/test_audit_context \
 		tests/test_tty_access tests/test_securetty_audit \
 		tests/test_tty_restore tests/test_tty_class \
-		tests/test_relabel_tty
+		tests/test_relabel_tty tests/test_exec_audit
 
 relabel: install
 	/sbin/restorecon $(DESTDIR)$(BINDIR)/newrole
