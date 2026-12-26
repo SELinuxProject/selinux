@@ -59,6 +59,17 @@ class ChangeDefaultPolicyTests(unittest.TestCase):
             self.change("refpolicy-arch")
         self.assertEqual(self.config.read_text(), CONFIG % "targeted")
 
+    def test_name_with_a_dot_first(self):
+        "Verify that a directory is not taken for a policy by its name alone"
+        os.mkdir(self.root + ".hidden")
+        os.mkdir(self.root + "...")
+        for name in [".", "..", "...", ".hidden"]:
+            with self.subTest(name=name):
+                self.assertTrue(os.path.isdir(self.root + name))
+                with self.assertRaisesRegex(ValueError, "Invalid policy name"):
+                    self.change(name)
+                self.assertEqual(self.config.read_text(), CONFIG % "targeted")
+
     def test_invalid_name(self):
         for name in ["", "a/b", "a\n", "a\nSELINUX=disabled", "a b", "a;b",
                      "$(a)"]:
