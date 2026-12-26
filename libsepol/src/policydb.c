@@ -2308,13 +2308,18 @@ int policydb_filetrans_insert(policydb_t *p, uint32_t stype, uint32_t ttype,
 			      uint32_t *present_otype)
 {
 	filename_trans_key_t *ft, key;
-	filename_trans_datum_t *datum, *last;
+	filename_trans_datum_t *datum, *last, *match;
 
 	key.ttype = ttype;
 	key.tclass = tclass;
 	key.name = (char *)name;
 
+	/*
+	 * Walk the whole list: stype may already be present in a datum
+	 * that comes after the one for otype.
+	 */
 	last = NULL;
+	match = NULL;
 	datum = hashtab_search(p->filename_trans, (hashtab_key_t)&key);
 	while (datum) {
 		if (ebitmap_get_bit(&datum->stypes, stype - 1)) {
@@ -2323,10 +2328,11 @@ int policydb_filetrans_insert(policydb_t *p, uint32_t stype, uint32_t ttype,
 			return SEPOL_EEXIST;
 		}
 		if (datum->otype == otype)
-			break;
+			match = datum;
 		last = datum;
 		datum = datum->next;
 	}
+	datum = match;
 	if (!datum) {
 		datum = malloc(sizeof(*datum));
 		if (!datum)
