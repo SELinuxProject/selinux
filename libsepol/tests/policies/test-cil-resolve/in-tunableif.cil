@@ -1,0 +1,91 @@
+;; A tunableif in an in-statement has to look up its tunables in the namespace
+;; of the container of the in-statement, like the same tunableif written in the
+;; container and like all the other names in the in-statement.
+;;
+;; Each type below gets (file (read)) on data_t if its tunableif uses the
+;; expected tunable and (file (read write)) if it uses another one.
+
+(class file (read write))
+(classorder (file))
+(sid kernel)
+(sidorder (kernel))
+(category c0)
+(categoryorder (c0))
+(sensitivity s0)
+(sensitivityorder (s0))
+(sensitivitycategory s0 (c0))
+(user u)
+(role r)
+(userrole u r)
+(userlevel u (s0))
+(userrange u ((s0) (s0)))
+(type kernel_t)
+(roletype r kernel_t)
+(sidcontext kernel (u r kernel_t ((s0) (s0))))
+(type data_t)
+(allow kernel_t data_t (file (read)))
+
+(tunable hardened false)
+(tunable global true)
+
+(block app
+	(tunable hardened true)
+	(type inplace_t)
+	(type before_t)
+	(type after_t)
+	(type optional_t)
+	(type global_t)
+	(type other_t)
+	(type kept_t)
+
+	(block sub
+		(type nested_t))
+
+	(tunableif hardened
+		(true (allow inplace_t data_t (file (read))))
+		(false (allow inplace_t data_t (file (read write))))))
+
+(in app
+	(tunableif hardened
+		(true (allow before_t data_t (file (read))))
+		(false (allow before_t data_t (file (read write))))))
+
+(in after app
+	(tunableif hardened
+		(true (allow after_t data_t (file (read))))
+		(false (allow after_t data_t (file (read write))))))
+
+(in app
+	(optional in_optional
+		(tunableif hardened
+			(true (allow optional_t data_t (file (read))))
+			(false (allow optional_t data_t (file (read write)))))))
+
+;; The tunable is declared in the parent of the container.
+(in app.sub
+	(tunableif hardened
+		(true (allow nested_t data_t (file (read))))
+		(false (allow nested_t data_t (file (read write))))))
+
+;; The tunable is only declared in the global namespace.
+(in app
+	(tunableif global
+		(true (allow global_t data_t (file (read))))
+		(false (allow global_t data_t (file (read write))))))
+
+;; The tunables of the block that the in-statement is written in are not used.
+(block other
+	(tunable global false)
+
+	(in .app
+		(tunableif global
+			(true (allow other_t data_t (file (read))))
+			(false (allow other_t data_t (file (read write)))))))
+
+;; An unknown tunable only disables the optional that it is used in.
+(in app
+	(optional in_disabled
+		(type disabled_t)
+		(tunableif unknown
+			(true (allow disabled_t data_t (file (read))))))
+	(allow kept_t data_t (file (read))))
