@@ -48,3 +48,4 @@ test-genhomedircon-default-root
 /test-hll-filter
 /test-genhomedircon-fcontext-pcre
 /test-genhomedircon-mapped-homes
+/test-genhomedircon-shell

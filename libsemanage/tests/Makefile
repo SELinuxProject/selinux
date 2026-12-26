@@ -72,6 +72,7 @@ clean distclean:
 	rm -f test-hll-filter
 	rm -f test-genhomedircon-fcontext-pcre
 	rm -f test-genhomedircon-mapped-homes
+	rm -f test-genhomedircon-shell
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid
 	./$(EXECUTABLE)
@@ -123,6 +124,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-hll-filter
 	./test-genhomedircon-fcontext-pcre
 	./test-genhomedircon-mapped-homes
+	./test-genhomedircon-shell
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -315,6 +317,11 @@ MAPPED_HOMES_WRAPS = semanage_seuser_list semanage_user_list semanage_user_query
 test: test-genhomedircon-mapped-homes
 test-genhomedircon-mapped-homes: regression/test_genhomedircon_mapped_homes.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(MAPPED_HOMES_WRAPS)) $(LDLIBS)
+
+SHELL_WRAPS = semanage_findval semanage_findval_last getpwent setpwent endpwent fopen stat semanage_fcontext_iterate
+test: test-genhomedircon-shell
+test-genhomedircon-shell: regression/test_genhomedircon_shell.c ../src/genhomedircon.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(SHELL_WRAPS)) $(LDLIBS)
 
 test: test-genhomedircon-fcontext-pcre
 test-genhomedircon-fcontext-pcre: regression/test_genhomedircon_fcontext_pcre.c ../src/genhomedircon.c ../src/libsemanage.a

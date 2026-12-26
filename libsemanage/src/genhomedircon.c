@@ -50,6 +50,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <paths.h>
 #include <pwd.h>
 #include <errno.h>
 #include <unistd.h>
@@ -941,7 +942,10 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 			break;
 		if (pwbuf->pw_uid < minuid || pwbuf->pw_uid > maxuid)
 			continue;
-		if (!semanage_list_find(shells, pwbuf->pw_shell))
+		/* passwd(5): an empty shell field means /bin/sh */
+		if (!semanage_list_find(shells, pwbuf->pw_shell[0] ?
+							pwbuf->pw_shell :
+							_PATH_BSHELL))
 			continue;
 		normalize_homedir(pwbuf->pw_dir);
 		if (pwbuf->pw_dir[0] != '/' || !is_fc_safe(pwbuf->pw_dir)) {
