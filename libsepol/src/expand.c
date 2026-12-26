@@ -2045,7 +2045,14 @@ static int expand_terule_helper(sepol_handle_t *handle, policydb_t *p,
 			conflict = 1;
 		} else {
 			node = avtab_search_node(&p->te_cond_avtab, &avkey);
-			if (node && node->parse_context != other) {
+			/* a rule in the other branch of the same conditional
+			 * is no conflict, but it must not hide the remaining
+			 * rules for this key */
+			while (node && node->parse_context == other) {
+				node = avtab_search_node_next(node,
+							      avkey.specified);
+			}
+			if (node) {
 				conflict = 2;
 			}
 		}
