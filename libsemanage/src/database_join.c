@@ -34,6 +34,33 @@ struct dbase_join {
 	const record_join_table_t *rjtable;
 };
 
+/* A child dbase may list several records with the same key: a file
+ * dbase does so when its file repeats the key. The merge in
+ * dbase_join_cache() pairs at most one record of each child per key
+ * and would join any further one with nothing, as if the other child
+ * had no record for that key. Keep only the first record of each key,
+ * which is the one the child itself finds for that key.
+ * Returns the new record count. */
+static unsigned int dbase_join_unique(const record_table_t *rtable,
+				      record_t **records, unsigned int rcount)
+{
+	unsigned int i, j, ucount = 0;
+
+	for (i = 0; i < rcount; i++) {
+		for (j = 0; j < ucount; j++) {
+			if (!rtable->compare2(records[j], records[i]))
+				break;
+		}
+
+		if (j < ucount)
+			rtable->free(records[i]);
+		else
+			records[ucount++] = records[i];
+	}
+
+	return ucount;
+}
+
 static int dbase_join_cache(semanage_handle_t *handle, dbase_join_t *dbase)
 {
 	/* Extract all the object tables information */
@@ -81,6 +108,10 @@ static int dbase_join_cache(semanage_handle_t *handle, dbase_join_t *dbase)
 		goto err;
 	if (dtable2->list(handle, dbase2, &records2, &rcount2) < 0)
 		goto err;
+
+	/* The merge needs each key at most once per child */
+	rcount1 = dbase_join_unique(rtable1, records1, rcount1);
+	rcount2 = dbase_join_unique(rtable2, records2, rcount2);
 
 	/* Sort for quicker merge later */
 	if (rcount1 > 1) {
