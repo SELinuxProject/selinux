@@ -2027,6 +2027,156 @@ cleanup:
 	return status;
 }
 
+/* Where the vendor keeps the files of a store, see selinux_config(5): the
+ * policy loader looks there as well, and nothing there is changed here.
+ */
+#define SEMANAGE_VENDOR_SELINUX "/usr/lib/selinux/"
+
+/* The policy loader goes down from the highest version that it can load,
+ * and looks for policy.<version> in /etc/selinux/<store>/policy and then
+ * in the directory of the vendor.  A policy of the vendor with a higher
+ * version than the one that the commit installs is therefore the one that
+ * would be loaded, now and at every boot, and it cannot be taken out of
+ * the way like one of ours.  Returns 0 if there is none, -1 if there is
+ * one or if that could not be found out.
+ */
+static int semanage_check_vendor_policies(semanage_handle_t *sh)
+{
+	const char *dst =
+		semanage_final_path(SEMANAGE_FINAL_SELINUX, SEMANAGE_KERNEL);
+	const char *toplevel = semanage_final_path(SEMANAGE_FINAL_SELINUX,
+						   SEMANAGE_FINAL_TOPLEVEL);
+	const char *root = semanage_root();
+	const char *name, *vers, *store;
+	size_t prefix_len;
+	unsigned long installed, value;
+	long loadable;
+	char fn[PATH_MAX];
+	struct dirent *entry;
+	DIR *dir;
+	char *end;
+	int ret, status = 0;
+
+	name = strrchr(dst, '/');
+	vers = name ? strrchr(name, '.') : NULL;
+	if (!vers || !isdigit((unsigned char)vers[1]) ||
+	    strlen(toplevel) < strlen(root) + strlen(selinux_path()) ||
+	    strncmp(dst, toplevel, strlen(toplevel)) != 0) {
+		ERR(sh, "Unable to compose the final paths.");
+		return -1;
+	}
+	name++;
+	vers++;
+	prefix_len = vers - name;
+	installed = strtoul(vers, NULL, 10);
+	store = toplevel + strlen(root) + strlen(selinux_path());
+
+	/* the directory of dst, below the directory of the vendor */
+	ret = snprintf(fn, sizeof(fn), "%s" SEMANAGE_VENDOR_SELINUX "%s%.*s",
+		       root, store, (int)(name - 1 - dst - strlen(toplevel)),
+		       dst + strlen(toplevel));
+	if (ret < 0 || (size_t)ret >= sizeof(fn)) {
+		ERR(sh, "Unable to compose the final paths.");
+		return -1;
+	}
+
+	/* as selinux_mkload_policy() has it */
+	loadable = sepol_policy_kern_vers_max();
+	if (security_policyvers() > loadable)
+		loadable = security_policyvers();
+
+	dir = opendir(fn);
+	if (dir == NULL) {
+		if (errno == ENOENT || errno == ENOTDIR)
+			return 0;
+		ERR(sh, "Could not open directory %s.", fn);
+		return -1;
+	}
+	for (;;) {
+		errno = 0;
+		entry = readdir(dir);
+		if (entry == NULL) {
+			if (errno != 0) {
+				ERR(sh, "Could not read directory %s.", fn);
+				status = -1;
+			}
+			break;
+		}
+		if (strncmp(entry->d_name, name, prefix_len) != 0)
+			continue;
+		vers = entry->d_name + prefix_len;
+		if (!isdigit((unsigned char)*vers))
+			continue;
+		errno = 0;
+		value = strtoul(vers, &end, 10);
+		if (errno != 0 || *end != '\0')
+			continue;
+		if (value > installed && value <= (unsigned long)loadable) {
+			ERR(sh,
+			    "%s/%s would be loaded in place of the policy of version %lu that is to be installed. Set policy-version to %lu or higher in semanage.conf.",
+			    fn, entry->d_name, installed, value);
+			status = -1;
+			break;
+		}
+	}
+	closedir(dir);
+	return status;
+}
+
+/* The installed kernel policy is <policy directory>/<name>.<version>.  Copy
+ * the directory to @dir, and set @name to the name, @prefix_len to its
+ * length up to the version and @installed to the version.  The paths are
+ * set up once per process, so this is the name that is installed and not
+ * the policy-version of this handle.  Returns 0 on success, -1 on error.
+ */
+static int semanage_kernel_policy_name(semanage_handle_t *sh, char *dir,
+				       size_t size, const char **name,
+				       size_t *prefix_len,
+				       unsigned long *installed)
+{
+	const char *dst =
+		semanage_final_path(SEMANAGE_FINAL_SELINUX, SEMANAGE_KERNEL);
+	const char *slash = strrchr(dst, '/');
+	const char *vers = slash ? strrchr(slash, '.') : NULL;
+
+	if (!vers || !isdigit((unsigned char)vers[1]) || slash == dst ||
+	    (size_t)(slash - dst) >= size) {
+		ERR(sh, "Unable to compose the final paths.");
+		return -1;
+	}
+	memcpy(dir, dst, slash - dst);
+	dir[slash - dst] = '\0';
+	*name = slash + 1;
+	*prefix_len = vers + 1 - *name;
+	*installed = strtoul(vers + 1, NULL, 10);
+	return 0;
+}
+
+/* Tell whether @entry is the name of a kernel policy as the policy loader
+ * composes it, <name>.<version> with the version as a plain number, and set
+ * @value to the version.
+ */
+static bool semanage_is_kernel_policy(const char *entry, const char *name,
+				      size_t prefix_len, unsigned long *value)
+{
+	char number[32];
+	char *end;
+
+	if (strncmp(entry, name, prefix_len) != 0 ||
+	    !isdigit((unsigned char)entry[prefix_len]))
+		return false;
+	errno = 0;
+	*value = strtoul(entry + prefix_len, &end, 10);
+	if (errno != 0 || *end != '\0')
+		return false;
+	snprintf(number, sizeof(number), "%lu", *value);
+	return !strcmp(entry + prefix_len, number);
+}
+
+struct semanage_prev;
+static int semanage_remove_higher_policies(semanage_handle_t *sh,
+					   const struct semanage_prev *prev);
+
 /* Load the installed policy, unless the store is not the one that the
  * system uses.  Return 0 on success, -1 on error.
  */
@@ -2085,10 +2235,13 @@ static int semanage_scan_final_tmp(semanage_handle_t *sh, bool *exists)
 }
 
 /* Load the contexts of the final tmp into the final selinux directory.
- * @exists tells which files to load, see semanage_scan_final_tmp().
+ * @exists tells which files to load, see semanage_scan_final_tmp().  The
+ * kernel policies with a higher version than the one that is installed,
+ * which @prev names, are taken out of the way before the policy is loaded.
  * Return 0 on success, -3 on error.
  */
-static int semanage_install_final_tmp(semanage_handle_t *sh, const bool *exists)
+static int semanage_install_final_tmp(semanage_handle_t *sh, const bool *exists,
+				      const struct semanage_prev *prev)
 {
 	int status = -3;
 	int ret = 0;
@@ -2132,6 +2285,16 @@ static int semanage_install_final_tmp(semanage_handle_t *sh, const bool *exists)
 		}
 	}
 
+	/* A kernel policy with a higher version than the one installed
+	 * above is what the policy is loaded from as long as it is there.
+	 * Take those out of the way before the policy is loaded: they are
+	 * kept with the other files of before, see semanage_save_final().
+	 */
+	if (semanage_remove_higher_policies(sh, prev) < 0) {
+		status = -1;
+		goto cleanup;
+	}
+
 	if (sh->do_reload && semanage_load_final(sh) != 0)
 		goto cleanup;
 
@@ -2148,6 +2311,11 @@ cleanup:
  * and label, and a symbolic link is one again.  A file that the commit does
  * not install is not touched, and nothing is kept for it.
  *
+ * The policy loader takes the kernel policy with the highest version that
+ * it finds.  The ones with a higher version than the policy that the commit
+ * installs are kept in the same way, and the install removes them where
+ * they were: see semanage_find_higher_policies().
+ *
  * The record names the files that are kept and those that were not there,
  * and has the commit number of the store that they belong to and the one
  * that the store gets with the commit.  It is written last and by a rename,
@@ -2158,6 +2326,7 @@ cleanup:
  */
 #define SEMANAGE_FINAL_PREV "/.semanage-prev"
 #define SEMANAGE_FINAL_PREV_RECORD "/record"
+#define SEMANAGE_FINAL_PREV_HIGHER 64
 
 enum semanage_prev_file {
 	PREV_UNTOUCHED = 0, /* not a file that the commit installs */
@@ -2169,7 +2338,33 @@ struct semanage_prev {
 	int old; /* commit number of the store that the kept files are of */
 	int new; /* commit number of the store that replaces it */
 	enum semanage_prev_file file[SEMANAGE_FINAL_PATH_NUM];
+	/* the versions of the kernel policies with a higher version than the
+	 * one that the commit installs, which are kept as well */
+	unsigned long higher[SEMANAGE_FINAL_PREV_HIGHER];
+	unsigned int num_higher;
 };
+
+/* Compose in @suffix what the installed kernel policy of version @vers has
+ * after the directory of the installed files.  Return 0 on success, -1 on
+ * error.
+ */
+static int semanage_higher_suffix(semanage_handle_t *sh, unsigned long vers,
+				  char *suffix, size_t size)
+{
+	const char *kernel = semanage_final_suffix[SEMANAGE_KERNEL];
+	const char *dot = strrchr(kernel, '.');
+	int ret;
+
+	ret = dot ? snprintf(suffix, size, "%.*s%lu", (int)(dot + 1 - kernel),
+			     kernel, vers) :
+		    -1;
+	if (ret < 0 || (size_t)ret >= size) {
+		errno = ENAMETOOLONG;
+		ERR(sh, "Unable to compose the final paths.");
+		return -1;
+	}
+	return 0;
+}
 
 /* Compose the name of @name in the directory of the kept files.  Return 0
  * on success, -1 if it does not fit.
@@ -2199,10 +2394,14 @@ static int semanage_prev_read(semanage_handle_t *sh, struct semanage_prev *prev)
 	char path[PATH_MAX];
 	char *line = NULL;
 	const char *name;
+	const char *kernel = semanage_final_suffix[SEMANAGE_KERNEL];
+	const char *dot = strrchr(kernel, '.');
 	size_t size = 0;
 	ssize_t len;
 	FILE *fp;
 	int i, n, status = -1;
+	unsigned int j;
+	unsigned long vers;
 	bool end = false;
 	enum semanage_prev_file what;
 
@@ -2235,6 +2434,22 @@ static int semanage_prev_read(semanage_handle_t *sh, struct semanage_prev *prev)
 		}
 		if (!strcmp(line, "end")) {
 			end = true;
+			continue;
+		}
+		if (!strncmp(line, "higher ", 7)) {
+			/* a kernel policy, with a higher version than the
+			 * installed one and named once */
+			name = line + 7;
+			if (!dot || strncmp(name, kernel, dot + 1 - kernel) ||
+			    !semanage_is_kernel_policy(
+				    name, kernel, dot + 1 - kernel, &vers) ||
+			    vers <= strtoul(dot + 1, NULL, 10) ||
+			    prev->num_higher == SEMANAGE_FINAL_PREV_HIGHER)
+				goto invalid;
+			for (j = 0; j < prev->num_higher; j++)
+				if (prev->higher[j] == vers)
+					goto invalid;
+			prev->higher[prev->num_higher++] = vers;
 			continue;
 		}
 		if (!strncmp(line, "kept ", 5)) {
@@ -2281,6 +2496,7 @@ static int semanage_prev_write(semanage_handle_t *sh,
 	char tmp[PATH_MAX];
 	FILE *fp;
 	int i, fd;
+	unsigned int j;
 
 	if (semanage_prev_path(sh, SEMANAGE_FINAL_PREV_RECORD, path,
 			       sizeof(path)) < 0 ||
@@ -2303,13 +2519,25 @@ static int semanage_prev_write(semanage_handle_t *sh,
 				prev->file[i] == PREV_KEPT ? "kept" : "absent",
 				semanage_final_suffix[i]);
 	}
+	for (j = 0; j < prev->num_higher; j++) {
+		/* path stands for the name: it is not written to yet */
+		if (semanage_higher_suffix(sh, prev->higher[j], path,
+					   sizeof(path)) < 0) {
+			fclose(fp);
+			return -1;
+		}
+		fprintf(fp, "higher %s\n", path);
+	}
 	fprintf(fp, "end\n");
 	if (fflush(fp) != 0 || ferror(fp) || fsync(fd) < 0) {
 		ERR(sh, "Could not write %s.", tmp);
 		fclose(fp);
 		return -1;
 	}
-	if (fclose(fp) != 0 || rename(tmp, path) < 0) {
+	if (fclose(fp) != 0 ||
+	    semanage_prev_path(sh, SEMANAGE_FINAL_PREV_RECORD, path,
+			       sizeof(path)) < 0 ||
+	    rename(tmp, path) < 0) {
 		ERR(sh, "Could not write %s.", path);
 		return -1;
 	}
@@ -2341,7 +2569,10 @@ static int semanage_forget_final(semanage_handle_t *sh)
 {
 	char top[PATH_MAX];
 	char path[PATH_MAX];
-	char *dir;
+	char *dir, *name;
+	unsigned long value;
+	struct dirent *entry;
+	DIR *kept;
 	int i;
 
 	/* the record goes first: the rest is nothing without it */
@@ -2352,6 +2583,24 @@ static int semanage_forget_final(semanage_handle_t *sh)
 			       sizeof(path)) < 0)
 		return -1;
 	(void)unlink(path);
+
+	/* The kernel policies with a higher version were named by the
+	 * record: whatever has the name of a kernel policy where they are
+	 * kept. */
+	if (semanage_prev_path(sh, semanage_final_suffix[SEMANAGE_KERNEL], path,
+			       sizeof(path)) < 0)
+		return -1;
+	name = strrchr(path, '/');
+	*name++ = '\0';
+	kept = strrchr(name, '.') ? opendir(path) : NULL;
+	while (kept && (entry = readdir(kept)) != NULL) {
+		if (semanage_is_kernel_policy(entry->d_name, name,
+					      strrchr(name, '.') + 1 - name,
+					      &value))
+			(void)unlinkat(dirfd(kept), entry->d_name, 0);
+	}
+	if (kept)
+		closedir(kept);
 
 	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
 		if (semanage_prev_path(sh, semanage_final_suffix[i], path,
@@ -2372,26 +2621,175 @@ static int semanage_forget_final(semanage_handle_t *sh)
 	return 0;
 }
 
+/* The policy loader takes the highest version of the kernel policy that it
+ * finds in the policy directory.  A file there with a higher version than
+ * the policy that the commit installs is left from commits made before
+ * policy-version was lowered, and would be loaded instead of that policy.
+ * Note in @prev the versions of these files, which the commit keeps like
+ * the files that it replaces and then removes from the policy directory,
+ * see semanage_remove_higher_policies().  Lower versions and other names
+ * are left alone, and so is what is neither a file nor a symbolic link.
+ * No file is noted if the policy to install does not have the version of
+ * the name that it is installed under: the file with the higher version
+ * may then be the one that can be loaded.
+ *
+ * Returns 0 on success.  Returns -1 if the version of the policy to install
+ * could not be read, or if the directory could not be read to its end: not
+ * telling is not a reason to leave such a file in the way.
+ */
+static int semanage_find_higher_policies(semanage_handle_t *sh,
+					 const bool *exists,
+					 struct semanage_prev *prev)
+{
+	const char *src =
+		semanage_final_path(SEMANAGE_FINAL_TMP, SEMANAGE_KERNEL);
+	char policy_dir[PATH_MAX];
+	const char *name;
+	size_t prefix_len;
+	unsigned long installed, value;
+	unsigned int image;
+	struct dirent *entry;
+	struct stat sb;
+	DIR *dir;
+	int status = -1;
+
+	prev->num_higher = 0;
+	if (!exists[SEMANAGE_KERNEL])
+		return 0;
+	if (semanage_kernel_policy_name(sh, policy_dir, sizeof(policy_dir),
+					&name, &prefix_len, &installed) < 0)
+		return -1;
+	if (semanage_policy_file_version(src, &image) != 0) {
+		ERR(sh, "Could not read the policy version of %s.", src);
+		return -1;
+	}
+	if (image != installed)
+		return 0;
+
+	dir = opendir(policy_dir);
+	if (dir == NULL) {
+		/* the first policy of the store */
+		if (errno == ENOENT)
+			return 0;
+		ERR(sh, "Could not open directory %s.", policy_dir);
+		return -1;
+	}
+	for (;;) {
+		/* the end of the directory or an error */
+		errno = 0;
+		entry = readdir(dir);
+		if (entry == NULL) {
+			if (errno == 0)
+				status = 0;
+			else
+				ERR(sh, "Could not read directory %s.",
+				    policy_dir);
+			break;
+		}
+		if (!semanage_is_kernel_policy(entry->d_name, name, prefix_len,
+					       &value) ||
+		    value <= installed)
+			continue;
+		if (fstatat(dirfd(dir), entry->d_name, &sb,
+			    AT_SYMLINK_NOFOLLOW) < 0) {
+			ERR(sh, "Could not stat %s/%s.", policy_dir,
+			    entry->d_name);
+			break;
+		}
+		if (!S_ISREG(sb.st_mode) && !S_ISLNK(sb.st_mode))
+			continue;
+		if (prev->num_higher == SEMANAGE_FINAL_PREV_HIGHER) {
+			errno = EMFILE;
+			ERR(sh,
+			    "Too many kernel policies with a higher version than %lu in %s.",
+			    installed, policy_dir);
+			break;
+		}
+		prev->higher[prev->num_higher++] = value;
+	}
+	closedir(dir);
+	return status;
+}
+
+/* Remove the kernel policies with a higher version that @prev names from
+ * the policy directory.  They are kept, see semanage_save_final(), and are
+ * put back with the other files if the commit fails.  Returns 0 on success,
+ * -1 on error.
+ */
+static int semanage_remove_higher_policies(semanage_handle_t *sh,
+					   const struct semanage_prev *prev)
+{
+	const char *toplevel = semanage_final_path(SEMANAGE_FINAL_SELINUX,
+						   SEMANAGE_FINAL_TOPLEVEL);
+	char suffix[PATH_MAX];
+	char path[PATH_MAX];
+	unsigned int j;
+	int n;
+
+	for (j = 0; j < prev->num_higher; j++) {
+		if (semanage_higher_suffix(sh, prev->higher[j], suffix,
+					   sizeof(suffix)) < 0)
+			return -1;
+		n = snprintf(path, sizeof(path), "%s%s", toplevel, suffix);
+		if (n < 0 || (size_t)n >= sizeof(path)) {
+			errno = ENAMETOOLONG;
+			ERR(sh, "Unable to compose the final paths.");
+			return -1;
+		}
+		if (unlink(path) < 0 && errno != ENOENT) {
+			ERR(sh, "Could not remove %s.", path);
+			return -1;
+		}
+	}
+	return 0;
+}
+
+/* Keep the installed file @dst as @suffix in the directory of the kept
+ * files: the file itself, not what a symbolic link leads to.  Return 0 on
+ * success, -1 on error.
+ */
+static int semanage_keep_final(semanage_handle_t *sh, const char *dst,
+			       const char *suffix)
+{
+	char path[PATH_MAX];
+	char fn[PATH_MAX];
+
+	if (semanage_prev_path(sh, suffix, path, sizeof(path)) < 0)
+		return -1;
+	strcpy(fn, path);
+	if (semanage_mkpath(sh, dirname(fn)) < 0)
+		return -1;
+	if (linkat(AT_FDCWD, dst, AT_FDCWD, path, 0) < 0) {
+		ERR(sh, "Could not keep %s as %s.", dst, path);
+		return -1;
+	}
+	return 0;
+}
+
 /* Keep the installed version of every file that the commit installs, to
  * undo an install that fails: a link to the file, or a note that there is
- * none.  @exists tells which files the commit has, see
- * semanage_scan_final_tmp().  @old is the commit number of the store before this commit, and
- * @new the one that the store gets with it.  Return 0 on success, -1 on
- * error.
+ * none.  The kernel policies with a higher version than the one that the
+ * commit installs are kept as well, as the install removes them.  @exists
+ * tells which files the commit has, see semanage_scan_final_tmp().  @old is
+ * the commit number of the store before this commit, and @new the one that
+ * the store gets with it.  What is kept is noted in @prev, and in the
+ * record before anything is changed.  Return 0 on success, -1 on error.
  */
 static int semanage_save_final(semanage_handle_t *sh, const bool *exists,
-			       int old, int new)
+			       int old, int new, struct semanage_prev *prev)
 {
-	struct semanage_prev prev;
+	const char *toplevel = semanage_final_path(SEMANAGE_FINAL_SELINUX,
+						   SEMANAGE_FINAL_TOPLEVEL);
 	const char *dst;
 	struct stat sb;
 	char path[PATH_MAX];
-	char fn[PATH_MAX];
-	int i;
+	char suffix[PATH_MAX];
+	unsigned int j;
+	int i, n;
 
 	/* semanage_recover_final() has put back what a commit had left when
 	 * the transaction began, or the transaction did not begin */
-	switch (semanage_prev_read(sh, &prev)) {
+	switch (semanage_prev_read(sh, prev)) {
 	case 0:
 		break;
 	case 1:
@@ -2405,9 +2803,11 @@ static int semanage_save_final(semanage_handle_t *sh, const bool *exists,
 	if (semanage_forget_final(sh) < 0)
 		return -1;
 
-	memset(&prev, 0, sizeof(prev));
-	prev.old = old;
-	prev.new = new;
+	memset(prev, 0, sizeof(*prev));
+	prev->old = old;
+	prev->new = new;
+	if (semanage_find_higher_policies(sh, exists, prev) < 0)
+		return -1;
 	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
 		dst = semanage_final_path(SEMANAGE_FINAL_SELINUX, i);
 
@@ -2421,26 +2821,30 @@ static int semanage_save_final(semanage_handle_t *sh, const bool *exists,
 				ERR(sh, "Could not stat %s.", dst);
 				goto err;
 			}
-			prev.file[i] = PREV_ABSENT;
+			prev->file[i] = PREV_ABSENT;
 			continue;
 		}
-		if (semanage_prev_path(sh, semanage_final_suffix[i], path,
-				       sizeof(path)) < 0)
+		if (semanage_keep_final(sh, dst, semanage_final_suffix[i]) < 0)
 			goto err;
-		strcpy(fn, path);
-		if (semanage_mkpath(sh, dirname(fn)) < 0)
+		prev->file[i] = PREV_KEPT;
+	}
+	for (j = 0; j < prev->num_higher; j++) {
+		if (semanage_higher_suffix(sh, prev->higher[j], suffix,
+					   sizeof(suffix)) < 0)
 			goto err;
-		/* the file itself, not what a symbolic link leads to */
-		if (linkat(AT_FDCWD, dst, AT_FDCWD, path, 0) < 0) {
-			ERR(sh, "Could not keep %s as %s.", dst, path);
+		n = snprintf(path, sizeof(path), "%s%s", toplevel, suffix);
+		if (n < 0 || (size_t)n >= sizeof(path)) {
+			errno = ENAMETOOLONG;
+			ERR(sh, "Unable to compose the final paths.");
 			goto err;
 		}
-		prev.file[i] = PREV_KEPT;
+		if (semanage_keep_final(sh, path, suffix) < 0)
+			goto err;
 	}
 
 	/* the files count from here on */
 	if (semanage_prev_path(sh, "", path, sizeof(path)) < 0 ||
-	    semanage_mkpath(sh, path) < 0 || semanage_prev_write(sh, &prev) < 0)
+	    semanage_mkpath(sh, path) < 0 || semanage_prev_write(sh, prev) < 0)
 		goto err;
 	return 0;
 
@@ -2449,88 +2853,130 @@ err:
 	return -1;
 }
 
+/* Tell whether what is kept as @suffix can be put back: a file or a
+ * symbolic link, as it was kept.
+ */
+static bool semanage_kept_final(semanage_handle_t *sh, const char *suffix)
+{
+	char path[PATH_MAX];
+	struct stat kept;
+
+	if (semanage_prev_path(sh, suffix, path, sizeof(path)) < 0)
+		return false;
+	if (lstat(path, &kept) < 0 ||
+	    (!S_ISREG(kept.st_mode) && !S_ISLNK(kept.st_mode))) {
+		ERR(sh,
+		    "%s is not the file that was installed before the commit that failed.",
+		    path);
+		return false;
+	}
+	return true;
+}
+
+/* Give the file that is kept as @suffix its place among the installed files
+ * again.  Return 0 on success, -1 on error.
+ */
+static int semanage_put_back_final(semanage_handle_t *sh, const char *suffix)
+{
+	char dst[PATH_MAX];
+	char path[PATH_MAX];
+	char tmp[PATH_MAX];
+	struct stat kept, sb;
+	int n, m;
+
+	n = snprintf(dst, sizeof(dst), "%s%s",
+		     semanage_final_path(SEMANAGE_FINAL_SELINUX,
+					 SEMANAGE_FINAL_TOPLEVEL),
+		     suffix);
+	m = snprintf(tmp, sizeof(tmp), "%s~prev", dst);
+	if (n < 0 || (size_t)n >= sizeof(dst) || m < 0 ||
+	    (size_t)m >= sizeof(tmp) ||
+	    semanage_prev_path(sh, suffix, path, sizeof(path)) < 0 ||
+	    lstat(path, &kept) < 0) {
+		ERR(sh, "Could not put %s back.", dst);
+		return -1;
+	}
+	/* the commit did not get as far as this file */
+	if (lstat(dst, &sb) == 0 && sb.st_dev == kept.st_dev &&
+	    sb.st_ino == kept.st_ino)
+		return 0;
+	/* By another link to the kept file, which stays where it is until
+	 * all files are back: this can be done again. */
+	if ((unlink(tmp) < 0 && errno != ENOENT) ||
+	    linkat(AT_FDCWD, path, AT_FDCWD, tmp, 0) < 0) {
+		ERR(sh, "Could not put %s back as %s.", path, dst);
+		return -1;
+	}
+	if (rename(tmp, dst) < 0) {
+		ERR(sh, "Could not put %s back as %s.", path, dst);
+		(void)unlink(tmp);
+		return -1;
+	}
+	return 0;
+}
+
 /* Put back the installed files that semanage_save_final() has kept for a
  * commit that failed, and remove those that the commit has added, when the
  * active store is the one of before the commit again.  A file that the
- * commit did not install is left alone.  The policy is loaded if it is one
- * of these files and if every file is the one of before: a handle that
- * does not load the policy puts the files back without it, which is all
- * that a commit of its own does.
+ * commit did not install is left alone.  The kernel policies with a higher
+ * version that the commit has removed are put back as well.  The policy is
+ * loaded if it is one of these files and if every file is the one of
+ * before: a handle that does not load the policy puts the files back
+ * without it, which is all that a commit of its own does.
  *
  * Return 0 if the installed files are those of before the commit, the
  * policy was loaded as before, and the kept files and their record were
  * removed.  Return -1 otherwise.  The kept files and the record stay then,
  * and no file is put back at all if one that the record names is missing
- * or is neither a file nor a symbolic link.
+ * or is neither a file nor a symbolic link: whether a file that has its
+ * name is the one of before cannot be told without it.
  */
 static int semanage_restore_final(semanage_handle_t *sh,
 				  const struct semanage_prev *prev)
 {
 	const char *dst;
-	struct stat kept, sb;
-	char path[PATH_MAX];
-	char tmp[PATH_MAX];
-	int i, n, status = 0;
+	char suffix[PATH_MAX];
+	unsigned int j;
+	int i, status = 0;
 
 	/* every file has to be known before any of them is touched */
 	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
-		if (prev->file[i] != PREV_KEPT)
-			continue;
-		if (semanage_prev_path(sh, semanage_final_suffix[i], path,
-				       sizeof(path)) < 0)
+		if (prev->file[i] == PREV_KEPT &&
+		    !semanage_kept_final(sh, semanage_final_suffix[i]))
 			return -1;
-		if (lstat(path, &kept) < 0 ||
-		    (!S_ISREG(kept.st_mode) && !S_ISLNK(kept.st_mode))) {
-			ERR(sh,
-			    "%s is not the file that %s was before the commit that failed.",
-			    path,
-			    semanage_final_path(SEMANAGE_FINAL_SELINUX, i));
+	}
+	for (j = 0; j < prev->num_higher; j++) {
+		if (semanage_higher_suffix(sh, prev->higher[j], suffix,
+					   sizeof(suffix)) < 0 ||
+		    !semanage_kept_final(sh, suffix))
 			return -1;
-		}
 	}
 
 	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
 		dst = semanage_final_path(SEMANAGE_FINAL_SELINUX, i);
 
-		if (prev->file[i] == PREV_UNTOUCHED)
-			continue;
 		if (prev->file[i] == PREV_ABSENT) {
 			/* dst didn't exist before the install */
 			if (unlink(dst) < 0 && errno != ENOENT) {
 				ERR(sh, "Could not remove %s.", dst);
 				status = -1;
 			}
-			continue;
-		}
-
-		n = snprintf(tmp, sizeof(tmp), "%s~prev", dst);
-		if (n < 0 || (size_t)n >= sizeof(tmp) ||
-		    semanage_prev_path(sh, semanage_final_suffix[i], path,
-				       sizeof(path)) < 0 ||
-		    lstat(path, &kept) < 0) {
-			ERR(sh, "Could not put %s back.", dst);
-			status = -1;
-			continue;
-		}
-		/* the commit did not get as far as this file */
-		if (lstat(dst, &sb) == 0 && sb.st_dev == kept.st_dev &&
-		    sb.st_ino == kept.st_ino)
-			continue;
-		/* By another link to the kept file, which stays where it is
-		 * until all files are back: this can be done again. */
-		if ((unlink(tmp) < 0 && errno != ENOENT) ||
-		    linkat(AT_FDCWD, path, AT_FDCWD, tmp, 0) < 0) {
-			ERR(sh, "Could not put %s back as %s.", path, dst);
-			status = -1;
-		} else if (rename(tmp, dst) < 0) {
-			ERR(sh, "Could not put %s back as %s.", path, dst);
-			(void)unlink(tmp);
+		} else if (prev->file[i] == PREV_KEPT &&
+			   semanage_put_back_final(
+				   sh, semanage_final_suffix[i]) < 0) {
 			status = -1;
 		}
 	}
+	for (j = 0; j < prev->num_higher; j++) {
+		if (semanage_higher_suffix(sh, prev->higher[j], suffix,
+					   sizeof(suffix)) < 0 ||
+		    semanage_put_back_final(sh, suffix) < 0)
+			status = -1;
+	}
 
+	/* one of the policies with a higher version is the one to load */
 	if (status == 0 && sh->do_reload &&
-	    prev->file[SEMANAGE_KERNEL] == PREV_KEPT &&
+	    (prev->file[SEMANAGE_KERNEL] == PREV_KEPT || prev->num_higher) &&
 	    semanage_load_final(sh) != 0)
 		status = -1;
 
@@ -2712,6 +3158,12 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 		return -1;
 	}
 
+	/* nor is a policy installed that would not be the one to load */
+	if (final_exists[SEMANAGE_KERNEL] &&
+	    semanage_check_vendor_policies(sh) < 0) {
+		return -1;
+	}
+
 	/* update the commit number */
 	if ((commit_number = semanage_direct_get_serial(sh)) < 0) {
 		return -1;
@@ -2756,7 +3208,7 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 
 	/* keep the installed files, to put them back if the install fails */
 	if (semanage_save_final(sh, final_exists, commit_number - 1,
-				commit_number) < 0) {
+				commit_number, &prev) < 0) {
 		return -1;
 	}
 	if (semanage_get_active_lock(sh) < 0) {
@@ -2804,7 +3256,7 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 	/* The commit is made when the record of the kept files is removed,
 	 * and not before: until then the store of before and its files are
 	 * to be put back, here or by the next transaction. */
-	if (semanage_install_final_tmp(sh, final_exists) != 0 ||
+	if (semanage_install_final_tmp(sh, final_exists, &prev) != 0 ||
 	    semanage_prev_discard(sh) != 0) {
 		int errsv = errno;
 		if (semanage_rename(sh, active, sandbox) < 0)
@@ -3130,6 +3582,44 @@ int semanage_load_files(semanage_handle_t *sh, cil_db_t *cildb,
 /*
  * Expands the policy contained within *base
  */
+
+/* The magic number that a binary kernel policy starts with */
+#define SEMANAGE_POLICYDB_MAGIC 0xf97cff8cU
+
+/**
+ * Gets the policy version that a binary kernel policy was written for
+ * from the head of its file: the magic number, the length of the
+ * identifying string, that string and then the version, all numbers as 32
+ * bit little endian.  Returns 0 and sets @vers, -1 if the file cannot be
+ * read as such a policy.
+ */
+int semanage_policy_file_version(const char *path, unsigned int *vers)
+{
+	unsigned char buf[8];
+	uint32_t len;
+	int retval = -1;
+	FILE *fp = fopen(path, "re");
+
+	if (fp == NULL)
+		return -1;
+	if (fread(buf, 1, 8, fp) != 8)
+		goto out;
+	if ((buf[0] | (uint32_t)buf[1] << 8 | (uint32_t)buf[2] << 16 |
+	     (uint32_t)buf[3] << 24) != SEMANAGE_POLICYDB_MAGIC)
+		goto out;
+	len = buf[4] | (uint32_t)buf[5] << 8 | (uint32_t)buf[6] << 16 |
+	      (uint32_t)buf[7] << 24;
+	if (len > 64 || fseek(fp, (long)len, SEEK_CUR) != 0)
+		goto out;
+	if (fread(buf, 1, 4, fp) != 4)
+		goto out;
+	*vers = buf[0] | (uint32_t)buf[1] << 8 | (uint32_t)buf[2] << 16 |
+		(uint32_t)buf[3] << 24;
+	retval = 0;
+out:
+	fclose(fp);
+	return retval;
+}
 
 /**
  * Read the policy from the sandbox (linked or kernel)
