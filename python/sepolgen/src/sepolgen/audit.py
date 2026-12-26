@@ -371,10 +371,18 @@ class ComputeSidMessage(AuditMessage):
                 self.tcontext = refpolicy.SecurityContext(fields["tcontext"])
                 self.tclass = fields["tclass"]
             else:
-                self.invalid_context = refpolicy.SecurityContext(recs[5])
-                self.scontext = refpolicy.SecurityContext(recs[7].split("=")[1])
-                self.tcontext = refpolicy.SecurityContext(recs[8].split("=")[1])
-                self.tclass = recs[9].split("=")[1]
+                # The message is
+                #    security_compute_sid:  invalid context CONTEXT for
+                #    scontext=SCONTEXT tcontext=TCONTEXT tclass=TCLASS
+                # and follows an audit or syslog header of any length, so
+                # locate the fields relative to its first word.
+                i = recs.index("security_compute_sid:")
+                if recs[i + 1:i + 3] != ["invalid", "context"] or recs[i + 4] != "for":
+                    raise ValueError
+                self.invalid_context = refpolicy.SecurityContext(recs[i + 3])
+                self.scontext = refpolicy.SecurityContext(recs[i + 5].split("=")[1])
+                self.tcontext = refpolicy.SecurityContext(recs[i + 6].split("=")[1])
+                self.tclass = recs[i + 7].split("=")[1]
         except:
             raise ValueError("Split string does not represent a valid compute sid message")
         # The role/type combination is expected to be invalid, but its

@@ -170,7 +170,7 @@ class TestAVCMessage(unittest.TestCase):
         self.assertEqual(avc.denial, True)
 
 class TestPolicyIdentifiers(unittest.TestCase):
-    sid = "Nov 14 10:00:00 host eve: %s for scontext=a:b:c tcontext=a:b:c tclass=process security_compute_sid:"
+    sid = "Nov 14 10:00:00 host eve: security_compute_sid:  invalid context %s for scontext=a:b:c tcontext=a:b:c tclass=process"
 
     def compute_sid(self, context):
         a = sepolgen.audit.AuditParser()
