@@ -49,6 +49,7 @@ test-genhomedircon-default-root
 /test-hll-filter
 /test-genhomedircon-fcontext-pcre
 /test-genhomedircon-mapped-homes
+/test-genhomedircon-shell
 test-active-modules-error
 test-commit-last-module
 test-genhomedircon-conflict
