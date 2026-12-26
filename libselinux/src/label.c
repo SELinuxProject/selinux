@@ -126,9 +126,29 @@ static inline int selabel_is_validate_set(const struct selinux_opt *opts,
 	return 0;
 }
 
+/*
+ * A validation callback is free to release the context it is handed and to
+ * put another in its place, yet other threads read ctx_raw without taking the
+ * lock.  The callback therefore works on a copy.  This function takes over
+ * that copy once it was accepted, and the string it supersedes stays allocated
+ * until the handle is closed.  The caller must hold the lock, and must not
+ * call this more than once for a record.
+ */
+void selabel_set_validated(struct selabel_lookup_rec *contexts, char *ctx)
+{
+	if (strcmp(ctx, contexts->ctx_raw) != 0) {
+		contexts->ctx_orig = contexts->ctx_raw;
+		__atomic_store_n(&contexts->ctx_raw, ctx, __ATOMIC_RELEASE);
+	} else
+		free(ctx);
+
+	__atomic_store_n(&contexts->validated, true, __ATOMIC_RELEASE);
+}
+
 int selabel_validate(struct selabel_lookup_rec *contexts)
 {
 	bool validated;
+	char *ctx;
 	int rc;
 
 	validated = __atomic_load_n(&contexts->validated, __ATOMIC_ACQUIRE);
@@ -144,9 +164,12 @@ int selabel_validate(struct selabel_lookup_rec *contexts)
 		return 0;
 	}
 
-	rc = selinux_validate(&contexts->ctx_raw);
-	if (rc == 0)
-		__atomic_store_n(&contexts->validated, true, __ATOMIC_RELEASE);
+	ctx = strdup(contexts->ctx_raw);
+	rc = ctx ? selinux_validate(&ctx) : -1;
+	if (rc >= 0)
+		selabel_set_validated(contexts, ctx);
+	else
+		free(ctx);
 
 	__pthread_mutex_unlock(&contexts->lock);
 
@@ -309,7 +332,7 @@ int selabel_lookup_raw(struct selabel_handle *rec, char **con, const char *key,
 	if (!lr)
 		return -1;
 
-	*con = strdup(lr->ctx_raw);
+	*con = strdup(selabel_ctx_raw(lr));
 	return *con ? 0 : -1;
 }
 
@@ -382,7 +405,7 @@ int selabel_lookup_best_match_raw(struct selabel_handle *rec, char **con,
 	if (!lr)
 		return -1;
 
-	*con = strdup(lr->ctx_raw);
+	*con = strdup(selabel_ctx_raw(lr));
 	return *con ? 0 : -1;
 }
 

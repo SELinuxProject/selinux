@@ -268,6 +268,7 @@ static void closef(struct selabel_handle *rec)
 		spec = &data->spec_arr[i];
 		free(spec->property_key);
 		free(spec->lr.ctx_raw);
+		free(spec->lr.ctx_orig);
 		free(spec->lr.ctx_trans);
 	}
 

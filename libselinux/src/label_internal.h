@@ -65,11 +65,18 @@ extern void digest_gen_hash(struct selabel_digest *digest);
 
 struct selabel_lookup_rec {
 	char *ctx_raw;
+	char *ctx_orig; /* the loaded ctx_raw, once validation replaced it */
 	char *ctx_trans;
 	pthread_mutex_t lock; /* lock for validation and translation */
 	unsigned int lineno;
 	bool validated;
 };
+
+/* Another thread may swap in the validated context at any time. */
+static inline const char *selabel_ctx_raw(const struct selabel_lookup_rec *lr)
+{
+	return __atomic_load_n(&lr->ctx_raw, __ATOMIC_ACQUIRE);
+}
 
 struct selabel_handle {
 	/* arguments that were passed to selabel_open */
@@ -109,9 +116,11 @@ struct selabel_handle {
 };
 
 /*
- * Validation function
+ * Validation functions
  */
 extern int selabel_validate(struct selabel_lookup_rec *contexts);
+extern void selabel_set_validated(struct selabel_lookup_rec *contexts,
+				  char *ctx);
 
 /*
  * Compatibility support

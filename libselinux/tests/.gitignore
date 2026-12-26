@@ -46,3 +46,4 @@ test-restorecon-digest
 /test-restorecon-foreign-proc
 /test-label-init-failure
 /test-compare-order
+/test-validate-lifetime

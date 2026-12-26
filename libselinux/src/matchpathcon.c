@@ -41,9 +41,9 @@ int compat_validate(const struct selabel_handle *rec,
 		    unsigned lineno)
 {
 	int rc;
-	char **ctx = &contexts->ctx_raw;
 
 	if (myinvalidcon || mycanoncon) {
+		char *ctx;
 		bool validated =
 			__atomic_load_n(&contexts->validated, __ATOMIC_ACQUIRE);
 		if (validated)
@@ -57,27 +57,33 @@ int compat_validate(const struct selabel_handle *rec,
 			return 0;
 		}
 
-		if (myinvalidcon)
-			rc = myinvalidcon(path, lineno, *ctx);
+		ctx = strdup(contexts->ctx_raw);
+		if (!ctx)
+			rc = -1;
+		else if (myinvalidcon)
+			rc = myinvalidcon(path, lineno, ctx);
 		else
-			rc = mycanoncon(path, lineno, ctx);
+			rc = mycanoncon(path, lineno, &ctx);
 
 		if (rc == 0)
-			__atomic_store_n(&contexts->validated, true,
-					 __ATOMIC_RELEASE);
+			selabel_set_validated(contexts, ctx);
+		else
+			free(ctx);
 		__pthread_mutex_unlock(&contexts->lock);
 	} else if (rec->validating) {
 		rc = selabel_validate(contexts);
 		if (rc < 0) {
+			const char *ctx = selabel_ctx_raw(contexts);
+
 			if (lineno) {
 				COMPAT_LOG(
 					SELINUX_WARNING,
 					"%s: line %u has invalid context %s\n",
-					path, lineno, *ctx);
+					path, lineno, ctx);
 			} else {
 				COMPAT_LOG(SELINUX_WARNING,
 					   "%s: has invalid context %s\n", path,
-					   *ctx);
+					   ctx);
 			}
 		}
 	} else

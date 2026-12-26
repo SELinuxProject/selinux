@@ -76,6 +76,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-restorecon-foreign-proc
 	./test-label-init-failure
 	./test-compare-order ../utils/sefcontext_compile
+	./test-validate-lifetime
 
 clean:
 	rm -f test-context-level
@@ -114,6 +115,7 @@ clean:
 	rm -f test-digest-rule-order
 	rm -f test-restorecon-foreign-proc
 	rm -f test-compare-order
+	rm -f test-validate-lifetime
 	rm -f test-label-init-failure
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
@@ -258,3 +260,7 @@ test-restorecon-foreign-proc: test_restorecon_foreign_proc.c ../src/libselinux.a
 test: test-compare-order
 test-compare-order: test_compare_order.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DUSE_PCRE2 -DPCRE2_CODE_UNIT_WIDTH=8 $(LDFLAGS) -o $@ $^ -Wl,--wrap=calloc $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-validate-lifetime
+test-validate-lifetime: test_validate_lifetime.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread

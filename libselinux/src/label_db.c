@@ -184,6 +184,7 @@ static void db_close(struct selabel_handle *rec)
 		spec = &catalog->specs[i];
 		free(spec->key);
 		free(spec->lr.ctx_raw);
+		free(spec->lr.ctx_orig);
 		free(spec->lr.ctx_trans);
 		__pthread_mutex_destroy(&spec->lr.lock);
 	}
@@ -368,6 +369,7 @@ out_error:
 
 		free(spec->key);
 		free(spec->lr.ctx_raw);
+		free(spec->lr.ctx_orig);
 		free(spec->lr.ctx_trans);
 		__pthread_mutex_destroy(&spec->lr.lock);
 	}
