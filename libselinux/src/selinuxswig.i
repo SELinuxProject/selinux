@@ -4,6 +4,7 @@
 
 %module selinux
 %{
+	#include <limits.h>
 	#include "../include/selinux/avc.h"
 	#include "../include/selinux/context.h"
 	#include "../include/selinux/get_context_list.h"
@@ -39,6 +40,17 @@
 
 %typemap(freearg) (char ***) {
 	if (*$1) freeconary(*$1);
+}
+
+/* The wrapper owns the PATH_MAX buffer realpath_not_final() writes to */
+%typemap(in, numinputs=0) char *resolved_path (char temp[PATH_MAX]) {
+	$1 = temp;
+}
+
+%typemap(argout) char *resolved_path {
+	if (result == 0) {
+		%append_output(SWIG_FromCharPtr($1));
+	}
 }
 
 /* Ignore functions that don't make sense when wrapped */

@@ -359,3 +359,8 @@ test-context-check-failure: test_context_check_failure.c ../src/libselinux.a
 test: test-restorecon-foreign-proc
 test-restorecon-foreign-proc: test_restorecon_foreign_proc.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ERROR_WRAPS) statfs statfs64) $(PCRE_LDLIBS) -ldl -pthread
+
+# Not run by "make test": needs SWIG, the Python headers and ../src/libselinux.so.1.
+.PHONY: test-python-realpath-not-final
+test-python-realpath-not-final:
+	$(PYTHON) test_realpath_not_final.py
