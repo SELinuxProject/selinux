@@ -20,6 +20,7 @@ from test_interfaces import *
 from test_ifcalls import *
 from test_attributes import *
 from test_objectmodel import *
+from test_perm_map import *
 from test_module import *
 from test_shared_perms import *
 from test_conditional import *
