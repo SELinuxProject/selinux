@@ -264,7 +264,7 @@ static void closef(struct selabel_handle *rec)
 	if (!data)
 		return;
 
-	for (i = 0; i < data->nspec; i++) {
+	for (i = 0; data->spec_arr && i < data->nspec; i++) {
 		spec = &data->spec_arr[i];
 		free(spec->property_key);
 		free(spec->lr.ctx_raw);

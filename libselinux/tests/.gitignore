@@ -59,3 +59,4 @@ test-restorecon-digest
 /test-substitution-oom
 /test-netlink-overrun
 /test-config-mode
+/test-label-init-failure
