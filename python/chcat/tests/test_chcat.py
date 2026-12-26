@@ -92,6 +92,19 @@ class ChcatAddTests(unittest.TestCase):
         self.assertEqual(out, "june is already in ProjectX\njuly is already in ProjectX\n")
 
 
+    def test_add_at_another_sensitivity(self):
+        "Verify that a category is added to a file above s0 that has categories"
+        labels = {
+            "april": "s2",
+            "may": "s2:c1",
+            "june": "s2:c1,c3",
+        }
+        errors, out = self.add("s2:c5", labels)
+        self.assertEqual(errors, 0)
+        self.assertEqual(labels, {"april": "s2:c5", "may": "s2:c1,c5", "june": "s2:c1,c3,c5"})
+        self.assertEqual(out, "")
+
+
 class ChcatRemoveTests(unittest.TestCase):
 
     def remove(self, category, labels):
@@ -144,6 +157,18 @@ class ChcatRemoveTests(unittest.TestCase):
         errors, out = self.remove("c5", labels)
         self.assertEqual(errors, 0)
         self.assertEqual(labels, {"april": "s0:c1,c2", "may": "s0:c1", "june": "s0:c2,c7"})
+        self.assertEqual(out, "")
+
+    def test_remove_at_another_sensitivity(self):
+        "Verify that a category is removed from a file above s0"
+        labels = {
+            "april": "s2:c1",
+            "may": "s2:c1,c5",
+            "june": "s2:c0.c5",
+        }
+        errors, out = self.remove("s2:c1", labels)
+        self.assertEqual(errors, 0)
+        self.assertEqual(labels, {"april": "s2", "may": "s2:c5", "june": "s2:c0,c2.c5"})
         self.assertEqual(out, "")
 
     def test_remove_name_of_several_categories(self):
