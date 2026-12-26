@@ -3790,7 +3790,8 @@ int define_filename_trans(void)
 					goto bad;
 				}
 			}
-			if (self) {
+			/* self may repeat a pair already covered by ttypes */
+			if (self && !ebitmap_get_bit(&e_ttypes, s)) {
 				rc = policydb_filetrans_insert(policydbp, s + 1,
 							       s + 1, c + 1,
 							       name, NULL,
