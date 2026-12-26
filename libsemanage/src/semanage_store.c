@@ -1591,18 +1591,20 @@ static char *append_str(char *s, const char *t)
 /*
  * Append an argument string to an argument vector.  Replaces the
  * argument pointer passed in.  Returns -1 on error.  Increments
- * 'num_args' on success.
+ * 'num_args' on success.  The vector always has a NULL after its last
+ * argument, so that free_argv() can be used on it after an error too.
  */
 static int append_arg(char ***argv, int *num_args, const char *arg)
 {
 	char **a;
 
-	a = realloc(*argv, sizeof(**argv) * (*num_args + 1));
+	a = realloc(*argv, sizeof(**argv) * (*num_args + 2));
 	if (a == NULL)
 		return -1;
 
 	*argv = a;
 	a[*num_args] = NULL;
+	a[*num_args + 1] = NULL;
 
 	if (arg) {
 		a[*num_args] = strdup(arg);

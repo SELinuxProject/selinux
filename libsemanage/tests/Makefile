@@ -33,6 +33,7 @@ clean distclean:
 	rm -f test-commit-last-module
 	rm -f test-parse-optional-str
 	rm -f test-parse-fetch-int
+	rm -f test-split-args-oom
 	rm -f test-read-lock-release
 	rm -f test-install-stale-disabled
 	rm -f test-ro-store-clear
@@ -115,6 +116,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-commit-last-module
 	./test-parse-optional-str
 	./test-parse-fetch-int
+	./test-split-args-oom
 	./test-port-legacy-range
 	./test-setfiles-link
 	./test-refresh-cil-checksum
@@ -279,6 +281,10 @@ test-parse-optional-str: regression/test_parse_optional_str.c ../src/libsemanage
 test: test-parse-fetch-int
 test-parse-fetch-int: regression/test_parse_fetch_int.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-split-args-oom
+test-split-args-oom: regression/test_split_args_oom.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=free $(LDLIBS)
 
 test: test-commit-last-module
 test-commit-last-module: regression/test_commit_last_module.c ../src/libsemanage.a
