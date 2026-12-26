@@ -2,7 +2,7 @@
 
 gen_writeable() looks for the files of the daemon by its name. The path of
 its init script goes to the .fc file as a regular expression and to the
-setup script and the spec file as an argument of restorecon.
+setup script and the spec file as a name on the standard input of restorecon.
 """
 import os
 import re
@@ -50,13 +50,13 @@ class InitScriptTests(unittest.TestCase):
                         "%r does not match %r" % (pattern, INIT_SCRIPT))
 
     def test_sh(self):
-        self.assertIn("restorecon -F -R -v -- %s\n" % INIT_SCRIPT,
+        self.assertIn("printf '%%s\\0' %s | /sbin/restorecon -F -R -v -0 -f -\n" % INIT_SCRIPT,
                       self.policy.generate_sh())
 
     def test_spec(self):
         with mock.patch.object(generate, "get_rpm_nvr_list", return_value=None):
             spec = self.policy.generate_spec()
-        self.assertIn("restorecon -R -- %s;" % INIT_SCRIPT, spec)
+        self.assertIn("printf %%%%s %s | restorecon -R -0 -f -;" % INIT_SCRIPT, spec)
 
 
 if __name__ == "__main__":

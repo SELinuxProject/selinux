@@ -79,6 +79,9 @@ define_relabel_files_begin ="""\
 %define relabel_files() \\
 """
 
+# An operand of restorecon is a glob(3) pattern, so the name is sent through
+# -0 -f instead.  RPM makes %s of %%s.  The one name needs no null character
+# after it, which saves a backslash that RPM would have to leave alone.
 define_relabel_files_end ="""\
-restorecon -R -- FILENAME; \\
+printf %%s FILENAME | restorecon -R -0 -f -; \\
 """

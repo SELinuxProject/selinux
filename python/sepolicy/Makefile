@@ -43,6 +43,7 @@ test:
 	@$(PYTHON) tests/test_gui_apply.py -v
 	@$(PYTHON) tests/test_reinit.py -v
 	@$(PYTHON) tests/test_gui_lockdown.py -v
+	@$(PYTHON) tests/test_relabel_literal.py -v
 
 install: python-build
 	$(PYTHON) -m pip install --no-build-isolation --force-reinstall --prefix=$(PREFIX) `test -n "$(DESTDIR)" && echo --root $(DESTDIR) --ignore-installed --no-deps` dist/*.whl
