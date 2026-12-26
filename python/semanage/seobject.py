@@ -742,13 +742,14 @@ class loginRecords(semanageRecords):
         for path, dirs, files in os.walk(self.logins_path):
             if path == self.logins_path:
                 for name in files:
-                    try:
-                        fd = open(path + "/" + name)
-                        rec = fd.read().rstrip().split(":")
-                        fd.close()
-                        ddict[name] = (rec[1], rec[2], rec[0])
-                    except IndexError:
-                        pass
+                    with open(path + "/" + name) as fd:
+                        for line in fd:
+                            # one service:seuser[:range] entry per line; colons may occur in the range
+                            rec = line.rstrip().split(":", 2)
+                            if len(rec) < 2 or not rec[1]:
+                                continue
+                            serange = rec[2] if len(rec) > 2 else ""
+                            ddict.setdefault(name, []).append((rec[1], serange, rec[0]))
         return ddict
 
     def get_all(self, locallist=0):
@@ -796,8 +797,8 @@ class loginRecords(semanageRecords):
                 print("\nLocal customization in %s" % self.logins_path)
 
             for k in lkeys:
-                u = ldict[k]
-                print("%-20s %-20s %-20s %s" % (k, u[0], translate(u[1]), u[2]))
+                for u in ldict[k]:
+                    print("%-20s %-20s %-20s %s" % (k, u[0], translate(u[1]), u[2]))
         else:
             if heading:
                 print("\n%-25s %-25s\n" % (_("Login Name"), _("SELinux User")))

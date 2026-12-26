@@ -51,6 +51,7 @@ test:
 	@$(PYTHON) test-fcontext-no-audit.py
 	@$(PYTHON) test-port-zero.py
 	@$(PYTHON) test-audit-records.py
+	@$(PYTHON) test-login-list.py
 	@$(PYTHON) test-semanage.py -a
 clean:
 	rm -rf __pycache__
