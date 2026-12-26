@@ -105,6 +105,29 @@ class ChcatAddTests(unittest.TestCase):
         self.assertEqual(out, "")
 
 
+    def test_add_other_sensitivity(self):
+        "Verify that a file at another sensitivity is left as it is"
+        labels = {
+            "april": "s2",
+            "may": "s2:c1",
+            "june": "s0:c1",
+        }
+        errors, out = self.add("c5", labels)
+        self.assertEqual(errors, 0)
+        self.assertEqual(labels, {"april": "s2", "may": "s2:c1", "june": "s0:c1,c5"})
+        self.assertEqual(out, "Can not modify sensitivity levels using '+' on april\n"
+                              "Can not modify sensitivity levels using '+' on may\n")
+
+        labels = {
+            "april": "s0:c1",
+            "may": "s2:c1",
+        }
+        errors, out = self.add("s2:c5", labels)
+        self.assertEqual(errors, 0)
+        self.assertEqual(labels, {"april": "s0:c1", "may": "s2:c1,c5"})
+        self.assertEqual(out, "Can not modify sensitivity levels using '+' on april\n")
+
+
 class ChcatRemoveTests(unittest.TestCase):
 
     def remove(self, category, labels):
