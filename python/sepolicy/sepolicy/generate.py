@@ -643,7 +643,7 @@ allow %s_t %s_t:%s_socket name_%s;
 
     def __find_path(self, file):
         for d in self.DEFAULT_DIRS:
-            if file.find(d) == 0:
+            if file == d or file.startswith(d + "/"):
                 self.DEFAULT_DIRS[d][1].append(file)
                 return self.DEFAULT_DIRS[d]
         self.DEFAULT_DIRS["rw"][1].append(file)
@@ -1305,7 +1305,7 @@ allow %s_t %s_t:%s_socket name_%s;
                 for b in self.DEFAULT_DIRS:
                     if b == "/etc":
                         continue
-                    if fname.startswith(b):
+                    if fname == b or fname.startswith(b + "/"):
                         if os.path.isfile(fname):
                             self.add_file(fname)
                         else:
@@ -1321,7 +1321,7 @@ allow %s_t %s_t:%s_socket name_%s;
                     for b in self.DEFAULT_DIRS:
                         if b == "/etc":
                             continue
-                        if fname.startswith(b):
+                        if fname == b or fname.startswith(b + "/"):
                             if os.path.isfile(fname):
                                 self.add_file(fname)
                             else:
@@ -1348,7 +1348,7 @@ allow %s_t %s_t:%s_socket name_%s;
                     for b in self.DEFAULT_DIRS:
                         if b == "/etc":
                             continue
-                        if fname.startswith(b):
+                        if fname == b or fname.startswith(b + "/"):
                             if os.path.isfile(fname):
                                 self.add_file(fname)
                             else:
@@ -1360,7 +1360,7 @@ allow %s_t %s_t:%s_socket name_%s;
                         for b in self.DEFAULT_DIRS:
                             if b == "/etc":
                                 continue
-                            if fname.startswith(b):
+                            if fname == b or fname.startswith(b + "/"):
                                 if os.path.isfile(fname):
                                     self.add_file(fname)
                                 else:

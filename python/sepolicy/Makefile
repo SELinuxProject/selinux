@@ -24,6 +24,7 @@ sepolgen:
 
 test:
 	@$(PYTHON) test_sepolicy.py -v
+	@$(PYTHON) tests/test_generate.py -v
 	@$(PYTHON) tests/test_generate_fc.py -v
 	@$(PYTHON) tests/test_generate_initscript.py -v
 	@$(PYTHON) tests/test_generate_symbols.py -v
