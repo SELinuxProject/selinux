@@ -426,8 +426,10 @@ static PyObject *analyze(PyObject *self __attribute__((unused)), PyObject *args)
 	if (rc < 0)
 		RETURN(BADCOMPUTE)
 
-	if (!reason)
+	if (!reason) {
+		free(reason_buf);
 		RETURN(ALLOW)
+	}
 
 	if (reason & SEPOL_COMPUTEAV_TE) {
 		avc->ssid = ssid;
@@ -491,6 +493,8 @@ static PyObject *analyze(PyObject *self __attribute__((unused)), PyObject *args)
 		}
 		RETURN(CONSTRAINT)
 	}
+
+	free(reason_buf);
 
 	if (reason & SEPOL_COMPUTEAV_RBAC)
 		RETURN(RBAC)

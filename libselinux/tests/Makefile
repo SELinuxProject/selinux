@@ -77,6 +77,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-digest-rule-order
 	./test-restorecon-alt-rootpath
 	./test-restorecon-foreign-proc
+	./test-audit2why-reason-buf
 	./test-avc-open-setenforce
 	./test-context-check-failure
 	./test-restorecon-xattr-symlink
@@ -135,6 +136,7 @@ clean:
 	rm -f test-validate-lifetime
 	rm -f test-matchpathcon-verify
 	rm -f test-restorecon-mounts
+	rm -f test-audit2why-reason-buf
 	rm -f test-class-cache-flush
 	rm -f test-label-init-failure
 
@@ -323,6 +325,10 @@ MOUNTS_WRAPS = getfilecon_raw lgetfilecon_raw is_selinux_enabled fopen fopen64 p
 test: test-restorecon-mounts
 test-restorecon-mounts: test_restorecon_mounts.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(MOUNTS_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-audit2why-reason-buf
+test-audit2why-reason-buf: test_audit2why_reason_buf.c python-stub/Python.h ../src/audit2why.c ../src/libselinux.a ../../libsepol/src/libsepol.a
+	$(CC) -Ipython-stub $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libselinux.a ../../libsepol/src/libsepol.a -Wl,--wrap=sepol_compute_av_reason_buffer,--wrap=free $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-matchpathcon-verify
 test-matchpathcon-verify: test_matchpathcon_verify.c ../utils/matchpathcon.c ../src/libselinux.a
