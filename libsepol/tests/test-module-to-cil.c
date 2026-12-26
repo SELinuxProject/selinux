@@ -884,6 +884,44 @@ static void test_module_to_cil_module_names(void)
 	free(base_cil);
 }
 
+/*
+ * An alias of a sensitivity or of a category has the value of the one that
+ * it is an alias of and is not in the tables of names by value. It has to
+ * be declared in the CIL all the same, or a module that requires the alias
+ * does not resolve against the base.
+ */
+static void test_module_to_cil_mls_aliases(void)
+{
+	size_t len = 0;
+	char *buf = policy_to_cil(POLICY_BASE, "mls-alias.conf", &len);
+
+	if (mls) {
+		CU_ASSERT_PTR_NOT_NULL(strstr(buf, "(sensitivity s1)\n"));
+		CU_ASSERT_PTR_NOT_NULL(
+			strstr(buf, "(sensitivityalias sens_alias)\n"));
+		CU_ASSERT_PTR_NOT_NULL(strstr(
+			buf, "(sensitivityaliasactual sens_alias s1)\n"));
+		CU_ASSERT_PTR_NOT_NULL(strstr(buf, "(category c1)\n"));
+		CU_ASSERT_PTR_NOT_NULL(
+			strstr(buf, "(categoryalias cat_alias)\n"));
+		CU_ASSERT_PTR_NOT_NULL(
+			strstr(buf, "(categoryaliasactual cat_alias c1)\n"));
+		/* the categories of a level are those of the sensitivity */
+		CU_ASSERT_PTR_NOT_NULL(
+			strstr(buf, "(sensitivitycategory s1 ("));
+		CU_ASSERT_PTR_NULL(
+			strstr(buf, "(sensitivitycategory sens_alias ("));
+		/* and the CIL is a policy in which the aliases can be used */
+		CU_ASSERT(compile_cil_buf(
+				  buf, len,
+				  "(rangetransition sys_isid sys_isid process"
+				  " ((s0) (sens_alias (cat_alias))))\n",
+				  0) == SEPOL_OK);
+	}
+
+	free(buf);
+}
+
 int module_to_cil_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "module_to_cil_linked_role_types",
@@ -952,6 +990,12 @@ int module_to_cil_add_tests(CU_pSuite suite)
 
 	if (NULL == CU_add_test(suite, "module_to_cil_module_names",
 				test_module_to_cil_module_names)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+
+	if (NULL == CU_add_test(suite, "module_to_cil_mls_aliases",
+				test_module_to_cil_mls_aliases)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
