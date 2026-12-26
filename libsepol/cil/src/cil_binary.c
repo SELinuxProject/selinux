@@ -1182,8 +1182,9 @@ static int __cil_insert_type_rule(policydb_t *pdb, uint32_t kind, uint32_t src,
 			/* A rule using the same key in this branch is either a
 			 * duplicate or a conflict, whatever the other branch
 			 * holds. Without one, the rule may differ from a rule
-			 * in the other branch of this conditional, but not
-			 * from a rule in another conditional.
+			 * in the other branch of this conditional. A key that
+			 * is in neither branch is used by another conditional,
+			 * and a key can only be used by one.
 			 */
 			search_datum =
 				cil_cond_av_list_search(&avtab_key, this_list);
@@ -1194,15 +1195,28 @@ static int __cil_insert_type_rule(policydb_t *pdb, uint32_t kind, uint32_t src,
 			    !cil_cond_av_list_search(&avtab_key, other_list)) {
 				search_datum = &existing->datum;
 			}
-			if (search_datum && search_datum->data != res) {
-				cil_log(CIL_ERR,
-					"Conflicting type rules (scontext=%s tcontext=%s tclass=%s result=%s), existing=%s\n",
-					pdb->p_type_val_to_name[src - 1],
-					pdb->p_type_val_to_name[tgt - 1],
-					pdb->p_class_val_to_name[obj - 1],
-					pdb->p_type_val_to_name[res - 1],
-					pdb->p_type_val_to_name
-						[search_datum->data - 1]);
+			if (search_datum) {
+				if (search_datum->data != res) {
+					cil_log(CIL_ERR,
+						"Conflicting type rules (scontext=%s tcontext=%s tclass=%s result=%s), existing=%s\n",
+						pdb->p_type_val_to_name[src - 1],
+						pdb->p_type_val_to_name[tgt - 1],
+						pdb->p_class_val_to_name[obj -
+									 1],
+						pdb->p_type_val_to_name[res - 1],
+						pdb->p_type_val_to_name
+							[search_datum->data -
+							 1]);
+				} else {
+					cil_log(CIL_ERR,
+						"Duplicate type rule in different conditionals (scontext=%s tcontext=%s tclass=%s result=%s)\n",
+						pdb->p_type_val_to_name[src - 1],
+						pdb->p_type_val_to_name[tgt - 1],
+						pdb->p_class_val_to_name[obj -
+									 1],
+						pdb->p_type_val_to_name[res -
+									1]);
+				}
 				cil_log(CIL_ERR,
 					"Expanded from type rule (scontext=%s tcontext=%s tclass=%s result=%s)\n",
 					cil_rule->src_str, cil_rule->tgt_str,
