@@ -21,6 +21,7 @@ test-genhomedircon-default-root
 /test-verify-linked
 /test-genhomedircon-shells
 /test-genhomedircon-nested
+/test-stale-kernel-policy
 /test-genhomedircon-libuser
 /test-genhomedircon-slashes
 /test-ro-store-commit-num

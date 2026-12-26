@@ -1557,6 +1557,23 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 		}
 	}
 
+	/*
+	 * The linked policy is written for the policy version that is
+	 * configured at the time, and the kernel policy is made from it.
+	 * If policy-version has changed since then, build the policy for
+	 * the new version rather than install the stored one under the
+	 * name of a version that it does not have.
+	 */
+	if (!do_rebuild) {
+		unsigned int linked_vers;
+
+		path = semanage_path_read(SEMANAGE_ACTIVE, SEMANAGE_LINKED);
+		if (path &&
+		    semanage_policy_file_version(path, &linked_vers) == 0 &&
+		    linked_vers != (unsigned int)sh->conf->policyvers)
+			do_rebuild = 1;
+	}
+
 	if (do_rebuild || sh->check_ext_changes) {
 		retval = semanage_get_active_modules(sh, &modinfos,
 						     &num_modinfos);

@@ -85,6 +85,9 @@ When generating the policy, by default
 .BR semanage
 will set the policy version to POLICYDB_VERSION_MAX, as defined in <sepol/policydb/policydb.h>. Change this setting if a different
 version needs to be set for the policy.
+The policy is installed as policy.N, with N being this version, and the policy with the highest version is the one that is loaded.
+The next change of the policy after this setting has changed builds the policy for the new version.
+It then removes the policies with a higher version that earlier changes have installed, so that the new policy is the one that is loaded.
 
 .TP
 .B target-platform

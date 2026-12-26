@@ -147,6 +147,8 @@ int semanage_direct_get_serial(semanage_handle_t *sh);
 int semanage_load_files(semanage_handle_t *sh, cil_db_t *cildb,
 			char **filenames, int num_modules);
 
+int semanage_policy_file_version(const char *path, unsigned int *vers);
+
 int semanage_read_policydb(semanage_handle_t *sh, sepol_policydb_t *policydb,
 			   enum semanage_sandbox_defs file);
 

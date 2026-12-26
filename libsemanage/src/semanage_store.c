@@ -2019,15 +2019,147 @@ static int semanage_scan_final_tmp(semanage_handle_t *sh, bool *exists)
 	return 0;
 }
 
+/* The name that a kernel policy of a higher version has while it is out
+ * of the way.
+ */
+#define HIGHER_SUFFIX ".semanage-stale"
+
+enum semanage_higher_action {
+	HIGHER_HIDE, /* rename them, so that they are not loaded */
+	HIGHER_RESTORE, /* give them their names back */
+	HIGHER_REMOVE, /* remove the renamed files */
+};
+
+/* The installed kernel policy is <policy directory>/<name>.<version>, and
+ * policy loading takes the highest version that it finds there.  A file
+ * with a higher version than the installed one is left from commits made
+ * before policy-version was lowered, and would be loaded instead of the
+ * policy just installed.  HIGHER_HIDE renames each such file,
+ * HIGHER_RESTORE undoes that when the commit fails after it, and
+ * HIGHER_REMOVE removes the renamed files once the commit is through.
+ * Lower versions and other names are left alone.  No file is renamed if
+ * the installed file does not hold a policy of the version in its name:
+ * the file with the higher version may then be the one that can be loaded.
+ * Returns 0 on success, -1 if a file could not be renamed.
+ */
+static int semanage_higher_policies(semanage_handle_t *sh,
+				    enum semanage_higher_action action)
+{
+	const char *dst =
+		semanage_final_path(SEMANAGE_FINAL_SELINUX, SEMANAGE_KERNEL);
+	const char *name, *vers, *policy_dir;
+	size_t prefix_len;
+	unsigned long installed;
+	unsigned int image;
+	char fn[PATH_MAX], other[NAME_MAX + 1];
+	struct dirent *entry;
+	DIR *dir;
+	int pass, status = 0;
+	bool hide;
+
+	name = strrchr(dst, '/');
+	vers = name ? strrchr(name, '.') : NULL;
+	if (!vers || !isdigit((unsigned char)vers[1]) ||
+	    strlen(dst) >= sizeof(fn)) {
+		ERR(sh, "Unable to compose the final paths.");
+		return -1;
+	}
+	name++;
+	vers++;
+	prefix_len = vers - name;
+	/* The paths are set up once per process, so go by the name that was
+	 * installed and not by the policy-version of this handle. */
+	installed = strtoul(vers, NULL, 10);
+
+	hide = action == HIGHER_HIDE &&
+	       semanage_policy_file_version(dst, &image) == 0 &&
+	       image == installed;
+
+	strcpy(fn, dst);
+	policy_dir = dirname(fn);
+	dir = opendir(policy_dir);
+	if (dir == NULL) {
+		ERR(sh, "Could not open directory %s.", policy_dir);
+		return -1;
+	}
+
+	/* When hiding, first remove what an interrupted commit left hidden:
+	 * it must not get its name back should this commit fail. */
+	for (pass = action == HIGHER_HIDE ? 0 : 1; pass < 2; pass++) {
+		if (action == HIGHER_HIDE && pass == 1 && !hide)
+			break;
+		rewinddir(dir);
+		while ((entry = readdir(dir)) != NULL) {
+			char *end;
+			unsigned long value;
+			bool is_hidden;
+			int rc = 0;
+
+			if (strncmp(entry->d_name, name, prefix_len) != 0)
+				continue;
+			vers = entry->d_name + prefix_len;
+			if (!isdigit((unsigned char)*vers))
+				continue;
+			errno = 0;
+			value = strtoul(vers, &end, 10);
+			if (errno != 0)
+				continue;
+			is_hidden = !strcmp(end, HIGHER_SUFFIX);
+			if (!is_hidden && *end != '\0')
+				continue;
+
+			if (action == HIGHER_HIDE && pass == 1) {
+				if (is_hidden || value <= installed)
+					continue;
+				rc = snprintf(other, sizeof(other), "%s%s",
+					      entry->d_name, HIGHER_SUFFIX);
+				if (rc < 0 || rc >= (int)sizeof(other))
+					rc = -1;
+				else
+					rc = renameat(dirfd(dir), entry->d_name,
+						      dirfd(dir), other);
+			} else if (!is_hidden) {
+				continue;
+			} else if (action == HIGHER_RESTORE) {
+				snprintf(other, sizeof(other), "%.*s",
+					 (int)(end - entry->d_name),
+					 entry->d_name);
+				rc = renameat(dirfd(dir), entry->d_name,
+					      dirfd(dir), other);
+			} else {
+				rc = unlinkat(dirfd(dir), entry->d_name, 0);
+			}
+
+			if (rc < 0 && errno != ENOENT) {
+				ERR(sh, "Could not %s %s/%s.",
+				    action == HIGHER_RESTORE ? "restore" :
+				    action == HIGHER_REMOVE || pass == 0 ?
+							       "remove" :
+							       "rename",
+				    policy_dir, entry->d_name);
+				status = -1;
+				if (action == HIGHER_HIDE)
+					goto out;
+			}
+		}
+	}
+
+out:
+	closedir(dir);
+	return status;
+}
+
 /* Load the contexts of the final tmp into the final selinux directory.
  * @exists tells which files to load, see semanage_scan_final_tmp().
  * Return 0 on success, -3 on error.
  */
-static int semanage_install_final_tmp(semanage_handle_t *sh, const bool *exists)
+static int semanage_install_final_tmp(semanage_handle_t *sh, const bool *exists,
+				      bool drop_higher)
 {
 	int status = -3;
 	int ret = 0;
 	int i = 0;
+	bool hidden = false;
 	const char *src = NULL;
 	const char *dst = NULL;
 	char fn[PATH_MAX];
@@ -2063,6 +2195,18 @@ static int semanage_install_final_tmp(semanage_handle_t *sh, const bool *exists)
 					 true);
 		if (ret < 0) {
 			ERR(sh, "Could not copy %s to %s.", src, dst);
+			goto cleanup;
+		}
+	}
+
+	/* A kernel policy with a higher version than the one installed
+	 * above is what the policy is loaded from as long as it is there.
+	 * Take those out of the way before the policy is loaded.
+	 */
+	if (drop_higher && exists[SEMANAGE_KERNEL]) {
+		hidden = true;
+		if (semanage_higher_policies(sh, HIGHER_HIDE) < 0) {
+			status = -1;
 			goto cleanup;
 		}
 	}
@@ -2104,6 +2248,13 @@ static int semanage_install_final_tmp(semanage_handle_t *sh, const bool *exists)
 skip_reload:
 	status = 0;
 cleanup:
+	if (hidden) {
+		int errsv = errno;
+
+		semanage_higher_policies(sh, status == 0 ? HIGHER_REMOVE :
+							   HIGHER_RESTORE);
+		errno = errsv;
+	}
 	return status;
 }
 
@@ -2307,7 +2458,7 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 		retval = -1;
 		goto cleanup;
 	}
-	if (semanage_install_final_tmp(sh, final_exists) != 0) {
+	if (semanage_install_final_tmp(sh, final_exists, true) != 0) {
 		/* note that if an error occurs during the next three
 		 * function then the store will be left in an
 		 * inconsistent state */
@@ -2322,7 +2473,7 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 			/* the final tmp still holds the files of the failed
 			 * transaction: put the previous ones back first */
 			semanage_restore_final(sh, final_exists);
-			semanage_install_final_tmp(sh, final_exists);
+			semanage_install_final_tmp(sh, final_exists, false);
 		}
 		errno = errsv;
 		retval = -1;
@@ -2625,6 +2776,44 @@ int semanage_load_files(semanage_handle_t *sh, cil_db_t *cildb,
 /*
  * Expands the policy contained within *base
  */
+
+/* The magic number that a binary kernel policy starts with */
+#define SEMANAGE_POLICYDB_MAGIC 0xf97cff8cU
+
+/**
+ * Gets the policy version that a binary kernel policy was written for
+ * from the head of its file: the magic number, the length of the
+ * identifying string, that string and then the version, all numbers as 32
+ * bit little endian.  Returns 0 and sets @vers, -1 if the file cannot be
+ * read as such a policy.
+ */
+int semanage_policy_file_version(const char *path, unsigned int *vers)
+{
+	unsigned char buf[8];
+	uint32_t len;
+	int retval = -1;
+	FILE *fp = fopen(path, "re");
+
+	if (fp == NULL)
+		return -1;
+	if (fread(buf, 1, 8, fp) != 8)
+		goto out;
+	if ((buf[0] | (uint32_t)buf[1] << 8 | (uint32_t)buf[2] << 16 |
+	     (uint32_t)buf[3] << 24) != SEMANAGE_POLICYDB_MAGIC)
+		goto out;
+	len = buf[4] | (uint32_t)buf[5] << 8 | (uint32_t)buf[6] << 16 |
+	      (uint32_t)buf[7] << 24;
+	if (len > 64 || fseek(fp, (long)len, SEEK_CUR) != 0)
+		goto out;
+	if (fread(buf, 1, 4, fp) != 4)
+		goto out;
+	*vers = buf[0] | (uint32_t)buf[1] << 8 | (uint32_t)buf[2] << 16 |
+		(uint32_t)buf[3] << 24;
+	retval = 0;
+out:
+	fclose(fp);
+	return retval;
+}
 
 /**
  * Read the policy from the sandbox (linked or kernel)
