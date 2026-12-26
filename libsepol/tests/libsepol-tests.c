@@ -63,6 +63,7 @@
 #include "test-cil-in-macro.h"
 #include "test-cil-levels.h"
 #include "test-kernel-to-cil-cond.h"
+#include "test-cil-classmap.h"
 #include "test-cil-empty-cats.h"
 #include "test-cil-permx-classmap.h"
 #include "test-cil-ocon-range.h"
@@ -163,6 +164,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_in_macro);
 	DECLARE_SUITE(cil_levels);
 	DECLARE_SUITE(kernel_to_cil_cond);
+	DECLARE_SUITE(cil_classmap);
 	DECLARE_SUITE(cil_empty_cats);
 	DECLARE_SUITE(cil_permx_classmap);
 	DECLARE_SUITE(cil_ocon_range);

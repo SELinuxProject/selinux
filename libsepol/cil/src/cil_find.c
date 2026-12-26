@@ -384,8 +384,10 @@ static void __add_classes_from_classperms_list(struct cil_list *classperms,
 		if (curr->flavor == CIL_CLASSPERMS) {
 			struct cil_classperms *cp = curr->data;
 			if (FLAVOR(cp->class) == CIL_CLASS) {
-				cil_list_append(class_list, CIL_CLASS,
-						cp->class);
+				if (!cil_list_contains(class_list, cp->class)) {
+					cil_list_append(class_list, CIL_CLASS,
+							cp->class);
+				}
 			} else { /* MAP */
 				struct cil_list_item *i = NULL;
 				cil_list_for_each(i, cp->perms) {
