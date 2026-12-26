@@ -71,4 +71,5 @@ test-restorecon-digest
 /test-class-cache-flush
 /test-matchpathcon-realpath
 /test-restorecon-mounts
+/test-avcstat
 /test-audit2why-reason-buf

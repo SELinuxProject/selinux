@@ -39,7 +39,6 @@ struct avc_cache_stats {
 static int interval;
 static int rows;
 static char *progname;
-static char buf[DEF_BUF_SIZE];
 
 /* selinuxfs mount point */
 extern char *selinux_mnt;
@@ -94,6 +93,8 @@ int main(int argc, char **argv)
 {
 	struct avc_cache_stats tot, rel, last;
 	int fd, i, cumulative = 0;
+	char *buf = NULL;
+	size_t size = 0;
 	struct sigaction sa;
 	char avcstatfile[PATH_MAX];
 	snprintf(avcstatfile, sizeof avcstatfile, "%s%s", selinux_mnt,
@@ -155,13 +156,24 @@ int main(int argc, char **argv)
 	for (i = 0;; i++) {
 		char *line;
 		ssize_t ret, parsed = 0;
+		size_t len = 0;
 
-		memset(buf, 0, DEF_BUF_SIZE);
-		ret = read(fd, buf, DEF_BUF_SIZE - 1);
-		if (ret < 0)
-			die("read");
+		/* There is a line for each CPU; one read may not fetch all. */
+		do {
+			if (size - len < DEF_BUF_SIZE) {
+				size += DEF_BUF_SIZE;
+				buf = realloc(buf, size);
+				if (!buf)
+					die("realloc");
+			}
+			ret = read(fd, buf + len, size - len - 1);
+			if (ret < 0)
+				die("read");
+			len += ret;
+		} while (ret > 0);
+		buf[len] = '\0';
 
-		if (ret == 0)
+		if (len == 0)
 			die("read: \'%s\': unexpected end of file",
 			    avcstatfile);
 
@@ -230,6 +242,7 @@ int main(int argc, char **argv)
 			die("lseek");
 	}
 
+	free(buf);
 	close(fd);
 	return 0;
 }
