@@ -99,8 +99,9 @@ trans_file_type_str["-s"] = "s"
 trans_file_type_str["-l"] = "l"
 trans_file_type_str["-p"] = "p"
 
-# the setools policy handle
+# the setools policy handle and the file it was read from
 _pol = None
+_pol_file = None
 
 # cache the lookup results
 file_equiv_modified = None
@@ -178,11 +179,13 @@ def policy(policy_file):
     file_types = None
     port_types = None
     global _pol
+    global _pol_file
 
     try:
         _pol = SELinuxPolicy(policy_file)
     except:
         raise ValueError(_("Failed to read %s policy file") % policy_file)
+    _pol_file = policy_file
 
 def load_store_policy(store):
     policy_file = get_store_policy(store)
@@ -1249,9 +1252,14 @@ def get_os_version():
 
 
 def reinit():
+    global _pol
+    global all_allow_rules
     global all_attributes
+    global all_bool_rules
     global all_domains
+    global all_transitions
     global all_types
+    global all_types_info
     global booleans
     global booleans_dict
     global bools
@@ -1268,9 +1276,23 @@ def reinit():
     global login_mappings
     global selinux_user_list
     global user_types
+
+    # The policy may have been rebuilt since it was opened. Read it again,
+    # otherwise the caches emptied below are refilled from the old one.
+    if _pol:
+        try:
+            policy(_pol_file)
+        except ValueError:
+            # That file is gone: the next use opens the installed policy
+            _pol = None
+
+    all_allow_rules = None
     all_attributes = None
+    all_bool_rules = None
     all_domains = None
+    all_transitions = None
     all_types = None
+    all_types_info = None
     booleans = None
     booleans_dict = None
     bools = None
