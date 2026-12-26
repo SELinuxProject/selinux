@@ -856,6 +856,9 @@ cil_create_and_insert_node(struct cil_tree_node *prev, enum cil_flavor flavor,
 	new->data = data;
 	new->next = prev->next;
 	prev->next = new;
+	if (prev->parent->cl_tail == prev) {
+		prev->parent->cl_tail = new;
+	}
 
 	return new;
 }
@@ -919,6 +922,9 @@ exit:
 	}
 	if (attr_node) {
 		prev->next = attr_node->next;
+		if (prev->parent->cl_tail == attr_node) {
+			prev->parent->cl_tail = prev;
+		}
 		free(attr_node);
 	}
 	return rc;
