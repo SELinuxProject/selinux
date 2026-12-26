@@ -41,3 +41,4 @@ test-genhomedircon-default-root
 /test-cache-serial-error
 /test-install-file-ext
 /test-genhomedircon-null-user
+/test-genhomedircon-member-name

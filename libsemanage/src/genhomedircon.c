@@ -1227,15 +1227,20 @@ fail:
 	return STATUS_ERR;
 }
 
+/* Lines of the template that contain skip, if it is given, are left out. */
 static int write_contexts(genhomedircon_settings_t *s, FILE *out,
 			  semanage_list_t *tpl, const replacement_pair_t *repl,
-			  const genhomedircon_user_entry_t *user)
+			  const genhomedircon_user_entry_t *user,
+			  const char *skip)
 {
 	char *line, *temp;
 	sepol_context_t *context;
 	char *new_context_str;
 
 	for (; tpl; tpl = tpl->next) {
+		if (skip && strstr(tpl->data, skip)) {
+			continue;
+		}
 		context = NULL;
 		new_context_str = NULL;
 		line = replace_all(tpl->data, repl);
@@ -1329,7 +1334,7 @@ static int write_home_dir_context(genhomedircon_settings_t *s, FILE *out,
 			return STATUS_ERR;
 	}
 
-	return write_contexts(s, out, tpl, repl, user);
+	return write_contexts(s, out, tpl, repl, user, NULL);
 }
 
 static int write_home_root_context(genhomedircon_settings_t *s, FILE *out,
@@ -1340,6 +1345,28 @@ static int write_home_root_context(genhomedircon_settings_t *s, FILE *out,
 					    { NULL, NULL } };
 
 	return write_replacements(s, out, tpl, repl);
+}
+
+/*
+ * USER and %{USERNAME} stand for one component of a path, as in the entries
+ * of the fallback user.  The members of a group are named by the name
+ * service, which may serve a name with a "/" in it: a path, which can lead
+ * into the directory of another user.
+ */
+static bool name_is_path(const genhomedircon_user_entry_t *user)
+{
+	return user->login && user->login[0] == '%' &&
+	       strchr(user->name, '/') != NULL;
+}
+
+static bool template_has(const semanage_list_t *tpl, const char *str)
+{
+	for (; tpl; tpl = tpl->next) {
+		if (strstr(tpl->data, str)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static int write_username_context(genhomedircon_settings_t *s, FILE *out,
@@ -1354,7 +1381,9 @@ static int write_username_context(genhomedircon_settings_t *s, FILE *out,
 		{ NULL, NULL }
 	};
 
-	return write_contexts(s, out, tpl, repl, user);
+	/* the lines with %{USERID} alone are not about the name */
+	return write_contexts(s, out, tpl, repl, user,
+			      name_is_path(user) ? TEMPLATE_USERNAME : NULL);
 }
 
 static int write_user_context(genhomedircon_settings_t *s, FILE *out,
@@ -1367,7 +1396,8 @@ static int write_user_context(genhomedircon_settings_t *s, FILE *out,
 		{ NULL, NULL }
 	};
 
-	return write_contexts(s, out, tpl, repl, user);
+	return write_contexts(s, out, tpl, repl, user,
+			      name_is_path(user) ? TEMPLATE_USER : NULL);
 }
 
 static int seuser_sort_func(const void *arg1, const void *arg2)
@@ -1985,6 +2015,13 @@ static int write_gen_home_dir_context(genhomedircon_settings_t *s, FILE *out,
 	}
 
 	for (; users; pop_user_entry(&users)) {
+		if (name_is_path(users) &&
+		    (user_context_tpl ||
+		     template_has(username_context_tpl, TEMPLATE_USERNAME))) {
+			WARN(s->h_semanage,
+			     "The name of %s, a member of the group %s, is not a single path component, leaving out the file contexts for its name.",
+			     users->name, users->login + 1);
+		}
 		if (write_home_dir_context(s, out, homedir_context_tpl, users))
 			goto err;
 		if (write_username_context(s, out, username_context_tpl, users))
