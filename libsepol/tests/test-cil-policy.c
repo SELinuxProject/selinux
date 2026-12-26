@@ -437,8 +437,89 @@ static void test_cil_policy_booleanif_block_order(void)
 	cil_db_destroy(&db);
 }
 
+static const char star_name_cil[] =
+	"(class file (create read))\n"
+	"(classorder (file))\n"
+	"(sid kernel)\n"
+	"(sidorder (kernel))\n"
+	"(sensitivity s0)\n"
+	"(sensitivityorder (s0))\n"
+	"(user u)\n"
+	"(role r)\n"
+	"(userrole u r)\n"
+	"(userlevel u (s0))\n"
+	"(userrange u ((s0) (s0)))\n"
+	"(type daemon_t)\n"
+	"(type daemon_tmp_t)\n"
+	"(type cond_t)\n"
+	"(type cond_tmp_t)\n"
+	"(type app_t)\n"
+	"(type app_tmp_t)\n"
+	"(type tmp_t)\n"
+	"(roletype r daemon_t)\n"
+	"(sidcontext kernel (u r daemon_t ((s0) (s0))))\n"
+	"(allow daemon_t tmp_t (file (create read)))\n"
+	"(boolean cond_b true)\n"
+	"(macro tmp_file ((type DOMAIN) (name NAME) (type FILE))\n"
+	"    (typetransition DOMAIN tmp_t file NAME FILE))\n"
+	"(call tmp_file (daemon_t \"*\" daemon_tmp_t))\n"
+	"(booleanif cond_b\n"
+	"    (true (call tmp_file (cond_t \"*\" cond_tmp_t))))\n"
+	"(call tmp_file (app_t \"db\" app_tmp_t))\n";
+
+/*
+ * A macro that takes the name of a type transition as a parameter is
+ * called with "*" for a transition without a name.
+ */
+static void test_cil_policy_typetransition_star_name(void)
+{
+	static const char *const expected[] = {
+		"\ntype_transition daemon_t tmp_t : file daemon_tmp_t;\n",
+		"\ntype_transition cond_t tmp_t : file cond_tmp_t;\n",
+		"\ntype_transition app_t tmp_t : file app_tmp_t \"db\";\n",
+	};
+	struct cil_db *db = NULL;
+	char *buf = NULL;
+	size_t len = 0;
+	size_t i;
+	FILE *out;
+
+	cil_db_init(&db);
+	cil_set_mls(db, mls);
+
+	if (cil_add_file(db, "star_name.cil", star_name_cil,
+			 strlen(star_name_cil)) != SEPOL_OK)
+		CU_FAIL_FATAL("Failed to parse policy");
+
+	if (cil_compile(db) != SEPOL_OK)
+		CU_FAIL_FATAL("Failed to compile policy");
+
+	out = open_memstream(&buf, &len);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
+	cil_write_policy_conf(out, db);
+	CU_ASSERT_FATAL(fclose(out) == 0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(buf);
+
+	for (i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+		if (strstr(buf, expected[i]) == NULL) {
+			CU_FAIL("statement missing from policy.conf");
+			fprintf(stderr, "\n<expected: '''%s'''>\n",
+				expected[i]);
+		}
+	}
+	CU_ASSERT_PTR_NULL(strstr(buf, "\"*\""));
+
+	free(buf);
+	cil_db_destroy(&db);
+}
+
 int cil_policy_add_tests(CU_pSuite suite)
 {
+	if (NULL == CU_add_test(suite, "cil_policy_typetransition_star_name",
+				test_cil_policy_typetransition_star_name)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
 	if (NULL == CU_add_test(suite, "cil_policy_booleanif_block_order",
 				test_cil_policy_booleanif_block_order)) {
 		CU_cleanup_registry();

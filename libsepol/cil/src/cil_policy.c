@@ -1310,6 +1310,13 @@ cil_nametypetransition_to_policy(FILE *out,
 
 	class_list = cil_expand_class(trans->obj);
 	cil_list_for_each(i1, class_list) {
+		/* The name "*" stands for no name */
+		if (name->fqn == CIL_KEY_STAR) {
+			fprintf(out, "type_transition %s %s : %s %s;\n",
+				src->fqn, tgt->fqn, DATUM(i1->data)->fqn,
+				res->fqn);
+			continue;
+		}
 		fprintf(out, "type_transition %s %s : %s %s \"%s\";\n",
 			src->fqn, tgt->fqn, DATUM(i1->data)->fqn, res->fqn,
 			name->fqn);
