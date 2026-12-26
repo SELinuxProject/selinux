@@ -25,6 +25,7 @@ import itertools
 
 from . import access
 from . import objectmodel
+from . import refpolicy
 from . import util
 
 
@@ -121,7 +122,22 @@ class AccessMatcher:
             diff = av_prov.perms.difference(av_req.perms)
             return self.perm_maps.getdefault_distance(av_req.obj_class, diff)
 
-    def av_distance(self, req, prov):
+    def bind_param(self, id, req, params):
+        """Return what a call of the interface generated for req
+        passes for the parameter id (see policygen.call_interface),
+        or id itself if it is not a parameter or its use is not known.
+        """
+        if params and id in params:
+            field = params[id].type
+            if field == refpolicy.SRC_TYPE:
+                return req.src_type
+            elif field == refpolicy.TGT_TYPE:
+                return req.tgt_type
+            elif field == refpolicy.OBJ_CLASS:
+                return req.obj_class
+        return id
+
+    def av_distance(self, req, prov, params=None):
         """Determine the 'distance' between 2 access vectors.
 
         This function is used to find an access vector that matches
@@ -148,6 +164,11 @@ class AccessMatcher:
                 access being matched.
           prov - [AccessVector] The access provided. This is the potential
                  match that is being evaluated for req.
+          params - [dict] The parameters (Param objects by name) of the
+                   interface that prov is from, if any. A parameter in
+                   prov then stands for what a call of the interface
+                   generated for req passes for it rather than for any
+                   type or object class.
         Returns:
           0   : Exact match between the access vectors.
 
@@ -164,11 +185,14 @@ class AccessMatcher:
 
         # Get the difference between the types. The addition is safe
         # here because type_distance only returns 0 or negative.
-        dist += self.type_distance(req.src_type, prov.src_type)
-        dist += self.type_distance(req.tgt_type, prov.tgt_type)
+        dist += self.type_distance(req.src_type,
+                                   self.bind_param(prov.src_type, req, params))
+        dist += self.type_distance(req.tgt_type,
+                                   self.bind_param(prov.tgt_type, req, params))
 
         # Object class distance
-        if req.obj_class != prov.obj_class and not access.is_idparam(prov.obj_class):
+        prov_obj_class = self.bind_param(prov.obj_class, req, params)
+        if req.obj_class != prov_obj_class and not access.is_idparam(prov_obj_class):
             dist -= self.obj_penalty
 
         # Permission distance
@@ -193,7 +217,7 @@ class AccessMatcher:
             else:
                 return dist + pdist
 
-    def av_set_match(self, av_set, av):
+    def av_set_match(self, av_set, av, params=None):
         """
 
         """
@@ -201,7 +225,7 @@ class AccessMatcher:
 
         # Get the distance for each access vector
         for x in av_set:
-            tmp = self.av_distance(av, x)
+            tmp = self.av_distance(av, x, params)
             if dist is None:
                 dist = tmp
             elif tmp >= 0:
@@ -241,7 +265,7 @@ class AccessMatcher:
                 #print "iv %s not enabled" % iv.name
                 continue
 
-            dist = self.av_set_match(iv.access, av)
+            dist = self.av_set_match(iv.access, av, iv.params)
             if dist >= 0:
                 m = Match(iv, dist)
                 match_list.append(m)

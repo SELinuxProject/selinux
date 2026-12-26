@@ -7,6 +7,7 @@ from test_audit import *
 from test_audit_xperms import *
 from test_audit_access_list import *
 from test_dmesg import *
+from test_matching_params import *
 from test_refpolicy import *
 from test_refparser import *
 from test_policygen import *
