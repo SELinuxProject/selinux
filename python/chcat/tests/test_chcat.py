@@ -252,6 +252,18 @@ class ChcatRangeTests(unittest.TestCase):
         self.assertEqual(len(cats), 1024)
         self.assertEqual(chcat.collapseCats(cats), "c0.c1023")
 
+    def test_reversed_range(self):
+        "Verify that a range with its ends the wrong way round is refused"
+        chcat = load_chcat({})
+        for cats in ["c5.c1", "c2.c1", "c10.c9", "s1:c5.c1", "c1.c3,c9.c8", "c9.c8,c1"]:
+            with self.subTest(cats=cats):
+                # as the main program does for "chcat CATS FILE"
+                with self.assertRaisesRegex(ValueError, r"Invalid category range c\d+\.c\d+$"):
+                    chcat.translate(cats.split(","))
+        self.assertEqual(chcat.translate(["c5.c5"]), ["s0", "c5"])
+        self.assertEqual(chcat.translate(["c1.c3", "c8.c9"]), ["s0", "c1", "c2", "c3", "c8", "c9"])
+        self.assertEqual(chcat.translate(["s1:c1.c2"]), ["s1", "c1", "c2"])
+
     def test_login_remove(self):
         "Verify that a category is removed from a range of any size"
         for level, expected in [
