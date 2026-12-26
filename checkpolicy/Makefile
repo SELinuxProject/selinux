@@ -76,6 +76,7 @@ test: checkpolicy checkmodule tests/test-type-enabled
 	sh ./tests/test_require_user.sh
 	sh ./tests/test_alias_required_attribute.sh
 	sh ./tests/test_filename_trans_self.sh
+	sh ./tests/test_mlsconstrain_user.sh
 
 tests/test-type-enabled: tests/test_type_enabled.c $(LIBSEPOLA)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS_LIBSEPOLA)

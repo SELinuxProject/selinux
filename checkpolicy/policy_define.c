@@ -4759,6 +4759,11 @@ int define_user(void)
 	int l;
 
 	if (pass == 1) {
+		/* The MLS constraints come before the user statements in the
+		 * grammar and look user names up in pass 2, so the user has
+		 * to exist by then, just like a type or a role does. */
+		if (declare_user() == NULL)
+			return -1;
 		while ((id = queue_remove(id_queue)))
 			free(id);
 		if (mlspol) {
