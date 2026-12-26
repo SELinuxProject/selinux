@@ -222,11 +222,14 @@ class AVCMessage(AuditMessage):
         found_access = False
         
         for i in range(len(recs)):
-            if recs[i] == "{":
+            # The verdict and the access list open the message. Anything
+            # after them, e.g. text supplied by a userspace object manager,
+            # must not be taken as a second verdict or as more accesses.
+            if recs[i] == "{" and not found_access:
                 i = self.__parse_access(recs, i + 1)
                 found_access = True
                 continue
-            elif recs[i] == "granted":
+            elif recs[i] == "granted" and not found_access:
                 self.denial = False
             
             fields = recs[i].split("=")
