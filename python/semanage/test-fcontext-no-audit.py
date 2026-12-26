@@ -171,7 +171,7 @@ class FcontextNoAuditTests(unittest.TestCase):
 
         for message in (
                 'Successful:  resrc=fcontext op=add tglob="%s" ftype=any tcontext=system_u:object_r:test_t:s0' % spec,
-                'Successful:  resrc=fcontext op=modify tglob="%s" ftype=any tcontext=system_u:object_r:other_t:' % spec,
+                'Successful:  resrc=fcontext op=modify tglob="%s" ftype=any tcontext=system_u:object_r:other_t:s0' % spec,
                 'Successful:  resrc=fcontext op=delete tglob="%s" ftype=any' % spec):
             self.assertIn(message, self.messages)
 

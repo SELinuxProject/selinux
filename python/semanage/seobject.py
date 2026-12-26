@@ -857,9 +857,14 @@ class seluserRecords(semanageRecords):
         if rc < 0:
             raise ValueError(_("Could not add SELinux user %s") % name)
 
+        serange = semanage_user_get_mlsrange(u) or ""
+        (rc, rlist) = semanage_user_get_roles(self.sh, u)
+        if rc < 0:
+            raise ValueError(_("Could not list roles for user %s") % name)
+
         semanage_user_key_free(k)
         semanage_user_free(u)
-        self.mylog.log("seuser", sename=name, serole=",".join(roles), serange=serange)
+        self.mylog.log("seuser", sename=name, serole=",".join(rlist), serange=serange)
 
     def add(self, name, roles, selevel, serange, prefix):
         try:
@@ -889,7 +894,6 @@ class seluserRecords(semanageRecords):
     def __modify(self, name, roles=[], selevel="", serange="", prefix=""):
         oldserole = ""
         oldserange = ""
-        newroles = " ".join(roles)
         if prefix == "" and len(roles) == 0 and serange == "" and selevel == "":
             if is_mls_enabled == 1:
                 raise ValueError(_("Requires prefix, roles, level or range"))
@@ -943,10 +947,15 @@ class seluserRecords(semanageRecords):
         if rc < 0:
             raise ValueError(_("Could not modify SELinux user %s") % name)
 
+        serange = semanage_user_get_mlsrange(u)
+        (rc, rlist) = semanage_user_get_roles(self.sh, u)
+        if rc < 0:
+            raise ValueError(_("Could not list roles for user %s") % name)
+
         semanage_user_key_free(k)
         semanage_user_free(u)
 
-        role = ",".join(newroles.split())
+        role = ",".join(rlist)
         oldserole = ",".join(oldserole.split())
         self.mylog.log("seuser", sename=name, oldsename=name, serole=role, serange=serange, oldserole=oldserole, oldserange=oldserange)
 
@@ -1160,6 +1169,10 @@ class portRecords(semanageRecords):
         if rc < 0:
             raise ValueError(_("Could not set port context for {proto}/{port}").format(proto=proto, port=port))
 
+        (rc, tcontext) = semanage_context_to_string(self.sh, con)
+        if rc < 0:
+            raise ValueError(_("Could not convert context to string for {proto}/{port}").format(proto=proto, port=port))
+
         rc = semanage_port_modify_local(self.sh, k, p)
         if rc < 0:
             raise ValueError(_("Could not add port {proto}/{port}").format(proto=proto, port=port))
@@ -1168,7 +1181,7 @@ class portRecords(semanageRecords):
         semanage_port_key_free(k)
         semanage_port_free(p)
 
-        self.mylog.log_change("resrc=port op=add lport=%s proto=%s tcontext=%s:%s:%s:%s" % (port, socket.getprotobyname(proto), "system_u", "object_r", type, serange))
+        self.mylog.log_change("resrc=port op=add lport=%s proto=%s tcontext=%s" % (port, socket.getprotobyname(proto), tcontext))
 
     def add(self, port, proto, serange, type):
         self.begin()
@@ -1222,13 +1235,14 @@ class portRecords(semanageRecords):
 
         con = semanage_port_get_con(p)
 
-        if is_mls_enabled == 1:
-            if serange == "":
-                serange = "s0"
-            else:
-                semanage_context_set_mls(self.sh, con, untranslate(serange))
+        if (is_mls_enabled == 1) and (serange != ""):
+            semanage_context_set_mls(self.sh, con, untranslate(serange))
         if setype != "":
             semanage_context_set_type(self.sh, con, setype)
+
+        (rc, tcontext) = semanage_context_to_string(self.sh, con)
+        if rc < 0:
+            raise ValueError(_("Could not convert context to string for {proto}/{port}").format(proto=proto, port=port))
 
         rc = semanage_port_modify_local(self.sh, k, p)
         if rc < 0:
@@ -1237,7 +1251,7 @@ class portRecords(semanageRecords):
         semanage_port_key_free(k)
         semanage_port_free(p)
 
-        self.mylog.log_change("resrc=port op=modify lport=%s proto=%s tcontext=%s:%s:%s:%s" % (port, socket.getprotobyname(proto), "system_u", "object_r", setype, serange))
+        self.mylog.log_change("resrc=port op=modify lport=%s proto=%s tcontext=%s" % (port, socket.getprotobyname(proto), tcontext))
 
     def modify(self, port, proto, serange, setype):
         self.begin()
@@ -2012,6 +2026,10 @@ class nodeRecords(semanageRecords):
         if rc < 0:
             raise ValueError(_("Could not set addr context for %s") % addr)
 
+        (rc, tcontext) = semanage_context_to_string(self.sh, con)
+        if rc < 0:
+            raise ValueError(_("Could not convert context to string for %s") % addr)
+
         rc = semanage_node_modify_local(self.sh, k, node)
         if rc < 0:
             raise ValueError(_("Could not add addr %s") % addr)
@@ -2020,7 +2038,7 @@ class nodeRecords(semanageRecords):
         semanage_node_key_free(k)
         semanage_node_free(node)
 
-        self.mylog.log_change("resrc=node op=add laddr=%s netmask=%s proto=%s tcontext=%s:%s:%s:%s" % (addr, mask, audit_proto, "system_u", "object_r", ctype, serange))
+        self.mylog.log_change("resrc=node op=add laddr=%s netmask=%s proto=%s tcontext=%s" % (addr, mask, audit_proto, tcontext))
 
     def add(self, addr, mask, proto, serange, ctype):
         self.begin()
@@ -2084,6 +2102,10 @@ class nodeRecords(semanageRecords):
         if setype != "":
             semanage_context_set_type(self.sh, con, setype)
 
+        (rc, tcontext) = semanage_context_to_string(self.sh, con)
+        if rc < 0:
+            raise ValueError(_("Could not convert context to string for %s") % addr)
+
         rc = semanage_node_modify_local(self.sh, k, node)
         if rc < 0:
             raise ValueError(_("Could not modify addr %s") % addr)
@@ -2091,7 +2113,7 @@ class nodeRecords(semanageRecords):
         semanage_node_key_free(k)
         semanage_node_free(node)
 
-        self.mylog.log_change("resrc=node op=modify laddr=%s netmask=%s proto=%s tcontext=%s:%s:%s:%s" % (addr, mask, audit_proto, "system_u", "object_r", setype, serange))
+        self.mylog.log_change("resrc=node op=modify laddr=%s netmask=%s proto=%s tcontext=%s" % (addr, mask, audit_proto, tcontext))
 
     def modify(self, addr, mask, proto, serange, setype):
         self.begin()
@@ -2240,6 +2262,10 @@ class interfaceRecords(semanageRecords):
         if rc < 0:
             raise ValueError(_("Could not set message context for %s") % interface)
 
+        (rc, tcontext) = semanage_context_to_string(self.sh, con)
+        if rc < 0:
+            raise ValueError(_("Could not convert context to string for %s") % interface)
+
         rc = semanage_iface_modify_local(self.sh, k, iface)
         if rc < 0:
             raise ValueError(_("Could not add interface %s") % interface)
@@ -2248,7 +2274,7 @@ class interfaceRecords(semanageRecords):
         semanage_iface_key_free(k)
         semanage_iface_free(iface)
 
-        self.mylog.log_change("resrc=interface op=add netif=%s tcontext=%s:%s:%s:%s" % (interface, "system_u", "object_r", ctype, serange))
+        self.mylog.log_change("resrc=interface op=add netif=%s tcontext=%s" % (interface, tcontext))
 
     def add(self, interface, serange, ctype):
         self.begin()
@@ -2304,6 +2330,10 @@ class interfaceRecords(semanageRecords):
         if setype != "":
             semanage_context_set_type(self.sh, con, setype)
 
+        (rc, tcontext) = semanage_context_to_string(self.sh, con)
+        if rc < 0:
+            raise ValueError(_("Could not convert context to string for %s") % interface)
+
         rc = semanage_iface_modify_local(self.sh, k, iface)
         if rc < 0:
             raise ValueError(_("Could not modify interface %s") % interface)
@@ -2311,7 +2341,7 @@ class interfaceRecords(semanageRecords):
         semanage_iface_key_free(k)
         semanage_iface_free(iface)
 
-        self.mylog.log_change("resrc=interface op=modify netif=%s tcontext=%s:%s:%s:%s" % (interface, "system_u", "object_r", setype, serange))
+        self.mylog.log_change("resrc=interface op=modify netif=%s tcontext=%s" % (interface, tcontext))
 
     def modify(self, interface, serange, setype):
         self.begin()
@@ -2558,6 +2588,7 @@ class fcontextRecords(semanageRecords):
             raise ValueError(_("Could not create file context for %s") % target)
 
         rc = semanage_fcontext_set_expr(self.sh, fcontext, target)
+        tcontext = "<<none>>"
         if type != "<<none>>":
             con = self.createcon(target, seuser)
 
@@ -2569,6 +2600,11 @@ class fcontextRecords(semanageRecords):
                 rc = semanage_context_set_mls(self.sh, con, serange)
                 if rc < 0:
                     raise ValueError(_("Could not set mls fields in file context for %s") % target)
+
+            (rc, tcontext) = semanage_context_to_string(self.sh, con)
+            if rc < 0:
+                raise ValueError(_("Could not convert context to string for %s") % target)
+
             rc = semanage_fcontext_set_con(self.sh, fcontext, con)
             if rc < 0:
                 raise ValueError(_("Could not set file context for %s") % target)
@@ -2584,10 +2620,7 @@ class fcontextRecords(semanageRecords):
         semanage_fcontext_key_free(k)
         semanage_fcontext_free(fcontext)
 
-        if not seuser:
-            seuser = "system_u"
-
-        self.mylog.log_change("resrc=fcontext op=add %s ftype=%s tcontext=%s:%s:%s:%s" % (encode_nv_string("tglob", target), ftype_to_audit[ftype], seuser, "object_r", type, serange))
+        self.mylog.log_change("resrc=fcontext op=add %s ftype=%s tcontext=%s" % (encode_nv_string("tglob", target), ftype_to_audit[ftype], tcontext))
 
     def add(self, target, type, ftype="", serange="", seuser="system_u"):
         self.begin()
@@ -2668,10 +2701,15 @@ class fcontextRecords(semanageRecords):
             if setype != "":
                 semanage_context_set_type(self.sh, con, setype)
 
+            (rc, tcontext) = semanage_context_to_string(self.sh, con)
+            if rc < 0:
+                raise ValueError(_("Could not convert context to string for %s") % target)
+
             rc = semanage_fcontext_set_con(self.sh, fcontext, con)
             if rc < 0:
                 raise ValueError(_("Could not set file context for %s") % target)
         else:
+            tcontext = "<<none>>"
             rc = semanage_fcontext_set_con(self.sh, fcontext, None)
             if rc < 0:
                 raise ValueError(_("Could not set file context for %s") % target)
@@ -2683,10 +2721,7 @@ class fcontextRecords(semanageRecords):
         semanage_fcontext_key_free(k)
         semanage_fcontext_free(fcontext)
 
-        if not seuser:
-            seuser = "system_u"
-
-        self.mylog.log_change("resrc=fcontext op=modify %s ftype=%s tcontext=%s:%s:%s:%s" % (encode_nv_string("tglob", target), ftype_to_audit[ftype], seuser, "object_r", setype, serange))
+        self.mylog.log_change("resrc=fcontext op=modify %s ftype=%s tcontext=%s" % (encode_nv_string("tglob", target), ftype_to_audit[ftype], tcontext))
 
     def modify(self, target, setype, ftype, serange, seuser):
         self.begin()
