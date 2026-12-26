@@ -1840,7 +1840,7 @@ int sepol_load_policy(void *data, size_t len)
 		return -ENOMEM;
 
 	if (policydb_read(&newpolicydb, fp, 1)) {
-		policydb_destroy(&mypolicydb);
+		policydb_destroy(&newpolicydb);
 		return -EINVAL;
 	}
 

@@ -9,6 +9,7 @@ libsepol-tests
 /regression/test_cil_hashtab_failure
 /regression/test_cil_rangetransition
 /regression/test_neverallowxperm_cond
+/regression/test_load_policy_error
 /regression/test_policydb_destroy_twice
 /regression/test_cil_deny_tail
 /regression/test_cil_typeattr_oom

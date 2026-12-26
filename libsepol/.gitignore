@@ -12,6 +12,7 @@ tests/regression/test_cil_empty_allowx
 tests/regression/test_cil_permissionx_range
 tests/regression/test_netifcon_order
 tests/regression/test_neverallowxperm_cond
+tests/regression/test_load_policy_error
 tests/regression/test_policydb_destroy_twice
 tests/regression/test_cil_deny_tail
 tests/regression/test_cil_typeattr_oom
