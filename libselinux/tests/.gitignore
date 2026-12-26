@@ -64,3 +64,4 @@ test-restorecon-digest
 /test-boolean-sub
 /test-matchpathcon-fini
 /test-avc-create-reload
+/test-label-parse-oom

@@ -91,7 +91,7 @@ static int process_line(const char *path, char *line_buf, unsigned int line_num,
 			catalog_t *catalog)
 {
 	spec_t *spec = &catalog->specs[catalog->nspec];
-	char *type, *key, *context, *temp;
+	char *field[4], *type, *key, *context, *temp;
 	int items;
 
 	/* Cut off comments */
@@ -102,18 +102,30 @@ static int process_line(const char *path, char *line_buf, unsigned int line_num,
 	/*
 	 * Every entry must have the following format
 	 *   <object class> <object name> <security context>
+	 *
+	 * Split the line where it stands, so that telling a malformed
+	 * line from a good one never hinges on an allocation.
 	 */
-	type = key = context = temp = NULL;
-	items = sscanf(line_buf, "%ms %ms %ms %ms", &type, &key, &context,
-		       &temp);
+	for (items = 0; items < 4; items++) {
+		while (isspace((unsigned char)*line_buf))
+			line_buf++;
+		if (*line_buf == '\0')
+			break;
+		field[items] = line_buf;
+		while (*line_buf != '\0' && !isspace((unsigned char)*line_buf))
+			line_buf++;
+		if (*line_buf != '\0')
+			*line_buf++ = '\0';
+	}
 	if (items != 3) {
 		if (items > 0)
 			selinux_log(
 				SELINUX_WARNING,
 				"%s:  line %u has invalid format, skipped\n",
 				path, line_num);
-		goto skip;
+		return 0;
 	}
+	type = field[0];
 
 	/*
 	 * Set up individual spec entry
@@ -148,22 +160,20 @@ static int process_line(const char *path, char *line_buf, unsigned int line_num,
 		selinux_log(SELINUX_WARNING,
 			    "%s:  line %u has invalid object type %s\n", path,
 			    line_num, type);
-		goto skip;
+		return 0;
 	}
 
-	free(type);
+	key = strdup(field[1]);
+	context = strdup(field[2]);
+	if (!key || !context) {
+		free(key);
+		free(context);
+		return -1;
+	}
 	spec->key = key;
 	spec->lr.ctx_raw = context;
 
 	catalog->nspec++;
-
-	return 0;
-
-skip:
-	free(type);
-	free(key);
-	free(context);
-	free(temp);
 
 	return 0;
 }
@@ -350,6 +360,9 @@ static catalog_t *db_init(const struct selinux_opt *opts, unsigned nopts,
 		if (process_line(path, line_buf, ++line_num, catalog) < 0)
 			goto out_error;
 	}
+	/* getline(3) also returns -1 when it cannot read or allocate */
+	if (!feof(filp))
+		goto out_error;
 
 	if (digest_add_specfile(rec->digest, filp, NULL, sb.st_size, path) < 0)
 		goto out_error;

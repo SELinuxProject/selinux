@@ -95,6 +95,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-boolean-sub
 	./test-matchpathcon-fini
 	./test-avc-create-reload
+	./test-label-parse-oom
 
 clean:
 	rm -f test-config-mode
@@ -103,6 +104,7 @@ clean:
 	rm -f test-boolean-sub
 	rm -f test-matchpathcon-fini
 	rm -f test-avc-create-reload
+	rm -f test-label-parse-oom
 	rm -f test-netlink-overrun
 	rm -f test-substitution-oom
 	rm -f test-selinuxmnt-oom
@@ -342,6 +344,11 @@ AVC_RELOAD_WRAPS = security_getenforce security_compute_av_flags_raw security_co
 test: test-avc-create-reload
 test-avc-create-reload: test_avc_create_reload.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(AVC_RELOAD_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
+
+PARSE_OOM_WRAPS = malloc calloc strdup getline __getdelim sscanf __isoc99_sscanf __isoc23_sscanf
+test: test-label-parse-oom
+test-label-parse-oom: test_label_parse_oom.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(PARSE_OOM_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-matchpathcon-fini
 test-matchpathcon-fini: test_matchpathcon_fini.c ../src/libselinux.a
