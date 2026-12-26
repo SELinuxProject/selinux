@@ -1338,7 +1338,11 @@ void policydb_destroy(policydb_t *p)
 		free(p->attr_type_map);
 	}
 
-	return;
+	/*
+	 * Leave nothing that points to what was freed: the owner of a policy
+	 * that a function destroyed after an error destroys it again.
+	 */
+	memset(p, 0, sizeof(*p));
 }
 
 void symtabs_destroy(symtab_t *symtab)
