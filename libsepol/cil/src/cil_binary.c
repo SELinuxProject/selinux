@@ -4886,42 +4886,42 @@ static int __cil_contexts_to_policydb(policydb_t *pdb, const struct cil_db *db)
 {
 	int rc = SEPOL_ERR;
 
-	rc = cil_portcon_to_policydb(pdb, db->portcon);
-	if (rc != SEPOL_OK) {
-		goto exit;
-	}
+	if (db->target_platform == SEPOL_TARGET_SELINUX) {
+		rc = cil_portcon_to_policydb(pdb, db->portcon);
+		if (rc != SEPOL_OK) {
+			goto exit;
+		}
 
-	rc = cil_netifcon_to_policydb(pdb, db->netifcon);
-	if (rc != SEPOL_OK) {
-		goto exit;
-	}
+		rc = cil_netifcon_to_policydb(pdb, db->netifcon);
+		if (rc != SEPOL_OK) {
+			goto exit;
+		}
 
-	rc = cil_nodecon_to_policydb(pdb, db->nodecon);
-	if (rc != SEPOL_OK) {
-		goto exit;
-	}
+		rc = cil_nodecon_to_policydb(pdb, db->nodecon);
+		if (rc != SEPOL_OK) {
+			goto exit;
+		}
 
-	rc = cil_fsuse_to_policydb(pdb, db->fsuse);
-	if (rc != SEPOL_OK) {
-		goto exit;
-	}
+		rc = cil_fsuse_to_policydb(pdb, db->fsuse);
+		if (rc != SEPOL_OK) {
+			goto exit;
+		}
 
-	rc = cil_genfscon_to_policydb(pdb, db->genfscon);
-	if (rc != SEPOL_OK) {
-		goto exit;
-	}
+		rc = cil_genfscon_to_policydb(pdb, db->genfscon);
+		if (rc != SEPOL_OK) {
+			goto exit;
+		}
 
-	rc = cil_ibpkeycon_to_policydb(pdb, db->ibpkeycon);
-	if (rc != SEPOL_OK) {
-		goto exit;
-	}
+		rc = cil_ibpkeycon_to_policydb(pdb, db->ibpkeycon);
+		if (rc != SEPOL_OK) {
+			goto exit;
+		}
 
-	rc = cil_ibendportcon_to_policydb(pdb, db->ibendportcon);
-	if (rc != SEPOL_OK) {
-		goto exit;
-	}
-
-	if (db->target_platform == SEPOL_TARGET_XEN) {
+		rc = cil_ibendportcon_to_policydb(pdb, db->ibendportcon);
+		if (rc != SEPOL_OK) {
+			goto exit;
+		}
+	} else if (db->target_platform == SEPOL_TARGET_XEN) {
 		rc = cil_pirqcon_to_policydb(pdb, db->pirqcon);
 		if (rc != SEPOL_OK) {
 			goto exit;
