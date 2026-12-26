@@ -60,5 +60,6 @@ test-restorecon-digest
 /test-validate-lifetime
 /test-matchpathcon-verify
 /test-class-cache-flush
+/test-matchpathcon-realpath
 /test-restorecon-mounts
 /test-audit2why-reason-buf

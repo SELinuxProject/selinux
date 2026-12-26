@@ -77,6 +77,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-digest-rule-order
 	./test-restorecon-alt-rootpath
 	./test-restorecon-foreign-proc
+	./test-matchpathcon-realpath
 	./test-audit2why-reason-buf
 	./test-avc-open-setenforce
 	./test-context-check-failure
@@ -140,6 +141,7 @@ clean:
 	rm -f test-compare-order
 	rm -f test-validate-lifetime
 	rm -f test-matchpathcon-verify
+	rm -f test-matchpathcon-realpath
 	rm -f test-restorecon-mounts
 	rm -f test-audit2why-reason-buf
 	rm -f test-class-cache-flush
@@ -350,6 +352,10 @@ test-validate-lifetime: test_validate_lifetime.c ../src/libselinux.a
 test: test-class-cache-flush
 test-class-cache-flush: test_class_cache_flush.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=security_compute_av_flags_raw $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-matchpathcon-realpath
+test-matchpathcon-realpath: test_matchpathcon_realpath.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
 
 MOUNTS_WRAPS = getfilecon_raw lgetfilecon_raw is_selinux_enabled fopen fopen64 poll
 test: test-restorecon-mounts

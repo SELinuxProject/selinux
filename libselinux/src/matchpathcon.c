@@ -463,6 +463,7 @@ int realpath_not_final(const char *name, char *resolved_path)
 	tmp_path = strdup(name);
 	if (!tmp_path) {
 		myprintf("symlink_realpath(%s) strdup() failed: %m\n", name);
+		errno = ENOMEM;
 		rc = -1;
 		goto out;
 	}
@@ -482,7 +483,10 @@ int realpath_not_final(const char *name, char *resolved_path)
 	}
 
 	if (!p) {
+		int saved_errno = errno;
+
 		myprintf("symlink_realpath(%s) realpath() failed: %m\n", name);
+		errno = saved_errno;
 		rc = -1;
 		goto out;
 	}
@@ -505,6 +509,19 @@ out:
 	return rc;
 }
 
+/*
+ * A path that realpath(3) cannot resolve is matched as it is given when no
+ * file can be reached through it: nothing has the name, or a part of it is
+ * not a directory, cannot be searched or is a loop of symbolic links.  After
+ * any other failure, as for a name that is too long for realpath(3) but not
+ * for the kernel, the path may name a file that is somewhere else, and the
+ * context for the unresolved name must not be returned.
+ */
+static int path_is_unreachable(int err)
+{
+	return err == ENOENT || err == ENOTDIR || err == EACCES || err == ELOOP;
+}
+
 static int matchpathcon_internal(const char *path, mode_t mode, char **con)
 {
 	char stackpath[PATH_MAX + 1];
@@ -515,10 +532,14 @@ static int matchpathcon_internal(const char *path, mode_t mode, char **con)
 	if (S_ISLNK(mode)) {
 		if (!realpath_not_final(path, stackpath))
 			path = stackpath;
+		else if (!path_is_unreachable(errno))
+			return -1;
 	} else {
 		p = realpath(path, stackpath);
 		if (p)
 			path = p;
+		else if (!path_is_unreachable(errno))
+			return -1;
 	}
 
 	return notrans ? selabel_lookup_raw(hnd, con, path, mode) :
@@ -578,10 +599,14 @@ int selinux_file_context_verify(const char *path, mode_t mode)
 	if (S_ISLNK(mode)) {
 		if (!realpath_not_final(path, stackpath))
 			path = stackpath;
+		else if (!path_is_unreachable(errno))
+			return -1;
 	} else {
 		p = realpath(path, stackpath);
 		if (p)
 			path = p;
+		else if (!path_is_unreachable(errno))
+			return -1;
 	}
 
 	rc = lgetfilecon_raw(path, &con);

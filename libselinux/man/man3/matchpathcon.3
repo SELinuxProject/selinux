@@ -111,6 +111,16 @@ its first invocation with a NULL
 .I path,
 defaulting to the active file contexts configuration.
 
+A
+.I pathname
+that cannot be resolved because it does not exist, because a part of it
+is not a directory or cannot be searched, or because of a loop of symbolic
+links is matched as specified.  If it cannot be resolved for any other
+reason,
+.BR matchpathcon ()
+fails rather than match the unresolved
+.I pathname.
+
 .BR matchpathcon_index ()
 is the same as
 .BR matchpathcon ()
