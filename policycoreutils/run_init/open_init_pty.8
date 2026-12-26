@@ -43,6 +43,14 @@ output of the child process to the physical terminal.
 It sets up the pseudo terminal properly based on the physical terminal
 attributes, and then sets the user's terminal to RAW mode, taking care
 to reset it on exit.
+.PP
+When the standard input has come to its end and everything read from it
+has been handed to the child process, the end of input is signalled to
+the child with an end-of-file character on the pseudo terminal, each time
+that the child reads from it.
+This is only done while the pseudo terminal is in canonical mode.
+A program that has switched the pseudo terminal to another mode and waits
+for input there is not told that the input has ended.
 .SH AUTHOR
 This manual page was written by Manoj Srivastava <srivasta@debian.org>,
 for the Debian GNU/Linux system.

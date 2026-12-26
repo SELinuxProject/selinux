@@ -26,6 +26,8 @@
  * * arch-tag: a5583d39-72b9-4cdf-ba1b-5678ea4cbe20
  */
 
+#define _GNU_SOURCE /* ptsname() */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,12 +40,16 @@
 #include <pty.h> /* for forkpty */
 #include <termios.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <time.h>
 
+#include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/wait.h>
 
 #define MAXRETR 3 /* The max number of IO retries on a fd */
 #define BUFSIZE 2048 /* The ring buffer size */
+#define EOF_INTERVAL 100 /* ms from one try at signalling EOF to the next */
 
 static struct termios saved_termios;
 static int saved_fd = -1;
@@ -107,6 +113,7 @@ struct ring_buffer {
 	char *rptr;
 	size_t size; /* the number of bytes allocated for buf */
 	size_t count;
+	char last; /* the last byte that was read into the buffer */
 };
 
 static void rb_init(struct ring_buffer *b, char *buf, size_t size)
@@ -114,6 +121,7 @@ static void rb_init(struct ring_buffer *b, char *buf, size_t size)
 	b->buf = b->wptr = b->rptr = buf;
 	b->size = size;
 	b->count = 0;
+	b->last = 0;
 }
 
 static int rb_isempty(struct ring_buffer *b)
@@ -152,6 +160,7 @@ static ssize_t rb_read(struct ring_buffer *b, int fd)
 	if (n <= 0)
 		return n;
 
+	b->last = b->wptr[n - 1];
 	b->wptr += n;
 	b->count += n;
 	if (b->buf + b->size <= b->wptr)
@@ -215,6 +224,81 @@ static void setfd_atexit(void)
 	return;
 }
 
+static long long now_ms(void)
+{
+	struct timespec ts = { 0 };
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+}
+
+/*
+ * Tell the program on the pty that its input is over.  There is no way to
+ * close one direction of a pty; the line discipline only offers the EOF
+ * character, which means something in canonical mode alone and makes just
+ * one read(2) return.  Hence the caller comes here every EOF_INTERVAL from
+ * the moment stdin has ended and everything read from it was passed on.
+ *
+ * A pty that is not in canonical mode is left alone: the program has set
+ * the mode that it wants, and there the character would be input like any
+ * other.
+ */
+static void send_eof(int pty_master, int *unfinished_line)
+{
+	struct termios attr;
+	struct pollfd slave = { .fd = -1, .events = POLLIN };
+	const int flags = O_RDONLY | O_NOCTTY | O_NONBLOCK;
+	const char *name;
+	int i;
+
+	/* Opened per call: held open, it would mask the master's EIO. */
+#ifdef TIOCGPTPEER
+	slave.fd = ioctl(pty_master, TIOCGPTPEER, flags);
+#endif
+	if (slave.fd < 0) {
+		name = ptsname(pty_master);
+		if (name)
+			slave.fd = open(name, flags);
+	}
+	if (slave.fd < 0)
+		return;
+
+	/* Input, or an earlier EOF character, is still unread: not yet. */
+	if (poll(&slave, 1, 0) != 0 || tcgetattr(slave.fd, &attr) < 0)
+		goto out;
+
+	if (!(attr.c_lflag & ICANON) || attr.c_cc[VEOF] == _POSIX_VDISABLE)
+		goto out;
+
+	if (write(pty_master, &attr.c_cc[VEOF], 1) != 1)
+		goto out;
+
+	/*
+	 * After a last line without a newline, the first EOF character
+	 * hands that line to the program, and has to stay until the line is
+	 * read.  A program that leaves canonical mode before it reads the
+	 * line finds a NUL byte after it.
+	 */
+	if (*unfinished_line) {
+		*unfinished_line = 0;
+		goto out;
+	}
+
+	/*
+	 * The input now holds the EOF character and nothing else.  Unless a
+	 * reader takes it shortly, discard it again: left there, it turns
+	 * into a NUL byte should the program switch to non-canonical mode.
+	 */
+	for (i = 0; i < 5; i++) {
+		usleep(200);
+		if (poll(&slave, 1, 0) == 0)
+			goto out;
+	}
+	tcflush(slave.fd, TCIFLUSH);
+out:
+	close(slave.fd);
+}
+
 static void sigchld_handler(int asig __attribute__((unused)))
 {
 }
@@ -237,6 +321,9 @@ int main(int argc, char *argv[])
 	unsigned err_n_stdout = 0;
 
 	int done = 0;
+	long long next_eof = 0;
+	/* the input so far does not end in a newline */
+	int unfinished_line = 0;
 
 	/* the ring buffers */
 	char inbuf_mem[BUFSIZE];
@@ -254,6 +341,13 @@ int main(int argc, char *argv[])
 	/* We need I/O calls to fail with EINTR on SIGCHLD... */
 	if (signal(SIGCHLD, sigchld_handler) == SIG_ERR) {
 		perror("signal(SIGCHLD,...)");
+		exit(EX_OSERR);
+	}
+
+	/* Fill a closed stdin, or the pty master would get descriptor 0. */
+	if (fcntl(STDIN_FILENO, F_GETFD) < 0 &&
+	    open("/dev/null", O_RDONLY) < 0) {
+		perror("open(/dev/null)");
 		exit(EX_OSERR);
 	}
 
@@ -321,6 +415,7 @@ int main(int argc, char *argv[])
 	do {
 		/* Accept events only on fds, that we can handle now. */
 		int do_select = 0;
+		struct timeval eof_timer, *timeout = NULL;
 		FD_ZERO(&readfds);
 		FD_ZERO(&writefds);
 
@@ -344,6 +439,23 @@ int main(int argc, char *argv[])
 			do_select = 1;
 		}
 
+		/* stdin is over and fully relayed: let the program know. */
+		if (!done && err_n_stdin >= MAXRETR && rb_isempty(&inbuf) &&
+		    err_n_rpty < MAXRETR && err_n_wpty < MAXRETR) {
+			long long now = now_ms();
+
+			if (now >= next_eof) {
+				/* First let the child set up the pty. */
+				if (next_eof)
+					send_eof(pty_master, &unfinished_line);
+				next_eof = now + EOF_INTERVAL;
+			}
+			eof_timer.tv_sec = 0;
+			eof_timer.tv_usec = (next_eof - now) * 1000;
+			timeout = &eof_timer;
+			do_select = 1;
+		}
+
 		if (!do_select) {
 #ifdef DEBUG
 			fprintf(stderr,
@@ -356,8 +468,8 @@ int main(int argc, char *argv[])
 		}
 
 		errno = 0;
-		int select_rc =
-			select(pty_master + 1, &readfds, &writefds, NULL, NULL);
+		int select_rc = select(pty_master + 1, &readfds, &writefds,
+				       NULL, timeout);
 		if (select_rc < 0 && errno != EINTR) {
 			perror("select()");
 			exit(EX_IOERR);
@@ -409,6 +521,8 @@ int main(int argc, char *argv[])
 			if (n == 0 ||
 			    (n < 0 && errno != EINTR && errno != EAGAIN))
 				err_n_stdin++;
+			if (n > 0)
+				unfinished_line = inbuf.last != '\n';
 #ifdef DEBUG
 			if (n >= 0)
 				fprintf(stderr, "%d bytes read from stdin\n",

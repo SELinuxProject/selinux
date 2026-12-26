@@ -27,3 +27,5 @@ test:
 	sh ./tests/test_fixfiles_exit_status.sh
 	(cd semodule && $(MAKE) semodule)
 	LD_LIBRARY_PATH="$(CURDIR)/../libsemanage/src:$(TEST_LD_LIBRARY_PATH)" sh ./tests/test_semodule_lock_wait.sh
+	(cd run_init && $(MAKE) open_init_pty)
+	sh ./tests/test_open_init_pty_eof.sh
