@@ -38,13 +38,14 @@ all: $(SECILC) $(SECIL2CONF) $(SECIL2TREE) $(SECILCHECK) man
 $(SECILC): $(SECILC_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-test: $(SECILC) $(SECILCHECK)
+test: $(SECILC) $(SECIL2CONF) $(SECIL2TREE) $(SECILCHECK)
 	./$(SECILC) test/policy.cil
 	./$(SECILC) -c $(POL_VERS) -O -M 1 -f /dev/null -o opt-actual.bin test/opt-input.cil
 	$(CHECKPOLICY) -b -C -M -o opt-actual.cil opt-actual.bin >/dev/null
 	$(DIFF) test/opt-expected.cil opt-actual.cil
 	sh ./test/test_pipe_input.sh
 	CHECKPOLICY="$(CHECKPOLICY)" sh ./test/test_expanded_attribute.sh
+	sh ./test/test_read_failure.sh
 
 $(SECIL2CONF): $(SECIL2CONF_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
