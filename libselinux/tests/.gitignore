@@ -63,3 +63,4 @@ test-restorecon-digest
 /test-context-new
 /test-boolean-sub
 /test-matchpathcon-fini
+/test-avc-create-reload

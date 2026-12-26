@@ -925,6 +925,11 @@ int avc_compute_create(security_id_t ssid, security_id_t tsid,
 	/* avc_init needs to be called before this function */
 	assert(avc_running);
 
+	/* a policy load flushes the saved compute_create values */
+	if (!avc_using_threads && !avc_app_main_loop) {
+		(void)selinux_status_updated();
+	}
+
 	avc_get_lock(avc_lock);
 
 	/* check for a cached entry */
@@ -972,6 +977,15 @@ int avc_compute_member(security_id_t ssid, security_id_t tsid,
 	*newsid = NULL;
 	/* avc_init needs to be called before this function */
 	assert(avc_running);
+
+	/*
+	 * a policy load may change the number of the class: let the
+	 * callbacks of the application see the load first
+	 */
+	if (!avc_using_threads && !avc_app_main_loop) {
+		(void)selinux_status_updated();
+	}
+
 	avc_get_lock(avc_lock);
 
 	rc = security_compute_member_raw(ssid->ctx, tsid->ctx, tclass, &ctx);

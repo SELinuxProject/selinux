@@ -94,6 +94,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-context-new
 	./test-boolean-sub
 	./test-matchpathcon-fini
+	./test-avc-create-reload
 
 clean:
 	rm -f test-config-mode
@@ -101,6 +102,7 @@ clean:
 	rm -f test-context-new
 	rm -f test-boolean-sub
 	rm -f test-matchpathcon-fini
+	rm -f test-avc-create-reload
 	rm -f test-netlink-overrun
 	rm -f test-substitution-oom
 	rm -f test-selinuxmnt-oom
@@ -335,6 +337,11 @@ test-context-new: test_context_new.c ../src/libselinux.a
 test: test-boolean-sub
 test-boolean-sub: test_boolean_sub.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
+
+AVC_RELOAD_WRAPS = security_getenforce security_compute_av_flags_raw security_compute_create_raw security_compute_member_raw
+test: test-avc-create-reload
+test-avc-create-reload: test_avc_create_reload.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(AVC_RELOAD_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-matchpathcon-fini
 test-matchpathcon-fini: test_matchpathcon_fini.c ../src/libselinux.a
