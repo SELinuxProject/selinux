@@ -64,6 +64,7 @@ clean:
 	rm -f regression/test_cil_permissionx_range
 	rm -f regression/test_netifcon_order
 	rm -f regression/test_cil_hashtab_failure
+	rm -f regression/test_cil_rangetransition
 	rm -f $(policies)
 	rm -f policies/test-downgrade/policy.hi policies/test-downgrade/policy.lo
 
@@ -120,9 +121,17 @@ regression/test_cil_hashtab_failure: regression/test_cil_hashtab_failure.c $(LIB
 test-cil-hashtab-failure: regression/test_cil_hashtab_failure
 	./regression/test_cil_hashtab_failure
 
+regression/test_cil_rangetransition: regression/test_cil_rangetransition.c $(LIBSEPOL)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LIBSEPOL)
+
+test-cil-rangetransition: regression/test_cil_rangetransition
+	./regression/test_cil_rangetransition
+
+test: test-cil-rangetransition
+
 # With link time optimization the calls inside libsepol.a are not wrapped.
 ifeq (,$(findstring -flto,$(CFLAGS) $(LDFLAGS)))
 test: test-cil-hashtab-failure
 endif
 
-.PHONY: all policies clean test test-conditional-count test-conditional-order test-cil-context-cats test-cil-empty-allowx test-cil-permissionx-range test-netifcon-order test-cil-hashtab-failure
+.PHONY: all policies clean test test-conditional-count test-conditional-order test-cil-context-cats test-cil-empty-allowx test-cil-permissionx-range test-netifcon-order test-cil-hashtab-failure test-cil-rangetransition

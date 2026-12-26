@@ -1985,9 +1985,21 @@ int __cil_verify_helper(struct cil_tree_node *node, uint32_t *finished,
 		case CIL_PERMISSIONX:
 			rc = __cil_verify_permissionx(node->data, node);
 			break;
-		case CIL_RANGETRANSITION:
+		case CIL_RANGETRANSITION: {
+			struct cil_rangetransition *rangetrans = node->data;
+
 			rc = SEPOL_OK;
+			/* Verify range only when anonymous */
+			if (rangetrans->range->datum.name == NULL) {
+				rc = __cil_verify_levelrange(db,
+							     rangetrans->range);
+				if (rc != SEPOL_OK) {
+					cil_tree_log(node, CIL_ERR,
+						     "Invalid rangetransition");
+				}
+			}
 			break;
+		}
 		default:
 			rc = SEPOL_OK;
 			break;
