@@ -45,6 +45,7 @@
 #include "test-mls-cats.h"
 #include "test-cil-genfscon.h"
 #include "test-cil-policy.h"
+#include "test-cil-write-ast-classorder.h"
 
 #include <CUnit/Basic.h>
 #include <CUnit/Console.h>
@@ -114,6 +115,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(mls_cats);
 	DECLARE_SUITE(cil_genfscon);
 	DECLARE_SUITE(cil_policy);
+	DECLARE_SUITE(cil_write_ast_classorder);
 
 	if (verbose)
 		CU_basic_set_mode(CU_BRM_VERBOSE);

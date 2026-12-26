@@ -808,7 +808,16 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 	case CIL_CLASSORDER: {
 		struct cil_ordered *ordered = node->data;
 		fprintf(out, "(classorder ");
-		if (ordered->datums) {
+		if (ordered->datums &&
+		    ordered->strs->head->data == CIL_KEY_UNORDERED) {
+			/* Resolution leaves the keyword out of the datums */
+			struct cil_list_item *curr;
+			fprintf(out, "(%s", CIL_KEY_UNORDERED);
+			cil_list_for_each(curr, ordered->datums) {
+				fprintf(out, " %s", datum_to_str(curr->data));
+			}
+			fprintf(out, ")");
+		} else if (ordered->datums) {
 			write_datum_list(out, ordered->datums);
 		} else {
 			write_string_list(out, ordered->strs);
