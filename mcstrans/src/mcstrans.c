@@ -1679,8 +1679,6 @@ static char *compute_trans_from_raw(const char *level, domain_t *domain)
 		goto err;
 	}
 
-	int doInverse = l->sens > 0;
-
 	base_classification_t *bc, *last = NULL;
 	int done = 0;
 	for (bc = domain->base_classifications; bc && !done; bc = bc->next) {
@@ -1745,14 +1743,6 @@ static char *compute_trans_from_raw(const char *level, domain_t *domain)
 					word_t *w;
 					for (w = g->words; w && hamming;
 					     w = w->next) {
-						int cardinality =
-							ebitmap_cardinality(
-								&w->normal);
-						/* If the word is all inverse bits and the level does not have inverse bits - skip */
-						if (cardinality && !doInverse) {
-							continue;
-						}
-
 						/* skip words that contradict the level */
 						if (!ebitmap_contains(
 							    &l->cat,
