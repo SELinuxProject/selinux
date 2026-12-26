@@ -162,6 +162,15 @@ class PermMappings:
 
     def getdefault_distance(self, obj, perms):
         total = 0
+        # "*" is not the name of a permission: it stands for every
+        # permission of the object class.
+        if "*" in perms:
+            if obj not in self.classes:
+                # The permissions of an unknown class cannot be listed,
+                # assume a full access vector (32 permissions).
+                return 32 * self.default_weight
+            perms = set(perms).union(self.classes[obj])
+            perms.discard("*")
         for perm in perms:
             pm = self.getdefault(obj, perm)
             total += pm.weight
