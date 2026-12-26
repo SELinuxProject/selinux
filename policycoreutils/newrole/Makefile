@@ -105,6 +105,9 @@ tests/test_tty_restore: tests/test_tty_restore.c newrole.c
 tests/test_tty_class: tests/test_tty_class.c newrole.c $(EXTRA_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_OBJS) $(LDLIBS)
 
+tests/test_relabel_tty: tests/test_relabel_tty.c newrole.c $(EXTRA_OBJS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_OBJS) $(LDLIBS)
+
 tests/test_controlling_tty: tests/test_controlling_tty.c newrole.c $(EXTRA_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_OBJS) $(LDLIBS)
 
@@ -113,7 +116,7 @@ ifeq ($(AUDIT_LOG_PRIV),y)
 	TESTS += tests/test_audit_context
 	TESTS += tests/test_securetty_audit
 endif
-TESTS += tests/test_tty_class
+TESTS += tests/test_tty_class tests/test_relabel_tty
 
 test: $(TESTS)
 	for t in $(TESTS) ; do ./$$t || exit 1 ; done
@@ -121,7 +124,8 @@ test: $(TESTS)
 clean:
 	rm -f newrole *.o tests/test_tty_label tests/test_audit_context \
 		tests/test_tty_access tests/test_securetty_audit \
-		tests/test_tty_restore tests/test_tty_class tests/test_controlling_tty
+		tests/test_tty_restore tests/test_tty_class \
+		tests/test_relabel_tty tests/test_controlling_tty
 
 relabel: install
 	/sbin/restorecon $(DESTDIR)$(BINDIR)/newrole
