@@ -684,6 +684,9 @@ bad:
 static int validate_type_datum(sepol_handle_t *handle, const type_datum_t *type,
 			       const policydb_t *p, validate_t flavors[])
 {
+	const type_datum_t *upper;
+	int depth = 0;
+
 	if (validate_value(type->s.value, &flavors[SYM_TYPES]))
 		goto bad;
 
@@ -717,9 +720,23 @@ static int validate_type_datum(sepol_handle_t *handle, const type_datum_t *type,
 		   (type->flavor == TYPE_ALIAS)) {
 		if (!ebitmap_is_empty(&type->types))
 			goto bad;
-		if (type->bounds &&
-		    validate_simpletype(type->bounds, p, flavors))
-			goto bad;
+		/*
+		 * The bounds are followed recursively when computing access
+		 * vectors, so like the kernel reject a chain of bounds that
+		 * is too deep or loops.
+		 */
+		upper = type;
+		while (upper->bounds) {
+			if (validate_simpletype(upper->bounds, p, flavors))
+				goto bad;
+			if (++depth == POLICYDB_BOUNDS_MAXDEPTH) {
+				ERR(handle,
+				    "Type %s: too deep or looped bounds",
+				    p->p_type_val_to_name[type->s.value - 1]);
+				goto bad;
+			}
+			upper = p->type_val_to_struct[upper->bounds - 1];
+		}
 		if ((type->flavor == TYPE_TYPE) && type->primary) {
 			if (type->primary > 1)
 				goto bad;
