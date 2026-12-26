@@ -1412,6 +1412,14 @@ static int add_aliases_to_type(type_datum_t *type)
 				policydbp->symtab[SYM_TYPES].table, id);
 			assert(aliasdatum);
 
+			if (aliasdatum->flavor == TYPE_ATTRIB) {
+				yyerror2(
+					"Identifier %s used as both an attribute and a type",
+					id);
+				free(id);
+				return -1;
+			}
+
 			aliasdatum->primary = primary;
 			aliasdatum->flavor = TYPE_ALIAS;
 
