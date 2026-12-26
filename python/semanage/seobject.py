@@ -2425,22 +2425,9 @@ class fcontextRecords(semanageRecords):
         except RuntimeError:
             pass
 
-        self.equiv = {}
         self.equiv_dist = {}
         self.equal_ind = False
-        try:
-            fd = selinux.policy_open(selinux.selinux_file_context_subs_path())
-            for i in fd.readlines():
-                i = i.strip()
-                if len(i) == 0:
-                    continue
-                if i.startswith("#"):
-                    continue
-                target, substitute = i.split()
-                self.equiv[target] = substitute
-            fd.close()
-        except IOError:
-            pass
+        self.read_equiv()
         try:
             fd = selinux.policy_open(selinux.selinux_file_context_subs_dist_path())
             for i in fd.readlines():
@@ -2454,6 +2441,29 @@ class fcontextRecords(semanageRecords):
             fd.close()
         except IOError:
             pass
+
+    def read_equiv(self):
+        self.equiv = {}
+        try:
+            fd = selinux.policy_open(selinux.selinux_file_context_subs_path())
+            for i in fd.readlines():
+                i = i.strip()
+                if len(i) == 0:
+                    continue
+                if i.startswith("#"):
+                    continue
+                target, substitute = i.split()
+                self.equiv[target] = substitute
+            fd.close()
+        except IOError:
+            pass
+
+    def begin(self):
+        semanageRecords.begin(self)
+        # file_contexts.subs is not part of the policy store and commit()
+        # replaces it as a whole. Another process may have changed it while
+        # this one waited for the transaction lock: read it again now.
+        self.read_equiv()
 
     def commit(self):
         if self.equal_ind:
