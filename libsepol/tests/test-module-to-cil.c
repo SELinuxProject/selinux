@@ -1,4 +1,5 @@
 #include "test-module-to-cil.h"
+#include "test-module-to-cil-roles.h"
 
 #include "helpers.h"
 
@@ -885,6 +886,11 @@ static void test_module_to_cil_module_names(void)
 
 int module_to_cil_add_tests(CU_pSuite suite)
 {
+	if (NULL == CU_add_test(suite, "module_to_cil_linked_role_types",
+				test_module_to_cil_linked_role_types)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
 	if (NULL == CU_add_test(suite, "module_to_cil_negset_without_positive",
 				test_module_to_cil_negset_without_positive)) {
 		CU_cleanup_registry();

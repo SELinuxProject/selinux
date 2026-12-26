@@ -39,6 +39,7 @@
 
 #include <sepol/module.h>
 #include <sepol/module_to_cil.h>
+#include <sepol/policydb/avrule_block.h>
 #include <sepol/policydb/conditional.h>
 #include <sepol/policydb/hashtab.h>
 #include <sepol/policydb/polcaps.h>
@@ -58,6 +59,7 @@
 #endif
 
 static FILE *out_file;
+static int linked_policy;
 static int gen_require_macro_used;
 
 #define STACK_SIZE 16
@@ -527,8 +529,16 @@ static int is_id_in_scope(struct policydb *pdb, struct stack *decl_stack,
 {
 	int start = decl_stack->pos;
 
-	return is_id_in_scope_with_start(pdb, decl_stack, start, symbol_type,
-					 type);
+	if (is_id_in_scope_with_start(pdb, decl_stack, start, symbol_type,
+				      type)) {
+		return 1;
+	}
+
+	// The optional blocks of a linked policy are resolved and do not
+	// appear in the output, and only the global block and the current one
+	// are on the stack, not the blocks in between. Whatever is enabled is
+	// declared in that output, so accept it as the expander does.
+	return linked_policy && is_id_enabled(type, pdb, symbol_type);
 }
 
 static int semantic_level_to_cil(struct policydb *pdb,
@@ -4655,6 +4665,7 @@ int sepol_module_policydb_to_cil(FILE *fp, struct policydb *pdb, int linked)
 	int rc = -1;
 
 	out_file = fp;
+	linked_policy = linked;
 	gen_require_macro_used = 0;
 
 	if (pdb == NULL) {
