@@ -84,6 +84,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-setexecfilecon
 	./test-selinuxmnt-oom
 	./test-label-init-failure
+	./test-context-new
 	./test-compare-order ../utils/sefcontext_compile
 	./test-validate-lifetime
 	./test-matchpathcon-verify
@@ -141,6 +142,7 @@ clean:
 	rm -f test-audit2why-reason-buf
 	rm -f test-class-cache-flush
 	rm -f test-label-init-failure
+	rm -f test-context-new
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -311,6 +313,10 @@ test-context-check-failure: test_context_check_failure.c ../src/libselinux.a
 test: test-label-init-failure
 test-label-init-failure: test_label_init_failure.c android-label.o android-backend.o ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=calloc $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-context-new
+test-context-new: test_context_new.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ERROR_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-restorecon-foreign-proc
 test-restorecon-foreign-proc: test_restorecon_foreign_proc.c ../src/libselinux.a

@@ -53,6 +53,7 @@ test-restorecon-digest
 /test-setexecfilecon
 /test-selinuxmnt-oom
 /test-label-init-failure
+/test-context-new
 /test-compare-order
 /test-validate-lifetime
 /test-matchpathcon-verify
