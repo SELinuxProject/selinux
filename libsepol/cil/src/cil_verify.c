@@ -296,6 +296,11 @@ int cil_verify_constraint_leaf_expr_syntax(enum cil_flavor l_flavor,
 				goto exit;
 			}
 		}
+		if (op != CIL_EQ && op != CIL_NEQ) {
+			cil_log(CIL_ERR,
+				"A string or list on the right side must be used with eq or neq as the operator\n");
+			goto exit;
+		}
 	} else {
 		if (r_flavor == CIL_CONS_U1 || r_flavor == CIL_CONS_R1 ||
 		    r_flavor == CIL_CONS_T1 || r_flavor == CIL_CONS_L1) {
