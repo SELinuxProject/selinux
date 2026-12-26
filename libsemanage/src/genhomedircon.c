@@ -2218,7 +2218,11 @@ static int write_context_file(genhomedircon_settings_t *s, FILE *out)
 			retval = STATUS_ERR;
 			goto done;
 		}
+	}
 
+	/* Users with their own login mapping need their HOME_DIR entries
+	 * even if the policy has no USER, USERNAME or USERID template. */
+	if (homedir_context_tpl || user_context_tpl || username_context_tpl) {
 		if (write_gen_home_dir_context(
 			    s, out, username_context_tpl, user_context_tpl,
 			    homedir_context_tpl) != STATUS_SUCCESS) {
