@@ -2200,6 +2200,8 @@ int sepol_get_user_sids(sepol_security_id_t fromsid, char *username,
 	unsigned int i, j, reason;
 	ebitmap_node_t *rnode, *tnode;
 
+	context_init(&usercon);
+
 	fromcon = sepol_sidtab_search(sidtab, fromsid);
 	if (!fromcon) {
 		rc = -EINVAL;
