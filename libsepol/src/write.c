@@ -1328,6 +1328,25 @@ static int ocontext_write_selinux(const struct policydb_compat_info *info,
 			}
 		}
 	}
+
+	/* Only the first info->ocon_num object context lists are written. */
+	if (info->ocon_num <= OCON_IBPKEY && p->ocontexts[OCON_IBPKEY])
+		WARN(fp->handle,
+		     "ibpkeycon statements are defined but %spolicy version is %u (%d required), discarding",
+		     p->policy_type == POLICY_KERN ? "" : "module ",
+		     p->policyvers,
+		     p->policy_type == POLICY_KERN ?
+			     POLICYDB_VERSION_INFINIBAND :
+			     MOD_POLICYDB_VERSION_INFINIBAND);
+	if (info->ocon_num <= OCON_IBENDPORT && p->ocontexts[OCON_IBENDPORT])
+		WARN(fp->handle,
+		     "ibendportcon statements are defined but %spolicy version is %u (%d required), discarding",
+		     p->policy_type == POLICY_KERN ? "" : "module ",
+		     p->policyvers,
+		     p->policy_type == POLICY_KERN ?
+			     POLICYDB_VERSION_INFINIBAND :
+			     MOD_POLICYDB_VERSION_INFINIBAND);
+
 	return POLICYDB_SUCCESS;
 }
 
