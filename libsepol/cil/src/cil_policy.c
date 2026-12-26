@@ -1521,22 +1521,35 @@ static int __cil_te_rules_to_policy_helper(struct cil_tree_node *node,
 	case CIL_BOOLEANIF: {
 		struct cil_booleanif *boolean = node->data;
 		struct cil_tree_node *n;
+		struct cil_tree_node *true_node = NULL;
+		struct cil_tree_node *false_node = NULL;
 		struct cil_condblock *cb;
+
+		/* The true and the false block can be in either order */
+		for (n = node->cl_head; n != NULL; n = n->next) {
+			if (n->flavor != CIL_CONDBLOCK) {
+				continue;
+			}
+			cb = n->data;
+			if (cb->flavor == CIL_CONDTRUE) {
+				true_node = n;
+			} else if (cb->flavor == CIL_CONDFALSE) {
+				false_node = n;
+			}
+		}
 
 		fprintf(args->out, "if ");
 		cil_cond_expr_to_policy(args->out, boolean->datum_expr->head,
 					CIL_TRUE);
 		fprintf(args->out, " {\n");
-		n = node->cl_head;
-		cb = n != NULL ? n->data : NULL;
-		if (cb && cb->flavor == CIL_CONDTRUE) {
-			cil_block_te_rules_to_policy(args->out, n, args->mls);
-			n = n->next;
-			cb = n != NULL ? n->data : NULL;
+		if (true_node != NULL) {
+			cil_block_te_rules_to_policy(args->out, true_node,
+						     args->mls);
 		}
-		if (cb && cb->flavor == CIL_CONDFALSE) {
+		if (false_node != NULL) {
 			fprintf(args->out, "} else {\n");
-			cil_block_te_rules_to_policy(args->out, n, args->mls);
+			cil_block_te_rules_to_policy(args->out, false_node,
+						     args->mls);
 		}
 		fprintf(args->out, "}\n");
 		*finished = CIL_TREE_SKIP_HEAD;
