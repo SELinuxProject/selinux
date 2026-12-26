@@ -40,6 +40,7 @@ test:
 	@$(PYTHON) tests/test_gui_confirmation.py -v
 	@$(PYTHON) tests/test_gui_policy_type.py -v
 	@$(PYTHON) tests/test_gui_login_mappings.py -v
+	@$(PYTHON) tests/test_gui_apply.py -v
 
 install: python-build
 	$(PYTHON) -m pip install --no-build-isolation --force-reinstall --prefix=$(PREFIX) `test -n "$(DESTDIR)" && echo --root $(DESTDIR) --ignore-installed --no-deps` dist/*.whl

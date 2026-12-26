@@ -2454,12 +2454,21 @@ class SELinuxGui():
             self.update_the_system()
         else:
             self.revert_data()
-        self.finish_init = False
-        self.previously_modified_initialize(self.dbus.customized())
-        self.finish_init = True
         self.reinit()
-        self.clear_filters()
-        self.application_selected()
+        try:
+            customized = self.dbus.customized()
+        except dbus.exceptions.DBusException as e:
+            # The customizations could not be read again: say so, and
+            # leave the window as it is and in use
+            self.error(str(e))
+        else:
+            self.finish_init = False
+            try:
+                self.previously_modified_initialize(customized)
+            finally:
+                self.finish_init = True
+            self.clear_filters()
+            self.application_selected()
         self.new_updates()
         self.update_treestore.clear()
 
