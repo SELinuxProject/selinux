@@ -7,7 +7,7 @@
 
 /* context_menu - given a list of contexts, presents a menu of security contexts
  *            to the user.  Returns the number (position in the list) of
- *            the user selected context.
+ *            the user selected context, or -1 if no choice could be read.
  */
 static int context_menu(char **list)
 {
@@ -22,7 +22,7 @@ static int context_menu(char **list)
 	while ((choice < 1) || (choice > i)) {
 		printf("Enter number of choice: ");
 		if (fgets(response, sizeof(response), stdin) == NULL)
-			continue;
+			return -1;
 		choice = strtol(response, NULL, 10);
 	}
 
@@ -50,6 +50,8 @@ int query_user_context(char **list, char **usercon)
 
 		if ((response[0] == 'y') || (response[0] == 'Y')) {
 			choice = context_menu(list);
+			if (choice < 0)
+				return -1;
 			*usercon = strdup(list[choice]);
 			if (!(*usercon))
 				return -1;
@@ -69,16 +71,17 @@ int query_user_context(char **list, char **usercon)
 }
 
 /* get_field - given fieldstr - the "name" of a field, query the user 
- *             and set the new value of the field
+ *             and set the new value of the field.  Returns 0 on success,
+ *             -1 if no value could be read.
  */
-static void get_field(const char *fieldstr, char *newfield, int newfieldlen)
+static int get_field(const char *fieldstr, char *newfield, int newfieldlen)
 {
 	int done = 0; /* true if a non-empty field has been obtained */
 
 	while (!done) { /* Keep going until we get a value for the field */
 		printf("\tEnter %s ", fieldstr);
 		if (fgets(newfield, newfieldlen, stdin) == NULL)
-			continue;
+			return -1;
 		if (newfield[0] && newfield[strlen(newfield) - 1] == '\n')
 			newfield[strlen(newfield) - 1] = '\0';
 
@@ -88,6 +91,8 @@ static void get_field(const char *fieldstr, char *newfield, int newfieldlen)
 			done = 1;
 		}
 	}
+
+	return 0;
 }
 
 /* manual_user_enter_context - provides a way for a user to manually enter a
@@ -136,20 +141,20 @@ int manual_user_enter_context(const char *user, char **newcon)
 			context_free(new_context);
 			return -1;
 		}
-		get_field("role", role, rolelen);
-		if (context_role_set(new_context, role)) {
+		if (get_field("role", role, rolelen) ||
+		    context_role_set(new_context, role)) {
 			context_free(new_context);
 			return -1;
 		}
-		get_field("type", type, typelen);
-		if (context_type_set(new_context, type)) {
+		if (get_field("type", type, typelen) ||
+		    context_type_set(new_context, type)) {
 			context_free(new_context);
 			return -1;
 		}
 
 		if (mls_enabled) {
-			get_field("level", level, levellen);
-			if (context_range_set(new_context, level)) {
+			if (get_field("level", level, levellen) ||
+			    context_range_set(new_context, level)) {
 				context_free(new_context);
 				return -1;
 			}
