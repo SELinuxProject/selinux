@@ -488,6 +488,25 @@ class InterfaceSet:
                     self.o(_("Missing interface definition for %s" % ifcall.ifname))
                     continue
 
+                # Below the first level the args of the call refer to
+                # the params of cur rather than to the params of the
+                # interface being expanded, so map them using the args
+                # that cur was called with.
+                if cur_ifcall is not None:
+                    mapped_ifcall = refpolicy.InterfaceCall(ifcall.ifname)
+                    for arg in ifcall.args:
+                        if not isinstance(arg, list):
+                            arg = [arg]
+                        mapped_arg = []
+                        for id in arg:
+                            ids = self.map_param(id, cur_ifcall)
+                            # An optional param that was not passed to
+                            # cur - there is nothing to pass on.
+                            if ids is not None:
+                                mapped_arg.extend(ids)
+                        mapped_ifcall.args.append(mapped_arg)
+                    ifcall = mapped_ifcall
+
                 stack.append((newif, ifcall))
 
 
