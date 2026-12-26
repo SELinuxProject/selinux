@@ -20,6 +20,7 @@ setfiles/restorecon_xattr
 setfiles/setfiles
 setfiles/tests/test-glob-dots
 setfiles/tests/test-restorecon-count
+setfiles/tests/test-xattr-exclude
 setsebool/setsebool
 unsetfiles/unsetfiles
 hll/pp/pp
