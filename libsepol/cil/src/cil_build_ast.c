@@ -28,6 +28,7 @@
  */
 
 #include <stdlib.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -4362,6 +4363,14 @@ int cil_gen_ibpkeycon(__attribute__((unused)) struct cil_db *db,
 		ibpkeycon->pkey_high = ibpkeycon->pkey_low;
 	}
 
+	if (ibpkeycon->pkey_low > ibpkeycon->pkey_high ||
+	    ibpkeycon->pkey_high > 0xffff) {
+		cil_log(CIL_ERR, "Invalid ibpkey range %u-%u\n",
+			ibpkeycon->pkey_low, ibpkeycon->pkey_high);
+		rc = SEPOL_ERR;
+		goto exit;
+	}
+
 	if (!parse_current->next->next->next->cl_head) {
 		ibpkeycon->context_str = parse_current->next->next->next->data;
 	} else {
@@ -4850,6 +4859,13 @@ int cil_gen_ibendportcon(__attribute__((unused)) struct cil_db *db,
 		goto exit;
 	}
 
+	if (ibendportcon->port == 0 || ibendportcon->port > 0xff) {
+		cil_log(CIL_ERR, "Invalid ibendport port %u\n",
+			ibendportcon->port);
+		rc = SEPOL_ERR;
+		goto exit;
+	}
+
 	if (!parse_current->next->next->next->cl_head) {
 		ibendportcon->context_str =
 			parse_current->next->next->next->data;
@@ -5005,6 +5021,14 @@ int cil_gen_iomemcon(struct cil_db *db, struct cil_tree_node *parse_current,
 		iomemcon->iomem_high = iomemcon->iomem_low;
 	}
 
+	if (iomemcon->iomem_low > iomemcon->iomem_high) {
+		cil_log(CIL_ERR,
+			"Invalid iomem range 0x%" PRIx64 "-0x%" PRIx64 "\n",
+			iomemcon->iomem_low, iomemcon->iomem_high);
+		rc = SEPOL_ERR;
+		goto exit;
+	}
+
 	if (parse_current->next->next->cl_head == NULL) {
 		iomemcon->context_str = parse_current->next->next->data;
 	} else {
@@ -5092,6 +5116,13 @@ int cil_gen_ioportcon(struct cil_db *db, struct cil_tree_node *parse_current,
 			goto exit;
 		}
 		ioportcon->ioport_high = ioportcon->ioport_low;
+	}
+
+	if (ioportcon->ioport_low > ioportcon->ioport_high) {
+		cil_log(CIL_ERR, "Invalid ioport range 0x%x-0x%x\n",
+			ioportcon->ioport_low, ioportcon->ioport_high);
+		rc = SEPOL_ERR;
+		goto exit;
 	}
 
 	if (parse_current->next->next->cl_head == NULL) {
