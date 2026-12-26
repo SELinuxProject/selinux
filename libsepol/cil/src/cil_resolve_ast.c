@@ -4423,7 +4423,11 @@ static int __cil_resolve_ast_node_helper(struct cil_tree_node *node,
 	}
 
 	if (node->flavor == CIL_MACRO) {
-		if (pass > CIL_PASS_IN_AFTER) {
+		/* The contents of after in-statements are only copied once the
+		 * CIL_PASS_IN_AFTER walk is over, so keep entering macros for
+		 * one more pass to check what was added to them.
+		 */
+		if (pass > CIL_PASS_CALL1) {
 			*finished = CIL_TREE_SKIP_HEAD;
 			rc = SEPOL_OK;
 			goto exit;
