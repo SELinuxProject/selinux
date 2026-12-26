@@ -337,7 +337,7 @@ static uint64_t exclude_non_seclabel_mounts(void)
 	int index = 0, found = 0;
 	uint64_t nfile = 0;
 	char *mount_info[4];
-	char *buf = NULL, *item, *saveptr;
+	char *buf = NULL, *item, *saveptr, *src, *dst;
 
 	/* Check to see if the kernel supports seclabel */
 	if (uname(&uts) == 0 && strverscmp(uts.release, "2.6.30") < 0)
@@ -372,6 +372,25 @@ static uint64_t exclude_non_seclabel_mounts(void)
 				buf);
 			continue;
 		}
+
+		/*
+		 * The kernel writes space, tab, newline and backslash in a
+		 * mount point as \ooo octal escapes: decode them in place so
+		 * that the entry can match the pathnames being walked.
+		 */
+		for (src = dst = mount_info[1]; *src; dst++) {
+			if (src[0] == '\\' && src[1] >= '0' && src[1] <= '3' &&
+			    src[2] >= '0' && src[2] <= '7' && src[3] >= '0' &&
+			    src[3] <= '7') {
+				*dst = (char)(((src[1] - '0') << 6) |
+					      ((src[2] - '0') << 3) |
+					      (src[3] - '0'));
+				src += 4;
+			} else {
+				*dst = *src++;
+			}
+		}
+		*dst = '\0';
 
 		/* Remove pre-existing entry */
 		remove_exclude(mount_info[1]);

@@ -25,8 +25,15 @@ static const struct {
 	bool seclabel;
 } mounts[] = {
 	{ "plain", "plain", false },
+	{ "with space", "with\\040space", false },
+	{ "with\ttab", "with\\011tab", false },
+	{ "with\nnewline", "with\\012newline", false },
+	{ "with\\backslash", "with\\134backslash", false },
 	{ "labeled", "labeled", true },
-	{ "other", "other", true },
+	{ "labeled space", "labeled\\040space", true },
+	/* An escaped backslash must not start a second escape sequence. */
+	{ "literal escape", "literal\\040escape", true },
+	{ "literal\\040escape", "literal\\134040escape", false },
 };
 #define NMOUNTS (sizeof(mounts) / sizeof(mounts[0]))
 
@@ -179,24 +186,24 @@ int main(void)
 	 * seclabel.  The table is not read again before the kernel reports
 	 * the change, and then only once.
 	 */
-	write_mounts(list, root, 0, 1);
+	write_mounts(list, root, 0, 5);
 	check(root, "no change reported", NMOUNTS, NMOUNTS);
 	mounts_changed = true;
-	check(root, "change reported", 0, 1);
+	check(root, "change reported", 0, 5);
 	write_mounts(list, root, NMOUNTS, NMOUNTS);
-	check(root, "no change reported again", 0, 1);
+	check(root, "no change reported again", 0, 5);
 	/* one look at the mount table for each call */
 	assert(polled == 4);
 
 	/* what the caller excluded stays excluded */
-	const char *excluded[] = { dir[2], NULL };
+	const char *excluded[] = { dir[6], NULL };
 	selinux_restorecon_set_exclude_list(excluded);
 	mounts_changed = true;
 	memset(dir_labels, 0, sizeof(dir_labels));
 	assert(selinux_restorecon(root, SELINUX_RESTORECON_RECURSE |
 						SELINUX_RESTORECON_NOCHANGE) ==
 	       0);
-	assert(dir_labels[0] == 0 && dir_labels[1] == 1 && dir_labels[2] == 0);
+	assert(dir_labels[0] == 0 && dir_labels[5] == 1 && dir_labels[6] == 0);
 
 	for (size_t i = 0; i < NMOUNTS; i++)
 		assert(unlink(file[i]) == 0 && rmdir(dir[i]) == 0);
