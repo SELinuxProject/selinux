@@ -30,13 +30,13 @@ struct saved_data {
 	spec_t *spec_arr;
 };
 
-static int process_line(const char *path, const char *line_buf, int pass,
+static int process_line(const char *path, char *line_buf, int pass,
 			unsigned lineno, struct selabel_handle *rec)
 {
 	struct saved_data *data = (struct saved_data *)rec->data;
 	int items;
 	const char *buf_p;
-	char *key, *context;
+	char *field[2], *key, *context;
 
 	buf_p = line_buf;
 	while (isspace((unsigned char)*buf_p))
@@ -44,26 +44,41 @@ static int process_line(const char *path, const char *line_buf, int pass,
 	/* Skip comment lines and empty lines. */
 	if (*buf_p == '#' || *buf_p == 0)
 		return 0;
-	items = sscanf(line_buf, "%ms %ms ", &key, &context);
+	/*
+	 * Split the line where it stands, so that telling a malformed
+	 * line from a good one never hinges on an allocation.
+	 */
+	for (items = 0; items < 2; items++) {
+		while (isspace((unsigned char)*line_buf))
+			line_buf++;
+		if (*line_buf == '\0')
+			break;
+		field[items] = line_buf;
+		while (*line_buf != '\0' && !isspace((unsigned char)*line_buf))
+			line_buf++;
+		if (*line_buf != '\0')
+			*line_buf++ = '\0';
+	}
 	if (items < 2) {
 		selinux_log(SELINUX_WARNING,
 			    "%s:  line %u is missing fields, skipping\n", path,
 			    lineno);
-		if (items == 1)
-			free(key);
 		return 0;
 	}
 
 	if (pass == 1) {
+		key = strdup(field[0]);
+		context = strdup(field[1]);
+		if (!key || !context) {
+			free(key);
+			free(context);
+			return -1;
+		}
 		data->spec_arr[data->nspec].key = key;
 		data->spec_arr[data->nspec].lr.ctx_raw = context;
 	}
 
 	data->nspec++;
-	if (pass == 0) {
-		free(key);
-		free(context);
-	}
 	return 0;
 }
 
@@ -75,6 +90,7 @@ static int init(struct selabel_handle *rec, const struct selinux_opt *opts,
 	const char *path = NULL;
 	char *line_buf = NULL;
 	size_t line_len = 0;
+	ssize_t nread;
 	int status = -1;
 	unsigned int lineno, pass, maxnspec;
 	struct stat sb;
@@ -129,12 +145,17 @@ static int init(struct selabel_handle *rec, const struct selinux_opt *opts,
 	for (pass = 0; pass < 2; pass++) {
 		lineno = 0;
 		data->nspec = 0;
-		while (getline(&line_buf, &line_len, fp) > 0 &&
+		while ((nread = getline(&line_buf, &line_len, fp)) > 0 &&
 		       data->nspec < maxnspec) {
 			if (process_line(path, line_buf, pass, ++lineno, rec)) {
 				status = -1;
 				goto finish;
 			}
+		}
+		/* getline(3) also returns -1 when it cannot read or allocate */
+		if (nread < 0 && !feof(fp)) {
+			status = -1;
+			goto finish;
 		}
 
 		if (pass == 0) {
