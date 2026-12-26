@@ -358,6 +358,8 @@ int cil_copy_sidcontext(struct cil_db *db, void *data, void **copy,
 
 	cil_sidcontext_init(&new);
 
+	new->sid_str = orig->sid_str;
+
 	if (orig->context_str != NULL) {
 		new->context_str = orig->context_str;
 	} else {

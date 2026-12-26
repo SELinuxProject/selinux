@@ -81,6 +81,7 @@
 #include "test-write.h"
 #include "test-cil-emptyname.h"
 #include "test-cil-neverallowx.h"
+#include "test-cil-sidcontext.h"
 
 #include <CUnit/Basic.h>
 #include <CUnit/Console.h>
@@ -186,6 +187,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(write);
 	DECLARE_SUITE(cil_emptyname);
 	DECLARE_SUITE(cil_neverallowx);
+	DECLARE_SUITE(cil_sidcontext);
 
 	if (verbose)
 		CU_basic_set_mode(CU_BRM_VERBOSE);
