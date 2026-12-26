@@ -13,6 +13,19 @@ It is generally used interactively as it requires either shadow or
 PAM user authentication (depending on compile-time options).  It
 should be possible to configure PAM such that interactive input is
 not required.  Check your PAM documentation.
+.PP
+The user who is authenticated is the account of the audit login UID of
+the caller, if
+.B run_init
+was built with audit support and the login UID is set, and the account of
+the real UID of the caller otherwise.
+A process whose login UID is not set may set it once, to any UID, and so
+choose that account.
+Sessions from which
+.B run_init
+is used should have their login UID set when they start, as
+.BR pam_loginuid (8)
+does.
 .SH FILES
 .TP
 .I /etc/passwd
