@@ -221,7 +221,9 @@ class PolicyGenerator:
         if av.type == audit2why.CONSTRAINT:
             rule.comment += "\n%s!!!! This avc is a constraint violation.  You would need to modify the attributes of either the source or target types to allow this access." % self.comment_start
             rule.comment += "\n%sConstraint rule: " % self.comment_start
-            rule.comment += "\n%s\t" % self.comment_start + av.data[0]
+            # There is a line for each violated constraint: comment them all
+            for line in av.data[0].splitlines():
+                rule.comment += "\n%s\t%s" % (self.comment_start, line)
             for reason in av.data[1:]:
                 rule.comment += "\n%s" % self.comment_start
                 rule.comment += "\tPossible cause is the source %s and target %s are different." % reason
