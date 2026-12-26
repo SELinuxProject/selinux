@@ -155,12 +155,17 @@ err:
 }
 
 /* Return the number of nodes */
-extern int sepol_node_count(sepol_handle_t *handle __attribute__((unused)),
-			    const sepol_policydb_t *p, unsigned int *response)
+extern int sepol_node_count(sepol_handle_t *handle, const sepol_policydb_t *p,
+			    unsigned int *response)
 {
 	unsigned int count = 0;
 	ocontext_t *c, *head;
 	const policydb_t *policydb = &p->p;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle, "nodes are not supported for this policy target");
+		return STATUS_ERR;
+	}
 
 	head = policydb->ocontexts[OCON_NODE];
 	for (c = head; c != NULL; c = c->next)
@@ -186,6 +191,11 @@ int sepol_node_exists(sepol_handle_t *handle, const sepol_policydb_t *p,
 	const char *addr, *mask;
 	char addr_str[INET6_ADDRSTRLEN], mask_str[INET6_ADDRSTRLEN];
 	sepol_node_key_unpack(key, &addr, &mask, &proto);
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle, "nodes are not supported for this policy target");
+		goto err;
+	}
 
 	switch (proto) {
 	case SEPOL_PROTO_IP4: {
@@ -242,6 +252,11 @@ int sepol_node_query(sepol_handle_t *handle, const sepol_policydb_t *p,
 	const char *addr, *mask;
 	char addr_str[INET6_ADDRSTRLEN], mask_str[INET6_ADDRSTRLEN];
 	sepol_node_key_unpack(key, &addr, &mask, &proto);
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle, "nodes are not supported for this policy target");
+		goto err;
+	}
 
 	switch (proto) {
 	case SEPOL_PROTO_IP4: {
@@ -305,6 +320,11 @@ int sepol_node_modify(sepol_handle_t *handle, sepol_policydb_t *p,
 
 	sepol_node_key_unpack(key, &addr, &mask, &proto);
 
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle, "nodes are not supported for this policy target");
+		goto err;
+	}
+
 	if (node_from_record(handle, policydb, &node, data) < 0)
 		goto err;
 
@@ -347,6 +367,11 @@ int sepol_node_iterate(sepol_handle_t *handle, const sepol_policydb_t *p,
 	ocontext_t *c, *head;
 	sepol_node_t *node = NULL;
 	int status;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle, "nodes are not supported for this policy target");
+		goto err;
+	}
 
 	head = policydb->ocontexts[OCON_NODE];
 	for (c = head; c; c = c->next) {

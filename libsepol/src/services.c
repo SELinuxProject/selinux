@@ -1910,6 +1910,9 @@ int sepol_fs_sid(char *name, sepol_security_id_t *fs_sid,
 	int rc = 0;
 	ocontext_t *c;
 
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX)
+		return -EINVAL;
+
 	c = policydb->ocontexts[OCON_FS];
 	while (c) {
 		if (strcmp(c->u.name, name) == 0)
@@ -2019,6 +2022,9 @@ int sepol_port_sid(uint16_t domain __attribute__((unused)),
 	ocontext_t *c;
 	int rc = 0;
 
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX)
+		return -EINVAL;
+
 	c = policydb->ocontexts[OCON_PORT];
 	while (c) {
 		if (c->u.port.protocol == protocol &&
@@ -2055,6 +2061,9 @@ int sepol_netif_sid(char *name, sepol_security_id_t *if_sid,
 {
 	int rc = 0;
 	ocontext_t *c;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX)
+		return -EINVAL;
 
 	c = policydb->ocontexts[OCON_NETIF];
 	while (c) {
@@ -2109,6 +2118,9 @@ int sepol_node_sid(uint16_t domain, void *addrp, size_t addrlen,
 {
 	int rc = 0;
 	ocontext_t *c;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX)
+		return -EINVAL;
 
 	switch (domain) {
 	case AF_INET: {
@@ -2314,6 +2326,9 @@ int sepol_fs_use(const char *fstype, unsigned int *behavior,
 {
 	int rc = 0;
 	ocontext_t *c;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX)
+		return -EINVAL;
 
 	c = policydb->ocontexts[OCON_FSUSE];
 	while (c) {

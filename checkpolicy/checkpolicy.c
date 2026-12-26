@@ -1056,7 +1056,11 @@ menu:
 			printf("port? ");
 			FGETS(ans, sizeof(ans), stdin);
 			port = atoi(ans);
-			sepol_port_sid(0, 0, protocol, port, &ssid);
+			ret = sepol_port_sid(0, 0, protocol, port, &ssid);
+			if (ret) {
+				printf("return code 0x%x\n", ret);
+				break;
+			}
 			printf("sid %d\n", ssid);
 			break;
 		case 'a':
@@ -1106,7 +1110,11 @@ menu:
 				break;
 			}
 
-			sepol_node_sid(family, p, len, &ssid);
+			ret = sepol_node_sid(family, p, len, &ssid);
+			if (ret) {
+				printf("return code 0x%x\n", ret);
+				break;
+			}
 			printf("sid %d\n", ssid);
 			break;
 		}
@@ -1114,7 +1122,11 @@ menu:
 			printf("fstype?  ");
 			FGETS(ans, sizeof(ans), stdin);
 			ans[strlen(ans) - 1] = 0;
-			sepol_fs_use(ans, &uret, &ssid);
+			ret = sepol_fs_use(ans, &uret, &ssid);
+			if (ret) {
+				printf("return code 0x%x\n", ret);
+				break;
+			}
 			switch (uret) {
 			case SECURITY_FS_USE_XATTR:
 				printf("use xattr\n");

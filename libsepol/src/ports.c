@@ -152,12 +152,17 @@ err:
 }
 
 /* Return the number of ports */
-extern int sepol_port_count(sepol_handle_t *handle __attribute__((unused)),
-			    const sepol_policydb_t *p, unsigned int *response)
+extern int sepol_port_count(sepol_handle_t *handle, const sepol_policydb_t *p,
+			    unsigned int *response)
 {
 	unsigned int count = 0;
 	ocontext_t *c, *head;
 	const policydb_t *policydb = &p->p;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle, "ports are not supported for this policy target");
+		return STATUS_ERR;
+	}
 
 	head = policydb->ocontexts[OCON_PORT];
 	for (c = head; c != NULL; c = c->next)
@@ -182,6 +187,11 @@ int sepol_port_exists(sepol_handle_t *handle, const sepol_policydb_t *p,
 	proto = sepol2ipproto(handle, proto);
 	if (proto < 0)
 		goto err;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle, "ports are not supported for this policy target");
+		goto err;
+	}
 
 	head = policydb->ocontexts[OCON_PORT];
 	for (c = head; c; c = c->next) {
@@ -218,6 +228,11 @@ int sepol_port_query(sepol_handle_t *handle, const sepol_policydb_t *p,
 	proto = sepol2ipproto(handle, proto);
 	if (proto < 0)
 		goto err;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle, "ports are not supported for this policy target");
+		goto err;
+	}
 
 	head = policydb->ocontexts[OCON_PORT];
 	for (c = head; c; c = c->next) {
@@ -257,6 +272,11 @@ int sepol_port_modify(sepol_handle_t *handle, sepol_policydb_t *p,
 	if (proto < 0)
 		goto err;
 
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle, "ports are not supported for this policy target");
+		goto err;
+	}
+
 	if (port_from_record(handle, policydb, &port, data) < 0)
 		goto err;
 
@@ -283,6 +303,11 @@ int sepol_port_iterate(sepol_handle_t *handle, const sepol_policydb_t *p,
 	const policydb_t *policydb = &p->p;
 	ocontext_t *c, *head;
 	sepol_port_t *port = NULL;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle, "ports are not supported for this policy target");
+		goto err;
+	}
 
 	head = policydb->ocontexts[OCON_PORT];
 	for (c = head; c; c = c->next) {

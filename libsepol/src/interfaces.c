@@ -103,15 +103,20 @@ err:
 }
 
 /* Check if an interface exists */
-int sepol_iface_exists(sepol_handle_t *handle __attribute__((unused)),
-		       const sepol_policydb_t *p, const sepol_iface_key_t *key,
-		       int *response)
+int sepol_iface_exists(sepol_handle_t *handle, const sepol_policydb_t *p,
+		       const sepol_iface_key_t *key, int *response)
 {
 	const policydb_t *policydb = &p->p;
 	ocontext_t *c, *head;
 
 	const char *name;
 	sepol_iface_key_unpack(key, &name);
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle,
+		    "interfaces are not supported for this policy target");
+		return STATUS_ERR;
+	}
 
 	head = policydb->ocontexts[OCON_NETIF];
 	for (c = head; c; c = c->next) {
@@ -134,6 +139,12 @@ int sepol_iface_query(sepol_handle_t *handle, const sepol_policydb_t *p,
 
 	const char *name;
 	sepol_iface_key_unpack(key, &name);
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle,
+		    "interfaces are not supported for this policy target");
+		goto err;
+	}
 
 	head = policydb->ocontexts[OCON_NETIF];
 	for (c = head; c; c = c->next) {
@@ -162,6 +173,12 @@ int sepol_iface_modify(sepol_handle_t *handle, sepol_policydb_t *p,
 
 	const char *name;
 	sepol_iface_key_unpack(key, &name);
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle,
+		    "interfaces are not supported for this policy target");
+		goto err;
+	}
 
 	if (iface_from_record(handle, policydb, &iface, data) < 0)
 		goto err;
@@ -218,12 +235,18 @@ err:
 }
 
 /* Return the number of interfaces */
-extern int sepol_iface_count(sepol_handle_t *handle __attribute__((unused)),
-			     const sepol_policydb_t *p, unsigned int *response)
+extern int sepol_iface_count(sepol_handle_t *handle, const sepol_policydb_t *p,
+			     unsigned int *response)
 {
 	unsigned int count = 0;
 	ocontext_t *c, *head;
 	const policydb_t *policydb = &p->p;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle,
+		    "interfaces are not supported for this policy target");
+		return STATUS_ERR;
+	}
 
 	head = policydb->ocontexts[OCON_NETIF];
 	for (c = head; c != NULL; c = c->next)
@@ -241,6 +264,12 @@ int sepol_iface_iterate(sepol_handle_t *handle, const sepol_policydb_t *p,
 	const policydb_t *policydb = &p->p;
 	ocontext_t *c, *head;
 	sepol_iface_t *iface = NULL;
+
+	if (policydb->target_platform != SEPOL_TARGET_SELINUX) {
+		ERR(handle,
+		    "interfaces are not supported for this policy target");
+		goto err;
+	}
 
 	head = policydb->ocontexts[OCON_NETIF];
 	for (c = head; c; c = c->next) {

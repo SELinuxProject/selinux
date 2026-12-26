@@ -64,6 +64,7 @@ clean:
 	rm -f regression/test_load_policy_error
 	rm -f regression/test_cil_deny_tail
 	rm -f regression/test_policydb_destroy_twice
+	rm -f regression/test_xen_ocontext
 	rm -f regression/test_cil_typeattr_oom
 	rm -f regression/test_cil_context_cats
 	rm -f regression/test_cil_empty_allowx
@@ -123,6 +124,13 @@ regression/test_policydb_destroy_twice: regression/test_policydb_destroy_twice.c
 test: test-policydb-destroy-twice
 test-policydb-destroy-twice: regression/test_policydb_destroy_twice
 	./regression/test_policydb_destroy_twice
+
+regression/test_xen_ocontext: regression/test_xen_ocontext.c $(LIBSEPOL)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LIBSEPOL)
+
+test: test-xen-ocontext
+test-xen-ocontext: regression/test_xen_ocontext
+	./regression/test_xen_ocontext
 test-cil-deny-tail: regression/test_cil_deny_tail
 	./regression/test_cil_deny_tail
 
@@ -182,4 +190,4 @@ ifeq (,$(findstring -flto,$(CFLAGS) $(LDFLAGS)))
 test: test-cil-hashtab-failure
 endif
 
-.PHONY: all policies clean test test-conditional-count test-load-policy-error test-policydb-destroy-twice test-cil-typeattr-oom test-typebounds-depth test-cil-deny-tail test-neverallowxperm-cond test-conditional-order test-cil-context-cats test-cil-empty-allowx test-cil-permissionx-range test-netifcon-order test-cil-hashtab-failure test-cil-rangetransition
+.PHONY: all policies clean test test-conditional-count test-xen-ocontext test-load-policy-error test-policydb-destroy-twice test-cil-typeattr-oom test-typebounds-depth test-cil-deny-tail test-neverallowxperm-cond test-conditional-order test-cil-context-cats test-cil-empty-allowx test-cil-permissionx-range test-netifcon-order test-cil-hashtab-failure test-cil-rangetransition
