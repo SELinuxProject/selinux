@@ -36,6 +36,7 @@
 #include "debug.h"
 #include "semanage_conf.h"
 #include "semanage_store.h"
+#include "seuser_internal.h"
 
 #define SEMANAGE_COMMIT_READ_WAIT -1
 
@@ -357,6 +358,7 @@ int semanage_disconnect(semanage_handle_t *sh)
 	if (!sh->is_connected) {
 		return 0;
 	}
+	semanage_seuser_audit_discard(sh);
 	if (sh->funcs && sh->funcs->disconnect(sh) < 0) {
 		return -1;
 	}
@@ -371,6 +373,7 @@ void semanage_handle_destroy(semanage_handle_t *sh)
 	if (sh == NULL)
 		return;
 
+	semanage_seuser_audit_discard(sh);
 	if (sh->funcs != NULL && sh->funcs->destroy != NULL)
 		sh->funcs->destroy(sh);
 	semanage_conf_destroy(sh->conf);
@@ -408,6 +411,7 @@ int semanage_commit(semanage_handle_t *sh)
 		return -1;
 	}
 	retval = sh->funcs->commit(sh);
+	semanage_seuser_audit_commit(sh, retval >= 0);
 	sh->is_in_transaction = 0;
 	sh->modules_modified = 0;
 	return retval;

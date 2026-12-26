@@ -20,4 +20,9 @@ extern void seuser_file_dbase_release(dbase_config_t *dconfig);
 extern int semanage_seuser_validate_local(semanage_handle_t *handle,
 					  const sepol_policydb_t *policydb);
 
+extern void semanage_seuser_audit_commit(semanage_handle_t *handle,
+					 int success);
+
+extern void semanage_seuser_audit_discard(semanage_handle_t *handle);
+
 #endif

@@ -104,6 +104,73 @@ static int query_new_user(semanage_handle_t *handle,
 	return 0;
 }
 
+/* The audit record of a login mapping change that is not committed yet */
+struct semanage_seuser_audit {
+	int type;
+	char *msg;
+	char *name;
+	char *sename;
+	char *roles;
+	char *mls;
+	char *psename;
+	char *proles;
+	char *pmls;
+	struct semanage_seuser_audit *next;
+};
+
+static void semanage_seuser_audit_free(struct semanage_seuser_audit *rec)
+{
+	if (!rec)
+		return;
+
+	free(rec->msg);
+	free(rec->name);
+	free(rec->sename);
+	free(rec->roles);
+	free(rec->mls);
+	free(rec->psename);
+	free(rec->proles);
+	free(rec->pmls);
+	free(rec);
+}
+
+/* Drop the audit records of changes that are not going to be committed */
+void semanage_seuser_audit_discard(semanage_handle_t *handle)
+{
+	struct semanage_seuser_audit *rec;
+
+	while ((rec = handle->seuser_audit) != NULL) {
+		handle->seuser_audit = rec->next;
+		semanage_seuser_audit_free(rec);
+	}
+}
+
+/* Send the audit records of the login mapping changes that a commit
+ * was to install, with the result of that commit. A commit that fails
+ * leaves none of the changes of its transaction in the handle, so the
+ * records are done with either way. */
+void semanage_seuser_audit_commit(semanage_handle_t *handle, int success)
+{
+	struct semanage_seuser_audit *rec;
+	int fd;
+
+	if (!handle->seuser_audit)
+		return;
+
+	fd = audit_open();
+	if (fd < 0)
+		ERR(handle, "could not send login mapping audit records");
+
+	for (rec = handle->seuser_audit; rec && fd >= 0; rec = rec->next)
+		audit_log_semanage_message(fd, rec->type, NULL, rec->msg,
+					   rec->name, 0, rec->sename,
+					   rec->roles, rec->mls, rec->psename,
+					   rec->proles, rec->pmls, NULL, NULL,
+					   NULL, success);
+	audit_close(fd);
+	semanage_seuser_audit_discard(handle);
+}
+
 static char *semanage_user_roles(semanage_handle_t *handle, const char *sename,
 				 bool new_user)
 {
@@ -163,6 +230,7 @@ static int semanage_seuser_audit(semanage_handle_t *handle,
 	char *proles = NULL;
 	char msg[1024];
 	const char *sep = "-";
+	struct semanage_seuser_audit *rec, **tail;
 	int rc = -1;
 	strcpy(msg, "login");
 	if (previous) {
@@ -203,6 +271,31 @@ static int semanage_seuser_audit(semanage_handle_t *handle,
 			goto err;
 		}
 		rc = fd;
+		goto err;
+	}
+	if (success) {
+		/* The change is only validated and installed by
+		 * semanage_commit(), which sends the record with its
+		 * result. */
+		rec = calloc(1, sizeof(*rec));
+		if (!rec || !(rec->msg = strdup(msg)) ||
+		    (name && !(rec->name = strdup(name))) ||
+		    (sename && !(rec->sename = strdup(sename))) ||
+		    (roles && !(rec->roles = strdup(roles))) ||
+		    (mls && !(rec->mls = strdup(mls))) ||
+		    (psename && !(rec->psename = strdup(psename))) ||
+		    (proles && !(rec->proles = strdup(proles))) ||
+		    (pmls && !(rec->pmls = strdup(pmls)))) {
+			ERR(handle,
+			    "out of memory, could not queue audit record");
+			semanage_seuser_audit_free(rec);
+			goto err;
+		}
+		rec->type = audit_type;
+		for (tail = &handle->seuser_audit; *tail; tail = &(*tail)->next)
+			;
+		*tail = rec;
+		rc = 0;
 		goto err;
 	}
 	audit_log_semanage_message(fd, audit_type, NULL, msg, name, 0, sename,
@@ -286,9 +379,21 @@ int semanage_seuser_del_local(semanage_handle_t *handle,
 			      const semanage_seuser_key_t *key)
 {
 	int rc;
+	int exists = 1;
+	__attribute__((format(printf, 3, 4))) void (
+		*callback)(void *, semanage_handle_t *, const char *, ...) =
+		handle->msg_callback;
 	semanage_seuser_t *seuser = NULL;
 	dbase_config_t *dconfig = semanage_seuser_dbase_local(handle);
+
+	handle->msg_callback = NULL;
+	(void)dbase_exists(handle, dconfig, key, &exists);
+	handle->msg_callback = callback;
 	rc = dbase_del(handle, dconfig, key);
+	/* Without a local mapping nothing is removed: a mapping of the
+	 * policy stays as it is, and there is nothing to audit. */
+	if (rc == 0 && !exists)
+		return rc;
 	semanage_seuser_query(handle, key, &seuser);
 	if (semanage_seuser_audit(handle, NULL, seuser, AUDIT_ROLE_REMOVE,
 				  rc == 0) < 0)

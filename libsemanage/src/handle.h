@@ -77,6 +77,10 @@ struct semanage_handle {
 	   >0 means wait that many seconds */
 	int timeout;
 
+	/* Audit records of the login mapping changes that are not committed
+	 * yet, sent by semanage_commit() with its result */
+	struct semanage_seuser_audit *seuser_audit;
+
 	/* these function pointers will point to the appropriate
 	 * routine given the connection type.  think of these as
 	 * simulating polymorphism for non-OO languages. */
