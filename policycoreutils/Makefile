@@ -32,3 +32,4 @@ test:
 	sh ./tests/test_open_init_pty_eof.sh
 	(cd unsetfiles && $(MAKE) unsetfiles)
 	LD_LIBRARY_PATH="$(TEST_LD_LIBRARY_PATH)" $(PYTHON) ./tests/test_unsetfiles_swap.py
+	MAKE="$(MAKE)" sh ./tests/test_localedir.sh
