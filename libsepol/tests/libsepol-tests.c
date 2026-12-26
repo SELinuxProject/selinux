@@ -26,6 +26,7 @@
 #include "test-linker.h"
 #include "test-linker-role-attrs.h"
 #include "test-optional-deps.h"
+#include "test-link-packages.h"
 #include "test-linker-bounds.h"
 #include "test-filename-trans.h"
 #include "test-cil-fsuse.h"
@@ -113,6 +114,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(linker);
 	DECLARE_SUITE(linker_role_attrs);
 	DECLARE_SUITE(optional_deps);
+	DECLARE_SUITE(link_packages);
 	DECLARE_SUITE(linker_bounds);
 	DECLARE_SUITE(filename_trans);
 	DECLARE_SUITE(cil_fsuse);
