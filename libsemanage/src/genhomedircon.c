@@ -1143,18 +1143,40 @@ static semanage_list_t *make_template(genhomedircon_settings_t *s,
 
 static char *replace_all(const char *str, const replacement_pair_t *repl)
 {
-	char *retval, *retval2;
-	int i;
+	char *retval = NULL;
+	size_t size = 0, len = 0;
+	FILE *out;
+	int i, rc = 0;
 
 	if (!str || !repl)
 		return NULL;
 
-	retval = strdup(str);
-	for (i = 0; retval != NULL && repl[i].search_for; i++) {
-		retval2 = semanage_str_replace(repl[i].search_for,
-					       repl[i].replace_with, retval, 0);
+	out = open_memstream(&retval, &size);
+	if (!out)
+		return NULL;
+
+	/*
+	 * Scan the template only once: the text inserted for one pair (e.g. a
+	 * home directory or a login name) must not be searched for the
+	 * remaining pairs.
+	 */
+	while (*str && rc != EOF) {
+		for (i = 0; repl[i].search_for; i++) {
+			len = strlen(repl[i].search_for);
+			if (len && strncmp(str, repl[i].search_for, len) == 0)
+				break;
+		}
+		if (repl[i].search_for) {
+			rc = fputs(repl[i].replace_with, out);
+			str += len;
+		} else {
+			rc = fputc(*str++, out);
+		}
+	}
+
+	if (fclose(out) != 0 || rc == EOF) {
 		free(retval);
-		retval = retval2;
+		return NULL;
 	}
 	return retval;
 }
