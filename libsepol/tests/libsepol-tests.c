@@ -64,6 +64,7 @@
 #include "test-cil-binary.h"
 #include "test-cil-write-ast.h"
 #include "test-cil-policy.h"
+#include "test-users.h"
 #include "test-cil-policy-bounds.h"
 #include "test-policy-conf-dotted-names.h"
 #include "test-cil-write-ast-in.h"
@@ -186,6 +187,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_binary);
 	DECLARE_SUITE(cil_write_ast);
 	DECLARE_SUITE(cil_policy);
+	DECLARE_SUITE(users);
 	DECLARE_SUITE(cil_policy_bounds);
 	DECLARE_SUITE(policy_conf_dotted_names);
 	DECLARE_SUITE(cil_write_ast_in);

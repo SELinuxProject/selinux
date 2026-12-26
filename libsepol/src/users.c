@@ -99,6 +99,47 @@ err:
 	return STATUS_ERR;
 }
 
+/*
+ * The roles of a user must stay within those of the user that bounds it, as
+ * bounds_check_users() and the kernel require of a policy.  Check a user
+ * whose roles were changed against its bounds, and the users that it bounds
+ * against it.
+ */
+static int user_check_bounds(sepol_handle_t *handle, const policydb_t *policydb,
+			     const char *name, const user_datum_t *usrdatum)
+{
+	const user_datum_t *other;
+	unsigned int i;
+	int rc = 0;
+
+	if (policydb->user_val_to_struct == NULL)
+		return 0;
+
+	if (usrdatum->bounds) {
+		other = policydb->user_val_to_struct[usrdatum->bounds - 1];
+		if (other && !ebitmap_contains(&other->roles.roles,
+					       &usrdatum->roles.roles)) {
+			ERR(handle, "User bounds violation, %s exceeds %s",
+			    name,
+			    policydb->p_user_val_to_name[usrdatum->bounds - 1]);
+			rc = -1;
+		}
+	}
+
+	for (i = 0; i < policydb->p_users.nprim; i++) {
+		other = policydb->user_val_to_struct[i];
+		if (other && other->bounds == usrdatum->s.value &&
+		    !ebitmap_contains(&usrdatum->roles.roles,
+				      &other->roles.roles)) {
+			ERR(handle, "User bounds violation, %s exceeds %s",
+			    policydb->p_user_val_to_name[i], name);
+			rc = -1;
+		}
+	}
+
+	return rc;
+}
+
 int sepol_user_modify(sepol_handle_t *handle, sepol_policydb_t *p,
 		      const sepol_user_key_t *key, const sepol_user_t *user)
 {
@@ -138,9 +179,12 @@ int sepol_user_modify(sepol_handle_t *handle, sepol_policydb_t *p,
 	/* If it does, we will modify it */
 	if (usrdatum) {
 		int value_cp = usrdatum->s.value;
+		uint32_t bounds_cp = usrdatum->bounds;
 		user_datum_destroy(usrdatum);
 		user_datum_init(usrdatum);
 		usrdatum->s.value = value_cp;
+		/* The record does not carry the bounds: keep them */
+		usrdatum->bounds = bounds_cp;
 
 		/* Otherwise, create a new one */
 	} else {
@@ -168,6 +212,17 @@ int sepol_user_modify(sepol_handle_t *handle, sepol_policydb_t *p,
 				goto omem;
 		}
 	}
+
+	/* Expand roles, the cache is what contexts are validated against */
+	if (role_set_expand(&usrdatum->roles, &usrdatum->cache, policydb, NULL,
+			    NULL)) {
+		ERR(handle, "unable to expand role set");
+		goto err;
+	}
+
+	/* The bounds are kept, so the new roles have to respect them */
+	if (!new && user_check_bounds(handle, policydb, cname, usrdatum) < 0)
+		goto err;
 
 	/* For MLS systems */
 	if (policydb->mls) {
@@ -259,13 +314,6 @@ int sepol_user_modify(sepol_handle_t *handle, sepol_policydb_t *p,
 		policydb->p_user_val_to_name[usrdatum->s.value - 1] = name;
 		policydb->user_val_to_struct[usrdatum->s.value - 1] = usrdatum;
 		name = NULL;
-
-		/* Expand roles */
-		if (role_set_expand(&usrdatum->roles, &usrdatum->cache,
-				    policydb, NULL, NULL)) {
-			ERR(handle, "unable to expand role set");
-			goto err;
-		}
 	}
 
 	free(roles);
@@ -280,7 +328,7 @@ err:
 	free(name);
 	free(roles);
 	if (new && usrdatum) {
-		role_set_destroy(&usrdatum->roles);
+		user_datum_destroy(usrdatum);
 		free(usrdatum);
 	}
 	return STATUS_ERR;
