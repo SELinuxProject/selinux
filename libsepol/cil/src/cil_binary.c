@@ -3688,6 +3688,14 @@ cil_validatetrans_to_policydb(policydb_t *pdb, const struct cil_db *db,
 			free(sepol_validatetrans);
 			goto exit;
 		}
+
+		rc = __cil_validate_constrain_expr(sepol_expr);
+		if (rc != SEPOL_OK) {
+			constraint_expr_destroy(sepol_expr);
+			free(sepol_validatetrans);
+			goto exit;
+		}
+
 		sepol_validatetrans->expr = sepol_expr;
 
 		sepol_validatetrans->next = sepol_class->validatetrans;
