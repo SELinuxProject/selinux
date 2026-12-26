@@ -119,13 +119,14 @@ static int add_array_elt(char *con)
 		while (con_array_used >= con_array_size) {
 			if (__builtin_smul_overflow(con_array_size, 2,
 						    &con_array_size)) {
-				free_array_elts();
+				/* The inode associations index the array. */
+				matchpathcon_filespec_destroy();
 				return -1;
 			}
 			tmp = (char **)reallocarray(con_array, con_array_size,
 						    sizeof(char *));
 			if (!tmp) {
-				free_array_elts();
+				matchpathcon_filespec_destroy();
 				return -1;
 			}
 			con_array = tmp;
@@ -379,7 +380,11 @@ void matchpathcon_filespec_destroy(void)
 
 static void matchpathcon_fini_internal(void)
 {
-	free_array_elts();
+	/*
+	 * The inode associations hold indexes into con_array, so they
+	 * must not outlive it.
+	 */
+	matchpathcon_filespec_destroy();
 
 	if (hnd) {
 		selabel_close(hnd);

@@ -93,12 +93,14 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-label-init-failure
 	./test-context-new
 	./test-boolean-sub
+	./test-matchpathcon-fini
 
 clean:
 	rm -f test-config-mode
 	rm -f test-label-init-failure
 	rm -f test-context-new
 	rm -f test-boolean-sub
+	rm -f test-matchpathcon-fini
 	rm -f test-netlink-overrun
 	rm -f test-substitution-oom
 	rm -f test-selinuxmnt-oom
@@ -333,6 +335,10 @@ test-context-new: test_context_new.c ../src/libselinux.a
 test: test-boolean-sub
 test-boolean-sub: test_boolean_sub.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-matchpathcon-fini
+test-matchpathcon-fini: test_matchpathcon_fini.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=reallocarray $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-config-mode
 test-config-mode: test_config_mode.c ../src/selinux_config.c ../src/libselinux.a

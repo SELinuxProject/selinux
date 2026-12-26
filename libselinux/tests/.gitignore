@@ -62,3 +62,4 @@ test-restorecon-digest
 /test-label-init-failure
 /test-context-new
 /test-boolean-sub
+/test-matchpathcon-fini
