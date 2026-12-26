@@ -120,10 +120,15 @@ COMMA := ,
 tests/test_exec_audit: tests/test_exec_audit.c newrole.c
 	$(CC) $(CPPFLAGS) $(EXEC_AUDIT_CFLAGS) $(LDFLAGS) -o $@ $< $(addprefix -Wl$(COMMA)--wrap=,$(EXEC_AUDIT_WRAPS)) $(LIBSELINUX_LDLIBS)
 
+# The same build, with the uids and capabilities of a setuid program
+# simulated by the test.
+tests/test_shadow_order: tests/test_shadow_order.c newrole.c
+	$(CC) $(CPPFLAGS) $(EXEC_AUDIT_CFLAGS) $(LDFLAGS) -o $@ $< $(LIBSELINUX_LDLIBS)
+
 TESTS = tests/test_tty_label tests/test_tty_access tests/test_tty_restore
 TESTS += tests/test_tty_class tests/test_relabel_tty
 ifeq ($(AUDITH)$(CAPNGH),yy)
-	TESTS += tests/test_exec_audit
+	TESTS += tests/test_exec_audit tests/test_shadow_order
 endif
 ifeq ($(AUDIT_LOG_PRIV),y)
 	TESTS += tests/test_audit_context
@@ -137,7 +142,8 @@ clean:
 	rm -f newrole *.o tests/test_tty_label tests/test_audit_context \
 		tests/test_tty_access tests/test_securetty_audit \
 		tests/test_tty_restore tests/test_tty_class \
-		tests/test_relabel_tty tests/test_exec_audit
+		tests/test_relabel_tty tests/test_exec_audit \
+		tests/test_shadow_order
 
 relabel: install
 	/sbin/restorecon $(DESTDIR)$(BINDIR)/newrole

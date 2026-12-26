@@ -372,9 +372,52 @@ static int hash_equal(const char *computed, const char *stored)
 	return diff == 0;
 }
 
+#ifdef AUDIT_LOG_PRIV
+/* read_shadow_line()
+ *
+ * in:     nothing
+ * out:    nothing
+ * return: the shadow passwd entry of the user that extract_pw_data() is
+ *         going to select, or NULL if it could not be read
+ *
+ * The identity that is allowed to read the shadow passwd file is given up by
+ * drop_capabilities() at the very start of main(), well ahead of the
+ * authentication step, so the entry must be fetched before that.  Since this
+ * code still holds every privilege newrole was started with, it hides the
+ * caller's environment from the lookups and stays silent: a missing entry is
+ * reported afterwards by code that runs unprivileged.
+ */
+static struct spwd *read_shadow_line(void)
+{
+	char **old_environ = environ;
+	struct spwd *p_shadow_line = NULL;
+	struct passwd *pw;
+	uid_t uid;
+
+	environ = NULL;
+
+	uid = audit_getloginuid();
+	if (uid == (uid_t)-1)
+		uid = getuid();
+
+	setpwent();
+	pw = getpwuid(uid);
+	endpwent();
+	if (pw && pw->pw_name) {
+		setspent();
+		p_shadow_line = getspnam(pw->pw_name);
+		endspent();
+	}
+
+	environ = old_environ;
+	return p_shadow_line;
+}
+#endif
+
 /* authenticate_via_shadow_passwd()
  *
  * in:     uname - the calling user's user name
+ *         p_shadow_line - that user's shadow passwd entry, or NULL if unread
  * out:    nothing
  * return: value   condition
  *         -----   ---------
@@ -385,16 +428,18 @@ static int hash_equal(const char *computed, const char *stored)
  * This function uses the shadow passwd file to thenticate the user running
  * this program.
  */
-static int authenticate_via_shadow_passwd(const char *uname)
+static int authenticate_via_shadow_passwd(const char *uname,
+					  struct spwd *p_shadow_line)
 {
-	struct spwd *p_shadow_line;
 	char *unencrypted_password_s;
 	char *encrypted_password_s;
 	int ret;
 
-	setspent();
-	p_shadow_line = getspnam(uname);
-	endspent();
+	if (!p_shadow_line || strcmp(p_shadow_line->sp_namp, uname)) {
+		setspent();
+		p_shadow_line = getspnam(uname);
+		endspent();
+	}
 
 	/*
 	 * Reading the shadow passwd file is the only reason for a non-PAM
@@ -1246,6 +1291,8 @@ int main(int argc, char *argv[])
 	 * communicate with the user.  We'll be using misc_conv(), which is  *
 	 * provided for us via pam_misc.h.                                   */
 	struct pam_conv pam_conversation = { misc_conv, NULL };
+#else
+	struct spwd *shadow_line = NULL; /* shadow passwd entry read early */
 #endif
 
 	/*
@@ -1260,6 +1307,9 @@ int main(int argc, char *argv[])
 			_("Failed to sanitize standard file descriptors\n"));
 		return -1;
 	}
+#if defined(AUDIT_LOG_PRIV) && !defined(USE_PAM)
+	shadow_line = read_shadow_line();
+#endif
 	if (drop_capabilities(FALSE)) {
 		perror(_("Sorry, newrole failed to drop capabilities\n"));
 		return -1;
@@ -1374,7 +1424,7 @@ int main(int argc, char *argv[])
 
 	if (!authenticate_via_pam(ttyn, pam_handle))
 #else
-	if (!authenticate_via_shadow_passwd(pw.pw_name))
+	if (!authenticate_via_shadow_passwd(pw.pw_name, shadow_line))
 #endif
 	{
 		/*

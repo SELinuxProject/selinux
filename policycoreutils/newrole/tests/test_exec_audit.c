@@ -143,11 +143,14 @@ void __wrap_endusershell(void)
 	test_shells_listed = 0;
 }
 
-struct spwd *__wrap_getspnam(const char *name __attribute__((unused)))
+struct spwd *__wrap_getspnam(const char *name)
 {
 	static char hash[] = TEST_HASH TEST_PASSWORD;
+	static char user[64];
 	static struct spwd sp;
 
+	snprintf(user, sizeof(user), "%s", name);
+	sp.sp_namp = user;
 	sp.sp_pwdp = hash;
 	return &sp;
 }
