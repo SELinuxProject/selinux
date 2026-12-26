@@ -46,6 +46,12 @@
 #define MAX_ALIAS_REPEATS 32
 
 /*
+ * The maximum depth of a chain of type bounds, as enforced by the kernel
+ * when it loads a policy.
+ */
+#define POLICYDB_BOUNDS_MAXDEPTH 4
+
+/*
  * Whether the binary policy stores filename transitions in the compressed
  * format introduced with POLICYDB_VERSION_COMP_FTRANS. Xen policy versions
  * have their own numbering and never had that format.
