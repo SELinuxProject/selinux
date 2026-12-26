@@ -796,6 +796,8 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 			fprintf(out, " target high");
 		else if (def->object_range == CIL_DEFAULT_TARGET_LOW_HIGH)
 			fprintf(out, " target low-high");
+		else if (def->object_range == CIL_DEFAULT_GLBLUB)
+			fprintf(out, " glblub");
 		else
 			fprintf(out, " <?DEFAULT>");
 		fprintf(out, ")\n");
