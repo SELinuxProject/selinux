@@ -2751,6 +2751,61 @@ static int __cil_post_process_genfscon_rules(struct cil_db *db)
 	return rc;
 }
 
+/*
+ * A filecon rule with the file type "any" covers the files of each rule that
+ * names one file type for the same path; libselinux takes the two for duplicate
+ * specifications whether or not their contexts are equal. Needs sorted rules.
+ */
+static int __cil_post_check_filecon_types(struct cil_db *db)
+{
+	struct cil_sort *sort = db->filecon;
+	struct cil_list_item li;
+	uint32_t i;
+	int rc = SEPOL_OK;
+
+	li.flavor = CIL_FILECON;
+
+	for (i = 0; i < sort->count; i++) {
+		struct cil_filecon *filecon = sort->array[i];
+		struct cil_filecon any = *filecon, *key = &any;
+		const char *path = filecon->path ? DATUM(filecon->path)->fqn :
+						   filecon->path_str;
+		void **found;
+
+		if (filecon->type == CIL_FILECON_ANY)
+			continue;
+
+		/*
+		 * libsemanage moves the templates for home directories out of
+		 * file_contexts, and what is made from them is not checked
+		 * for duplicates (see semanage_split_fc()).
+		 */
+		if (!strncmp(path, "HOME_DIR", 8) ||
+		    !strncmp(path, "HOME_ROOT", 9) || strstr(path, "USER"))
+			continue;
+
+		any.type = CIL_FILECON_ANY;
+		found = bsearch(&key, sort->array, sort->count,
+				sizeof(*sort->array), cil_post_filecon_compare);
+		if (!found)
+			continue;
+
+		rc = SEPOL_ERR;
+		if (cil_get_log_level() >= CIL_WARN) {
+			cil_log(CIL_WARN, "Found conflicting %s rules\n",
+				CIL_KEY_FILECON);
+			li.data = *found;
+			cil_tree_walk(db->ast->root, __cil_post_report_conflict,
+				      NULL, NULL, &li);
+			li.data = filecon;
+			cil_tree_walk(db->ast->root, __cil_post_report_conflict,
+				      NULL, NULL, &li);
+		}
+	}
+
+	return rc;
+}
+
 static int cil_post_db(struct cil_db *db)
 {
 	int rc = SEPOL_ERR;
@@ -2885,6 +2940,12 @@ static int cil_post_db(struct cil_db *db)
 					      cil_post_filecon_compare,
 					      cil_post_filecon_context_compare,
 					      db, CIL_FILECON, CIL_KEY_FILECON);
+	if (rc != SEPOL_OK) {
+		cil_log(CIL_ERR, "Problems processing filecon rules\n");
+		goto exit;
+	}
+
+	rc = __cil_post_check_filecon_types(db);
 	if (rc != SEPOL_OK) {
 		cil_log(CIL_ERR, "Problems processing filecon rules\n");
 		goto exit;

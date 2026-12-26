@@ -56,6 +56,7 @@
 #include "test-cil-write-ast-emptied.h"
 #include "test-cil-in-macro.h"
 #include "test-cil-validatetrans.h"
+#include "test-cil-filecon-any.h"
 #include "test-cil-write-ast-classorder.h"
 #include "test-cil-write-ast-blockinherit.h"
 #include "test-cil-write-ast-defaultrange.h"
@@ -140,6 +141,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_write_ast_emptied);
 	DECLARE_SUITE(cil_in_macro);
 	DECLARE_SUITE(cil_validatetrans);
+	DECLARE_SUITE(cil_filecon_any);
 	DECLARE_SUITE(cil_write_ast_classorder);
 	DECLARE_SUITE(cil_write_ast_blockinherit);
 	DECLARE_SUITE(cil_write_ast_defaultrange);
