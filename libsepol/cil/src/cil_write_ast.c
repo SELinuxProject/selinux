@@ -616,7 +616,8 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 	}
 	case CIL_IN: {
 		struct cil_in *in = node->data;
-		fprintf(out, "(in %s",
+		fprintf(out, "(in %s %s",
+			in->is_after ? CIL_KEY_IN_AFTER : CIL_KEY_IN_BEFORE,
 			datum_or_str(DATUM(in->block), in->block_str));
 		if (!node->cl_head)
 			fprintf(out, ")");

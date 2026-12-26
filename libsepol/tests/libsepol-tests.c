@@ -50,6 +50,7 @@
 #include "test-cil-genfscon.h"
 #include "test-cil-write-ast.h"
 #include "test-cil-policy.h"
+#include "test-cil-write-ast-in.h"
 #include "test-cil-write-ast-classorder.h"
 
 #include <CUnit/Basic.h>
@@ -125,6 +126,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_genfscon);
 	DECLARE_SUITE(cil_write_ast);
 	DECLARE_SUITE(cil_policy);
+	DECLARE_SUITE(cil_write_ast_in);
 	DECLARE_SUITE(cil_write_ast_classorder);
 
 	if (verbose)
