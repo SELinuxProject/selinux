@@ -57,7 +57,7 @@
 
          <varlistentry>
             <term><option>-v, --verbose</option></term>
-            <listitem><para>Increment verbosity level.</para></listitem>
+            <listitem><para>Increment verbosity level. Errors and warnings are shown without this option.</para></listitem>
          </varlistentry>
 
          <varlistentry>

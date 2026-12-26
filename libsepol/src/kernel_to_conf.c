@@ -3377,6 +3377,110 @@ exit:
 	return rc;
 }
 
+static int warn_dotted_name(struct policydb *pdb, unsigned sym,
+			    const char *name, uint32_t bounds)
+{
+	const char *kind = sym == SYM_TYPES ? "type" :
+			   sym == SYM_ROLES ? "role" :
+					      "user";
+	/* a role or a user is bounded in the hierarchy check */
+	const char *unless = sym == SYM_TYPES ? "" :
+						", unless it is run with -N,";
+	const char *dot;
+	char *parent_name;
+	void *parent;
+	uint32_t implied = 0;
+
+	dot = name ? strrchr(name, '.') : NULL;
+	if (!dot) {
+		return 0;
+	}
+
+	parent_name = strndup(name, dot - name);
+	if (!parent_name) {
+		ERR(NULL, "Out of memory");
+		return -1;
+	}
+
+	/* an alias stands for its type, and an attribute bounds nothing */
+	parent = hashtab_search(pdb->symtab[sym].table, parent_name);
+	if (parent && sym == SYM_TYPES) {
+		if (((type_datum_t *)parent)->flavor != TYPE_ATTRIB) {
+			implied = ((type_datum_t *)parent)->s.value;
+		}
+	} else if (parent && sym == SYM_ROLES) {
+		if (((role_datum_t *)parent)->flavor != ROLE_ATTRIB) {
+			implied = ((role_datum_t *)parent)->s.value;
+		}
+	} else if (parent) {
+		implied = ((user_datum_t *)parent)->s.value;
+	}
+
+	if (!implied) {
+		WARN(NULL,
+		     "checkpolicy%s refuses the %s %s in a policy.conf: it reads the name as bounds by a %s %s, and there is none",
+		     unless, kind, name, kind, parent_name);
+	} else if (implied != bounds && sym == SYM_TYPES && bounds) {
+		WARN(NULL,
+		     "checkpolicy refuses the type %s in a policy.conf: it reads the name as bounds by %s, and the type is bounded by %s",
+		     name, parent_name, pdb->p_type_val_to_name[bounds - 1]);
+	} else if (implied != bounds) {
+		WARN(NULL,
+		     "checkpolicy%s takes the %s %s in a policy.conf as bounded by %s, which it is not in this policy",
+		     unless, kind, name, parent_name);
+	}
+
+	free(parent_name);
+
+	return 0;
+}
+
+/*
+ * A kernel policy attaches no meaning to a dot in a name, but checkpolicy
+ * reads the type, role or user a.b as bounded by a.  It bounds a type when it
+ * reads its declaration, and a role or a user in the hierarchy check, which
+ * -N turns off.  The policy that it builds from the policy.conf then differs
+ * from this one, or it refuses the policy.conf, and nothing that could be
+ * written to the policy.conf changes that.  Say so for each such name.
+ */
+static int warn_dotted_names(struct policydb *pdb)
+{
+	unsigned i;
+	int rc = 0;
+
+	for (i = 0; rc == 0 && i < pdb->p_types.nprim; i++) {
+		type_datum_t *type = pdb->type_val_to_struct[i];
+
+		if (type && type->flavor == TYPE_TYPE) {
+			rc = warn_dotted_name(pdb, SYM_TYPES,
+					      pdb->p_type_val_to_name[i],
+					      type->bounds);
+		}
+	}
+
+	for (i = 0; rc == 0 && i < pdb->p_roles.nprim; i++) {
+		role_datum_t *role = pdb->role_val_to_struct[i];
+
+		if (role && role->flavor == ROLE_ROLE) {
+			rc = warn_dotted_name(pdb, SYM_ROLES,
+					      pdb->p_role_val_to_name[i],
+					      role->bounds);
+		}
+	}
+
+	for (i = 0; rc == 0 && i < pdb->p_users.nprim; i++) {
+		user_datum_t *user = pdb->user_val_to_struct[i];
+
+		if (user) {
+			rc = warn_dotted_name(pdb, SYM_USERS,
+					      pdb->p_user_val_to_name[i],
+					      user->bounds);
+		}
+	}
+
+	return rc;
+}
+
 int sepol_kernel_policydb_to_conf(FILE *out, struct policydb *pdb)
 {
 	struct strs *mls_constraints = NULL;
@@ -3386,6 +3490,11 @@ int sepol_kernel_policydb_to_conf(FILE *out, struct policydb *pdb)
 	int rc = 0;
 
 	rc = check_for_supported_policy(pdb);
+	if (rc != 0) {
+		return rc;
+	}
+
+	rc = warn_dotted_names(pdb);
 	if (rc != 0) {
 		return rc;
 	}

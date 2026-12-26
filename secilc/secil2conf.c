@@ -74,7 +74,8 @@ int main(int argc, char *argv[])
 	int qualified_names = 0;
 	int opt_char;
 	int opt_index = 0;
-	enum cil_log_level log_level = CIL_ERR;
+	/* a warning can be about a policy.conf that checkpolicy reads otherwise */
+	enum cil_log_level log_level = CIL_WARN;
 	static struct option long_opts[] = {
 		{ "help", no_argument, NULL, 'h' },
 		{ "verbose", no_argument, NULL, 'v' },
