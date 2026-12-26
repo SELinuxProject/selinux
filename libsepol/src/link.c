@@ -1914,7 +1914,7 @@ static int scope_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 		}
 	} else {
 		/* this module declared a symbol, and it was already
-		 * declared.  only roles and users may be multiply
+		 * declared.  only regular roles and users may be multiply
 		 * declared; for all others this is an error. */
 		if (symbol_num != SYM_ROLES && symbol_num != SYM_USERS) {
 			ERR(state->handle,
@@ -1922,6 +1922,22 @@ static int scope_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 			    state->cur_mod_name,
 			    symtab_names[state->symbol_num], id);
 			return -1;
+		}
+		/* As in symtab_insert(), a role attribute can't be
+		 * declared more than once.  role_copy_callback() has
+		 * already checked that the flavors match. */
+		if (symbol_num == SYM_ROLES) {
+			const role_datum_t *base_role;
+
+			base_role =
+				hashtab_search(state->base->p_roles.table, id);
+			if (base_role != NULL &&
+			    base_role->flavor == ROLE_ATTRIB) {
+				ERR(state->handle,
+				    "%s: Duplicate declaration in module: role attribute %s",
+				    state->cur_mod_name, id);
+				return -1;
+			}
 		}
 		for (i = 0; i < scope->decl_ids_len; i++) {
 			if (add_i_to_a(avdecl_map[scope->decl_ids[i]],
