@@ -85,9 +85,13 @@ class FcontextEqualTests(unittest.TestCase):
         self.records.equiv = {}
         self.records.equiv_dist = {}
         self.records.equal_ind = False
+        self.addCleanup(setattr, seobject.fcontextRecords, "equiv_pending", None)
 
     def read_subs(self):
-        # Read file_contexts.subs the way fcontextRecords.__init__() does.
+        # The equivalences are written when the transaction is committed:
+        # do that part of the commit, then read file_contexts.subs the way
+        # fcontextRecords.__init__() does.
+        seobject.fcontextRecords.write_equiv()
         equiv = {}
         if not os.path.exists(self.subs):
             return equiv

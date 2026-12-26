@@ -310,12 +310,13 @@ class ImportDeletionsTests(unittest.TestCase):
     def test_failed_deletion_changes_nothing(self):
         exported = self.customize()
         args = types.SimpleNamespace(noreload=True)
-        # The first transaction fails: nothing is committed, and the
-        # equivalence, which is not part of the transaction, is put back
+        # The first transaction fails: nothing is committed. That holds
+        # for the equivalence as well, whose file is only written with
+        # the commit, so there is nothing to put back.
         commits, code, stderr = self.fail_import(
             "fcontext -D\nport -d -p tcp 8089\n" + OPT)
-        self.assertEqual((commits, code), (1, 1))
-        self.assertIn("restoring the local customizations", stderr)
+        self.assertEqual((commits, code), (0, 1))
+        self.assertNotIn("restoring the local customizations", stderr)
         self.assertEqual(sorted(command.customizations(args)), sorted(exported))
 
     def test_line_that_cannot_be_parsed(self):

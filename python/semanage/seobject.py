@@ -350,8 +350,17 @@ class semanageRecords:
 
         if self.noreload:
             semanage_set_reload(self.sh, 0)
-        rc = semanage_commit(self.sh)
+        # file_contexts.subs is not part of the policy store, so libsemanage
+        # cannot roll it back. Write the equivalences that wait for this
+        # commit only now, and put the old file back if the commit fails.
+        old_subs = fcontextRecords.write_equiv()
+        try:
+            rc = semanage_commit(self.sh)
+        except OSError:
+            fcontextRecords.restore_equiv(old_subs)
+            raise
         if rc < 0:
+            fcontextRecords.restore_equiv(old_subs)
             self.mylog.commit(0)
             raise ValueError(_("Could not commit semanage transaction"))
         self.mylog.commit(1)
@@ -367,6 +376,7 @@ class semanageRecords:
         if not semanageRecords.transaction:
             raise ValueError(_("Semanage transaction not in progress"))
         semanageRecords.transaction = False
+        fcontextRecords.equiv_pending = None
         self.mylog.commit(0)
         # libsemanage drops the transaction of a handle that disconnects
         if semanage_disconnect(self.sh) < 0 or semanage_connect(self.sh) < 0:
@@ -2416,6 +2426,9 @@ class interfaceRecords(semanageRecords):
 class fcontextRecords(semanageRecords):
 
     valid_types = []
+    # the equivalences as changed in a transaction that is not committed
+    # yet, to be written to file_contexts.subs when it is (None: no change)
+    equiv_pending = None
 
     def __init__(self, args = None):
         semanageRecords.__init__(self, args)
@@ -2457,6 +2470,9 @@ class fcontextRecords(semanageRecords):
             fd.close()
         except IOError:
             pass
+        # what the transaction in progress has made of them so far
+        if fcontextRecords.equiv_pending is not None:
+            self.equiv = dict(fcontextRecords.equiv_pending)
 
     def begin(self):
         semanageRecords.begin(self)
@@ -2465,19 +2481,51 @@ class fcontextRecords(semanageRecords):
         # this one waited for the transaction lock: read it again now.
         self.read_equiv()
 
+    @staticmethod
+    def __replace_subs(content):
+        subs_file = selinux.selinux_file_context_subs_path()
+        if content is None:
+            os.unlink(subs_file)
+            return
+        tmpfile = "%s.tmp" % subs_file
+        fd = open(tmpfile, "w")
+        fd.write(content)
+        fd.close()
+        try:
+            os.chmod(tmpfile, os.stat(subs_file)[stat.ST_MODE])
+        except:
+            pass
+        os.rename(tmpfile, subs_file)
+
+    @staticmethod
+    def write_equiv():
+        """Write the equivalences that wait for the commit, if any, to
+        file_contexts.subs. Returns what restore_equiv() needs to undo it."""
+        equiv = fcontextRecords.equiv_pending
+        if equiv is None:
+            return None
+        fcontextRecords.equiv_pending = None
+        try:
+            fd = open(selinux.selinux_file_context_subs_path())
+            old = fd.read()
+            fd.close()
+        except FileNotFoundError:
+            old = None
+        new = ""
+        for target in equiv.keys():
+            new += "%s %s\n" % (target, equiv[target])
+        fcontextRecords.__replace_subs(new)
+        return (old,)
+
+    @staticmethod
+    def restore_equiv(saved):
+        """Put back the file_contexts.subs that write_equiv() replaced."""
+        if saved is not None:
+            fcontextRecords.__replace_subs(saved[0])
+
     def commit(self):
         if self.equal_ind:
-            subs_file = selinux.selinux_file_context_subs_path()
-            tmpfile = "%s.tmp" % subs_file
-            fd = open(tmpfile, "w")
-            for target in self.equiv.keys():
-                fd.write("%s %s\n" % (target, self.equiv[target]))
-            fd.close()
-            try:
-                os.chmod(tmpfile, os.stat(subs_file)[stat.ST_MODE])
-            except:
-                pass
-            os.rename(tmpfile, subs_file)
+            fcontextRecords.equiv_pending = dict(self.equiv)
             self.equal_ind = False
         semanageRecords.commit(self)
 

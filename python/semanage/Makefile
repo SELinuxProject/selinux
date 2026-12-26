@@ -46,6 +46,7 @@ test:
 	@$(PYTHON) test-import-deletions.py
 	@$(PYTHON) test-fcontext-equiv.py
 	@$(PYTHON) test-fcontext-equiv-lock.py
+	@$(PYTHON) test-fcontext-equiv-transaction.py
 	@$(PYTHON) test-fcontext-equal-space.py
 	@$(PYTHON) test-fcontext-no-audit.py
 	@$(PYTHON) test-port-zero.py
