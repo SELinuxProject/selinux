@@ -2820,20 +2820,46 @@ class SELinuxGui():
         if not self.finish_init:
             return
         self.wait_mouse()
-        if self.enable_unconfined_button.get_active():
-            self.dbus.semanage("module -e unconfined")
-        else:
-            self.dbus.semanage("module -d unconfined")
+        try:
+            if self.enable_unconfined_button.get_active():
+                self.dbus.semanage("module -e unconfined")
+            else:
+                self.dbus.semanage("module -d unconfined")
+        except dbus.exceptions.DBusException as e:
+            self.error(str(e))
+            # The change was refused or failed: select the previous answer
+            # again, without running this handler a second time.
+            self.finish_init = False
+            try:
+                if self.enable_unconfined_button.get_active():
+                    self.disable_unconfined_button.set_active(True)
+                else:
+                    self.enable_unconfined_button.set_active(True)
+            finally:
+                self.finish_init = True
         self.ready_mouse()
 
     def permissive_toggle(self, *args):
         if not self.finish_init:
             return
         self.wait_mouse()
-        if self.enable_permissive_button.get_active():
-            self.dbus.semanage("module -e permissivedomains")
-        else:
-            self.dbus.semanage("module -d permissivedomains")
+        try:
+            if self.enable_permissive_button.get_active():
+                self.dbus.semanage("module -e permissivedomains")
+            else:
+                self.dbus.semanage("module -d permissivedomains")
+        except dbus.exceptions.DBusException as e:
+            self.error(str(e))
+            # The change was refused or failed: select the previous answer
+            # again, without running this handler a second time.
+            self.finish_init = False
+            try:
+                if self.enable_permissive_button.get_active():
+                    self.disable_permissive_button.set_active(True)
+                else:
+                    self.enable_permissive_button.set_active(True)
+            finally:
+                self.finish_init = True
         self.ready_mouse()
 
     def confirmation_close(self, button, *args):
