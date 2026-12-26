@@ -2479,10 +2479,10 @@ class SELinuxGui():
         self.revert_data()
         update_buffer = ""
         for k in self.cur_dict:
-            if k in "boolean":
+            if k == "boolean":
                 for b in self.cur_dict[k]:
                     update_buffer += "boolean -m -%d %s\n" % (self.cur_dict[k][b]["active"], b)
-            if k in "login":
+            if k == "login":
                 for l in self.cur_dict[k]:
                     if self.cur_dict[k][l]["action"] == "-d":
                         update_buffer += "login -d %s\n" % l
@@ -2490,7 +2490,7 @@ class SELinuxGui():
                         update_buffer += "login %s -s %s -r %s %s\n" % (self.cur_dict[k][l]["action"], self.cur_dict[k][l]["seuser"], self.cur_dict[k][l]["range"], l)
                     else:
                         update_buffer += "login %s -s %s %s\n" % (self.cur_dict[k][l]["action"], self.cur_dict[k][l]["seuser"], l)
-            if k in "user":
+            if k == "user":
                 for u in self.cur_dict[k]:
                     if self.cur_dict[k][u]["action"] == "-d":
                         update_buffer += "user -d %s\n" % u
@@ -2499,26 +2499,30 @@ class SELinuxGui():
                     else:
                         update_buffer += "user %s -R %s %s\n" % (self.cur_dict[k][u]["action"], self.cur_dict[k][u]["role"], u)
 
-            if k in "fcontext-equiv":
+            if k == "fcontext-equiv":
                 for f in self.cur_dict[k]:
                     if self.cur_dict[k][f]["action"] == "-d":
                         update_buffer += "fcontext -d -e %s %s\n" % (self.cur_dict[k][f]["src"], f)
                     else:
                         update_buffer += "fcontext %s -e %s %s\n" % (self.cur_dict[k][f]["action"], self.cur_dict[k][f]["src"], f)
 
-            if k in "fcontext":
-                for f in self.cur_dict[k]:
-                    if self.cur_dict[k][f]["action"] == "-d":
-                        update_buffer += "fcontext -d %s\n" % f
+            if k == "fcontext":
+                for path, tclass in self.cur_dict[k]:
+                    entry = self.cur_dict[k][(path, tclass)]
+                    # the dialog gives the name of the file class, semanage takes its letter
+                    ftype = reverse_file_type_str.get(tclass, tclass)
+                    if entry["action"] == "-d":
+                        update_buffer += "fcontext -d -f %s %s\n" % (ftype, path)
                     else:
-                        update_buffer += "fcontext %s -t %s -f %s %s\n" % (self.cur_dict[k][f]["action"], self.cur_dict[k][f]["type"], self.cur_dict[k][f]["class"], f)
+                        update_buffer += "fcontext %s -t %s -f %s %s\n" % (entry["action"], entry["type"], ftype, path)
 
-            if k in "port":
+            if k == "port":
                 for port, protocol in self.cur_dict[k]:
-                    if self.cur_dict[k][(port, protocol)]["action"] == "-d":
+                    entry = self.cur_dict[k][(port, protocol)]
+                    if entry["action"] == "-d":
                         update_buffer += "port -d -p %s %s\n" % (protocol, port)
                     else:
-                        update_buffer += "port %s -t %s -p %s %s\n" % (self.cur_dict[k][f]["action"], self.cur_dict[k][f]["type"], protocol, port)
+                        update_buffer += "port %s -t %s -p %s %s\n" % (entry["action"], entry["type"], protocol, port)
 
         return update_buffer
 
