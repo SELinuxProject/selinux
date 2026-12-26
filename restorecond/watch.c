@@ -540,23 +540,46 @@ static void process_config(int fd, FILE *cfg)
 void read_config(int fd, const char *watch_file_path)
 {
 	FILE *cfg = NULL;
+	int have_list = master_wd != -1;
+	int wd;
+
 	if (debug_mode)
 		printf("Read Config\n");
 
-	watch_list_free(fd);
+	/*
+	 * A file that replaces the list by rename(2) is reported on the old
+	 * file as IN_ATTRIB, for its link count, and IN_DELETE_SELF, and a
+	 * list that is moved away as IN_MOVE_SELF: none of them is IN_MODIFY.
+	 * Watch the file that is at the path now before it is read, so that
+	 * a change that is made while the files of the list are relabeled is
+	 * reported too.
+	 */
+	wd = inotify_add_watch(fd, watch_file_path,
+			       IN_MODIFY | IN_ATTRIB | IN_MOVE_SELF |
+				       IN_DELETE_SELF | IN_DONT_FOLLOW);
+	if (wd == -1) {
+		/*
+		 * The list was moved away or removed, as by an editor that
+		 * is about to write a new one: keep the current list, and
+		 * the watch on the old file if there still is one.
+		 */
+		if (have_list && errno == ENOENT)
+			return;
+		perror(watch_file_path);
+		exitApp("Error watching config file.");
+	}
+	if (have_list && master_wd != wd)
+		inotify_rm_watch(fd, master_wd);
+	master_wd = wd;
 
 	cfg = fopen(watch_file_path, "r");
 	if (!cfg) {
+		if (have_list && errno == ENOENT)
+			return;
 		perror(watch_file_path);
 		exitApp("Error reading config file");
 	}
+	watch_list_free(fd);
 	process_config(fd, cfg);
 	fclose(cfg);
-
-	inotify_rm_watch(fd, master_wd);
-	master_wd =
-		inotify_add_watch(fd, watch_file_path,
-				  IN_MOVED_FROM | IN_MODIFY | IN_DONT_FOLLOW);
-	if (master_wd == -1)
-		exitApp("Error watching config file.");
 }
