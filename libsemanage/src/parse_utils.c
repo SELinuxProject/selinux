@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdio_ext.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -237,7 +238,7 @@ int parse_fetch_int(semanage_handle_t *handle, parse_info_t *info, int *num,
 {
 	char *str = NULL;
 	char *test = NULL;
-	int value = 0;
+	long value = 0;
 
 	if (parse_fetch_string(handle, info, &str, delim, 0) < 0)
 		goto err;
@@ -248,6 +249,7 @@ int parse_fetch_int(semanage_handle_t *handle, parse_info_t *info, int *num,
 		goto err;
 	}
 
+	errno = 0;
 	value = strtol(str, &test, 10);
 	if (*test != '\0') {
 		ERR(handle,
@@ -257,7 +259,16 @@ int parse_fetch_int(semanage_handle_t *handle, parse_info_t *info, int *num,
 		goto err;
 	}
 
-	*num = value;
+	/* Do not let a value that does not fit in an int wrap around. */
+	if (errno == ERANGE || value > INT_MAX) {
+		ERR(handle,
+		    "numeric value \"%s\" is out of range: "
+		    "(%s: %u)\n%s",
+		    str, info->filename, info->lineno, info->orig_line);
+		goto err;
+	}
+
+	*num = (int)value;
 	free(str);
 	return STATUS_SUCCESS;
 
