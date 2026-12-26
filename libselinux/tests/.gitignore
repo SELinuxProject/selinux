@@ -49,3 +49,4 @@ test-restorecon-digest
 /test-label-init-failure
 /test-compare-order
 /test-validate-lifetime
+/test-matchpathcon-verify
