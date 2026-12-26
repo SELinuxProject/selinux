@@ -331,6 +331,11 @@ class PolicyGenerator:
                     self.__add_ext_av_rules(av)
 
     def add_role_types(self, role_type_set):
+        # A role types rule allows something new. There is no way to
+        # express it as a dontaudit rule, so leave it out in that mode.
+        if self.dontaudit:
+            return
+
         for role_type in role_type_set:
             self.module.children.append(role_type)
 

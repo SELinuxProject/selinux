@@ -21,6 +21,7 @@ from test_objectmodel import *
 from test_module import *
 from test_shared_perms import *
 from test_conditional import *
+from test_compute_sid import *
 
 if __name__ == "__main__":
     unittest.main()

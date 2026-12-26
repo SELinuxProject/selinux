@@ -357,14 +357,24 @@ class ComputeSidMessage(AuditMessage):
 
     def from_split_string(self, recs):
         AuditMessage.from_split_string(self, recs)
-        if len(recs) < 10:
-            raise ValueError("Split string does not represent a valid compute sid message")
 
         try:
-            self.invalid_context = refpolicy.SecurityContext(recs[5])
-            self.scontext = refpolicy.SecurityContext(recs[7].split("=")[1])
-            self.tcontext = refpolicy.SecurityContext(recs[8].split("=")[1])
-            self.tclass = recs[9].split("=")[1]
+            if "op=security_compute_sid" in recs:
+                fields = dict(x.split("=", 1) for x in recs if "=" in x)
+                # Older kernels log the context bare, newer ones quoted or,
+                # if it has unusual bytes, in hex. Only hex has no colon.
+                context = fields["invalid_context"]
+                if ":" not in context:
+                    context = bytes.fromhex(context).decode("utf-8", "replace")
+                self.invalid_context = refpolicy.SecurityContext(context.strip('"'))
+                self.scontext = refpolicy.SecurityContext(fields["scontext"])
+                self.tcontext = refpolicy.SecurityContext(fields["tcontext"])
+                self.tclass = fields["tclass"]
+            else:
+                self.invalid_context = refpolicy.SecurityContext(recs[5])
+                self.scontext = refpolicy.SecurityContext(recs[7].split("=")[1])
+                self.tcontext = refpolicy.SecurityContext(recs[8].split("=")[1])
+                self.tclass = recs[9].split("=")[1]
         except:
             raise ValueError("Split string does not represent a valid compute sid message")
         # The role/type combination is expected to be invalid, but its
@@ -433,7 +443,7 @@ class AuditParser:
             if i == "avc:" or i == "message=avc:" or i == "msg='avc:":
                 msg = AVCMessage(line)
                 found = True
-            elif i == "security_compute_sid:":
+            elif i == "security_compute_sid:" or i == "op=security_compute_sid":
                 msg = ComputeSidMessage(line)
                 found = True
             elif i == "type=MAC_POLICY_LOAD" or i == "type=1403":

@@ -23,6 +23,7 @@ import io
 import sys
 import os
 
+import sepolgen.access as access
 import sepolgen.audit as audit
 import sepolgen.policygen as policygen
 import sepolgen.interfaces as interfaces
@@ -176,6 +177,25 @@ class AuditToPolicy:
 
         self.__parser = parser
 
+    def __drop_undefined_role_types(self):
+        try:
+            import setools
+            policy = setools.SELinuxPolicy(self.__options.policy)
+        except Exception:
+            return
+
+        role_types = access.RoleTypeSet()
+        for role_type in self.__role_types:
+            for t in role_type.types:
+                try:
+                    policy.lookup_role(role_type.role)
+                    policy.lookup_type(t)
+                except ValueError as e:
+                    sys.stderr.write("skipping role %s types %s: %s\n" % (role_type.role, t, e))
+                    continue
+                role_types.add(role_type.role, t)
+        self.__role_types = role_types
+
     def __process_input(self):
         if self.__options.type:
             avcfilter = audit.AVCTypeFilter(self.__options.type)
@@ -185,6 +205,20 @@ class AuditToPolicy:
         else:
             self.__avs = self.__parser.to_access()
             self.__role_types = self.__parser.to_role()
+
+        # A module does not load if it requires one role or type the policy
+        # lacks, so keep such names out of output that is meant to be loaded.
+        if self.__role_types and not self.__options.dontaudit:
+            if self.__options.requires or self.__options.refpolicy or self.__options.cil:
+                self.__drop_undefined_role_types()
+
+        # Role types rules are all that compute sid messages can give. With no
+        # such rule to write and no avc message, stop before an empty module
+        # is written.
+        if self.__parser.compute_sid_msgs and not self.__parser.avc_msgs:
+            if self.__options.dontaudit or self.__options.audit2why or not self.__role_types:
+                sys.stderr.write("Nothing to do\n")
+                sys.exit(0)
 
     def __load_interface_info(self):
         # Load interface info file
