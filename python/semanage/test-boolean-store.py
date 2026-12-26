@@ -175,6 +175,24 @@ class BooleanStoreTests(unittest.TestCase):
         self.assertEqual(records.get_all(True), {})
         self.assertEqual(records.get_all()["test_bool"][0], 0)
 
+    def test_deleteall_duplicate_records(self):
+        """Verify the deletion of all customizations when booleans.local
+        has a boolean twice, as it can after booleans.subs_dist made one
+        customized boolean another name of a second one"""
+        records = seobject.booleanRecords(STORE)
+        local = os.path.join(self.root, STORE, "active", "booleans.local")
+        with open(local, "w") as f:
+            f.write("test_bool=1\ntest_bool=0\n")
+        (rc, blist) = semanage.semanage_bool_list_local(self.sh)
+        self.assertGreaterEqual(rc, 0)
+        self.assertEqual([semanage.semanage_bool_get_name(b) for b in blist],
+                         ["test_bool", "test_bool"])
+
+        self.deleteall(records)
+        with open(local) as f:
+            lines = [l for l in f.read().splitlines() if l and not l.startswith("#")]
+        self.assertEqual(lines, [])
+
     def test_running_store(self):
         records = seobject.booleanRecords(STORE)
         self.customize(records)
