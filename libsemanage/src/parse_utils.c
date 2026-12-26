@@ -223,6 +223,8 @@ int parse_optional_str(parse_info_t *info, const char *str)
 {
 	size_t len = strlen(str);
 
+	if (!info->ptr)
+		return STATUS_NODATA;
 	if (strncmp(info->ptr, str, len))
 		return STATUS_NODATA;
 
