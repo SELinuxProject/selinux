@@ -27,6 +27,7 @@ int newrole_main(int argc, char *argv[]);
 #define fsetfilecon_raw test_fsetfilecon_raw
 #define selinux_trans_to_raw_context test_trans_to_raw_context
 #define security_compute_relabel_raw test_compute_relabel_raw
+#define string_to_security_class test_string_to_security_class
 #include "../newrole.c"
 #undef main
 
@@ -42,6 +43,12 @@ int test_fsetfilecon_raw(int fd __attribute__((unused)),
 			 const char *con __attribute__((unused)))
 {
 	return 0;
+}
+
+security_class_t test_string_to_security_class(const char *name
+					       __attribute__((unused)))
+{
+	return 7;
 }
 
 int test_trans_to_raw_context(const char *trans, char **rawp)

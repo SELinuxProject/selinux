@@ -792,6 +792,7 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 	char *tty_con = NULL;
 	char *new_tty_con = NULL;
 	char *raw_context = NULL;
+	security_class_t tty_class;
 
 	if (!ttyn)
 		return 0;
@@ -841,10 +842,16 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 			goto close_fd;
 	}
 
+	/*
+	 * 0 is not a class: the lookup failed. No type_change rule is for
+	 * it, and the answer would be a label with the type that the
+	 * terminal has now.
+	 */
+	tty_class = string_to_security_class("chr_file");
 	if (tty_con &&
-	    (selinux_trans_to_raw_context(new_context, &raw_context) < 0 ||
-	     security_compute_relabel_raw(raw_context, tty_con,
-					  string_to_security_class("chr_file"),
+	    (!tty_class ||
+	     selinux_trans_to_raw_context(new_context, &raw_context) < 0 ||
+	     security_compute_relabel_raw(raw_context, tty_con, tty_class,
 					  &new_tty_con) < 0)) {
 		fprintf(stderr,
 			_("%s!  Could not get new context for %s, "
