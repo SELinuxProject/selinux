@@ -2660,8 +2660,16 @@ class SELinuxGui():
             self.system_policy_type_combobox.set_active(self.typeHistory)
             return None
 
-        self.dbus.change_default_policy(self.combo_get_active_text(self.system_policy_type_combobox))
-        self.dbus.relabel_on_boot(True)
+        # Both calls are authorized separately and each may fail. Request the
+        # relabel before the policy type is rewritten, so that a new type can
+        # never be configured without a relabel pending.
+        try:
+            self.dbus.relabel_on_boot(True)
+            self.dbus.change_default_policy(self.combo_get_active_text(self.system_policy_type_combobox))
+        except dbus.exceptions.DBusException as e:
+            self.system_policy_type_combobox.set_active(self.typeHistory)
+            self.error(e)
+            return None
         self.typeHistory = self.system_policy_type_combobox.get_active()
 
     def change_default_mode(self, button):
