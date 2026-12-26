@@ -115,6 +115,21 @@ class ReviewWindowTests(unittest.TestCase):
     def expected(self, *dropped):
         return sorted((change for change in CHANGES if change not in dropped), key=repr)
 
+    def test_file_class_of_addition(self):
+        """update_to_files() queues a rule with the name of the file class,
+        on_save_delete_clicked() with its letter: both are shown by name"""
+        window = gui.SELinuxGui.__new__(gui.SELinuxGui)
+        window.application = "httpd_t"
+        window.update_window = mock.Mock()
+        window.update_treestore = TreeStore()
+        window.init_cur()
+        directory = gui.sepolicy.file_type_str["d"]
+        window.cur_dict["fcontext"][("/srv/app(/.*)?", directory)] = {"action": "-a", "type": "httpd_sys_content_t"}
+        window.cur_dict["fcontext"][("/srv/old(/.*)?", "d")] = {"action": "-d", "type": "httpd_sys_content_t"}
+        window.update_gui()
+        shown = sorted(row.children[1][1] for row in window.update_treestore)
+        self.assertEqual(shown, ["File class: %s" % directory] * 2)
+
     def test_one_row_per_change(self):
         window = self.review()
         self.assertEqual(len(window.update_treestore), len(PENDING))

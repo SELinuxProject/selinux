@@ -2229,7 +2229,9 @@ class SELinuxGui():
             self.update_treestore.set_value(niter, 1, (_("File path: %s")) % path)
             niter = self.update_treestore.append(iter)
             self.update_treestore.set_value(niter, 3, False)
-            self.update_treestore.set_value(niter, 1, (_("File class: %s")) % sepolicy.file_type_str[tclass])
+            # A deletion is queued with the letter of the file class, an
+            # addition with its name
+            self.update_treestore.set_value(niter, 1, (_("File class: %s")) % sepolicy.file_type_str.get(tclass, tclass))
             niter = self.update_treestore.append(iter)
             self.update_treestore.set_value(niter, 3, False)
             self.update_treestore.set_value(niter, 1, (_("SELinux file type: %s")) % setype)
