@@ -119,6 +119,12 @@ tests/test_exec_audit: tests/test_exec_audit.c newrole.c
 tests/test_shadow_order: tests/test_shadow_order.c newrole.c
 	$(CC) $(CPPFLAGS) $(EXEC_AUDIT_CFLAGS) $(LDFLAGS) -o $@ $< $(LIBSELINUX_LDLIBS)
 
+# Without PAM, auditing and namespaces: the shell is started as it is
+SIGCHLD_WRAPS = is_selinux_enabled security_getenforce getprevcon security_check_context setexeccon
+SIGCHLD_WRAPS += getpwuid getusershell getspnam getpass crypt
+tests/test_sigchld: tests/test_sigchld.c newrole.c
+	$(CC) $(CPPFLAGS) $(TTY_RESTORE_CFLAGS) $(LDFLAGS) -o $@ $< $(addprefix -Wl$(COMMA)--wrap=,$(SIGCHLD_WRAPS)) $(LIBSELINUX_LDLIBS) -lcrypt
+
 tests/test_tty_class: tests/test_tty_class.c newrole.c $(EXTRA_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_OBJS) $(LDLIBS)
 
@@ -129,6 +135,7 @@ tests/test_controlling_tty: tests/test_controlling_tty.c newrole.c $(EXTRA_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_OBJS) $(LDLIBS)
 
 TESTS = tests/test_tty_label tests/test_tty_access tests/test_tty_restore tests/test_controlling_tty
+TESTS += tests/test_sigchld
 ifeq ($(AUDIT_LOG_PRIV),y)
 	TESTS += tests/test_audit_context
 	TESTS += tests/test_securetty_audit
@@ -146,7 +153,7 @@ clean:
 		tests/test_tty_access tests/test_securetty_audit \
 		tests/test_tty_restore tests/test_tty_class \
 		tests/test_relabel_tty tests/test_exec_audit \
-		tests/test_shadow_order tests/test_controlling_tty
+		tests/test_shadow_order tests/test_sigchld tests/test_controlling_tty
 
 relabel: install
 	/sbin/restorecon $(DESTDIR)$(BINDIR)/newrole
