@@ -74,5 +74,6 @@ test-restorecon-digest
 /test-avcstat
 /test-setrans-cache
 /test-query-user-context
+/test-manual-context
 /test-restorecon-syslog
 /test-audit2why-reason-buf

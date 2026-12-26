@@ -77,13 +77,30 @@ int query_user_context(char **list, char **usercon)
 static int get_field(const char *fieldstr, char *newfield, int newfieldlen)
 {
 	int done = 0; /* true if a non-empty field has been obtained */
+	int toolong; /* true if the line did not fit into newfield */
+	size_t len;
+	int c;
 
 	while (!done) { /* Keep going until we get a value for the field */
 		printf("\tEnter %s ", fieldstr);
 		if (fgets(newfield, newfieldlen, stdin) == NULL)
 			return -1;
-		if (newfield[0] && newfield[strlen(newfield) - 1] == '\n')
-			newfield[strlen(newfield) - 1] = '\0';
+		len = strlen(newfield);
+		if (len && newfield[len - 1] == '\n') {
+			newfield[len - 1] = '\0';
+		} else if (len == (size_t)newfieldlen - 1) {
+			/* The buffer is full and the line has not ended.  Read
+			   up to its end, so that the rest is not taken as the
+			   answer to the next question, and never use only a
+			   part of what the user entered.                     */
+			toolong = 0;
+			while ((c = getchar()) != '\n' && c != EOF)
+				toolong = 1;
+			if (toolong) {
+				printf("The %s is too long\n", fieldstr);
+				continue;
+			}
+		}
 
 		if (strlen(newfield) == 0) {
 			printf("You must enter a %s\n", fieldstr);
