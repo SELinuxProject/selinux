@@ -3478,6 +3478,20 @@ static int ocontext_xen_pcidevice_to_cil(struct policydb *pdb,
 	return 0;
 }
 
+static int ocontext_xen_devicetree_to_cil(struct policydb *pdb,
+					  struct ocontext *dtrees)
+{
+	struct ocontext *dtree;
+
+	for (dtree = dtrees; dtree != NULL; dtree = dtree->next) {
+		cil_printf("(devicetreecon \"%s\" ", dtree->u.name);
+		context_to_cil(pdb, &dtree->context[0]);
+		cil_printf(")\n");
+	}
+
+	return 0;
+}
+
 static int ocontexts_to_cil(struct policydb *pdb)
 {
 	int rc = -1;
@@ -3504,7 +3518,7 @@ static int ocontexts_to_cil(struct policydb *pdb)
 		ocontext_xen_ioport_to_cil,
 		ocontext_xen_iomem_to_cil,
 		ocontext_xen_pcidevice_to_cil,
-		NULL,
+		ocontext_xen_devicetree_to_cil,
 		NULL,
 	};
 
