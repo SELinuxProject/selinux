@@ -1,9 +1,13 @@
+#define _GNU_SOURCE
+
 #include "test-cil-macro.h"
 
 #include <sepol/cil/cil.h>
 #include <sepol/errcodes.h>
 #include <sepol/policydb/policydb.h>
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 extern int mls;
@@ -140,8 +144,88 @@ static void test_cil_macro_nested_decl(void)
 	sepol_policydb_free(pdb);
 }
 
+/* Compile a macro with the parameter (type x) and these statements, and
+ * a call of it with kernel_t */
+static sepol_policydb_t *test_compile_macro(const char *body)
+{
+	sepol_policydb_t *pdb;
+	char *policy;
+
+	if (asprintf(&policy,
+		     "(tunable on true)"
+		     "(tunable off false)"
+		     "(type secret)"
+		     "(macro m ((type x))\n%s\n"
+		     "  (allow x secret (file (read))))"
+		     "(call m (kernel_t))",
+		     body) < 0)
+		return NULL;
+
+	pdb = test_compile_cil(policy);
+	free(policy);
+
+	return pdb;
+}
+
+/*
+ * A declaration in a macro cannot have the name of a parameter of the
+ * same kind: the rules of the macro would be for what is declared, not
+ * for what the macro is called with. That holds for a declaration that
+ * is put into the namespace of the macro from an optional or from
+ * between line marks as well.
+ */
+static void test_cil_macro_shadowed_parameter(void)
+{
+	static const char *const refused[] = {
+		"(type x)",
+		"(optional o (type x))",
+		"(optional o (optional p (type x)))",
+		";;* lms 1 x.te\n(type x)\n;;* lme",
+		";;* lmx 1 x.te\n(type x)\n;;* lme",
+		";;* lms 1 x.te\n(optional o\n;;* lms 2 y.te\n(type x)\n;;* lme\n)\n;;* lme",
+		"(tunableif on (true (type x)))",
+		"(tunableif on (true (optional o (type x))))",
+		"(tunableif off (true (allow x self (file (write)))) (false (type x)))",
+	};
+	static const char *const accepted[] = {
+		"(optional o (type y))",
+		/* another kind of name */
+		"(optional o (role x))",
+		/* the branch that is not taken declares nothing */
+		"(tunableif off (true (optional o (type x))))",
+	};
+	sepol_policydb_t *pdb;
+	size_t i;
+
+	for (i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+		pdb = test_compile_macro(refused[i]);
+		CU_ASSERT_PTR_NULL(pdb);
+		if (pdb != NULL) {
+			fprintf(stderr, "accepted: %s\n", refused[i]);
+			sepol_policydb_free(pdb);
+		}
+	}
+
+	for (i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
+		pdb = test_compile_macro(accepted[i]);
+		CU_ASSERT_PTR_NOT_NULL(pdb);
+		if (pdb == NULL) {
+			fprintf(stderr, "refused: %s\n", accepted[i]);
+			continue;
+		}
+		CU_ASSERT_TRUE(
+			test_file_allowed(&pdb->p, "kernel_t", "secret"));
+		sepol_policydb_free(pdb);
+	}
+}
+
 int cil_macro_add_tests(CU_pSuite suite)
 {
+	if (NULL == CU_add_test(suite, "cil_macro_shadowed_parameter",
+				test_cil_macro_shadowed_parameter)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
 	if (NULL == CU_add_test(suite, "cil_macro_nested_decl",
 				test_cil_macro_nested_decl)) {
 		CU_cleanup_registry();
