@@ -32,6 +32,22 @@ int __wrap_getpwnam_r(const char *name, struct passwd *pwd, char *buf,
 	return 0;
 }
 
+/* The policy has no file context for any of the homes. */
+int __wrap_semanage_fcontext_iterate(semanage_handle_t *sh,
+				     int (*fn)(const semanage_fcontext_t *,
+					       void *),
+				     void *arg);
+int __wrap_semanage_fcontext_iterate(semanage_handle_t *sh,
+				     int (*fn)(const semanage_fcontext_t *,
+					       void *),
+				     void *arg)
+{
+	(void)sh;
+	(void)fn;
+	(void)arg;
+	return STATUS_SUCCESS;
+}
+
 static void load(semanage_handle_t *sh, const char *text,
 		 semanage_path_subs_t **rules)
 {
