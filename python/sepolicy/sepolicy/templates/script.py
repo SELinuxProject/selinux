@@ -79,9 +79,11 @@ manpage="""\
 sepolicy manpage -p . -d DOMAINTYPE_t
 """
 
+# An operand of restorecon is a glob(3) pattern, whatever the shell quoting.
+# Names read with -0 -f are the only ones it relabels as they are written.
 restorecon="""\
 # Restore the file context.
-/sbin/restorecon -F -R -v -- FILENAME
+printf '%s\\0' FILENAME | /sbin/restorecon -F -R -v -0 -f -
 """
 
 tcp_ports="""\
