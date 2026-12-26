@@ -1,6 +1,7 @@
 SUBDIRS = setfiles load_policy newrole run_init secon sestatus semodule setsebool scripts po man hll unsetfiles
 
 PKG_CONFIG ?= pkg-config
+PYTHON ?= python3
 
 LIBSELINUX_LDLIBS := $(shell PKG_CONFIG_PATH="$(PKG_CONFIG_PATH):../libselinux/src" $(PKG_CONFIG) --libs libselinux)
 LIBSEMANAGE_LDLIBS := $(shell PKG_CONFIG_PATH="$(PKG_CONFIG_PATH):../libsemanage/src" $(PKG_CONFIG) --libs libsemanage)
@@ -29,3 +30,5 @@ test:
 	LD_LIBRARY_PATH="$(CURDIR)/../libsemanage/src:$(TEST_LD_LIBRARY_PATH)" sh ./tests/test_semodule_lock_wait.sh
 	(cd run_init && $(MAKE) open_init_pty)
 	sh ./tests/test_open_init_pty_eof.sh
+	(cd unsetfiles && $(MAKE) unsetfiles)
+	LD_LIBRARY_PATH="$(TEST_LD_LIBRARY_PATH)" $(PYTHON) ./tests/test_unsetfiles_swap.py

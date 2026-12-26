@@ -14,6 +14,13 @@ cleaning extended file attributes after disabling SELinux.
 .B unsetfiles
 will only work on SELinux disabled systems, since removing file security
 contexts is not supported by SELinux.
+.P
+.B unsetfiles
+accesses the files of a directory tree via file descriptors, so that
+directories replaced by symbolic links while the tree is processed cannot
+redirect it to files outside of the tree.  This requires
+.I /proc
+to be mounted; otherwise files are accessed by their path names.
 
 .SH OPTIONS
 .TP

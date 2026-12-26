@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/vfs.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -31,11 +32,40 @@ static void usage(const char *progname)
 static void unset(int atfd, const char *path, const char *fullpath,
 		  bool dry_run, bool recursive, bool verbose, dev_t root_dev)
 {
+	static int have_proc = -1;
+	char procpath[32];
 	ssize_t ret;
-	int fd, rc;
+	int pathfd, fd, rc;
 	DIR *dir;
 
-	ret = lgetxattr(fullpath, XATTR_NAME_SELINUX, NULL, 0);
+	/*
+	 * Pin the entry relative to the directory being walked.  Looking up
+	 * fullpath again would traverse parent directories that might have
+	 * been replaced by symbolic links in the meantime.
+	 */
+	pathfd = openat(atfd, path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+	if (pathfd < 0) {
+		fprintf(stderr, "Failed to open %s:  %m\n", fullpath);
+		return;
+	}
+
+	/*
+	 * The xattr system calls do not accept O_PATH descriptors, so access
+	 * the pinned entry via /proc/self/fd if /proc is mounted, like
+	 * selinux_restorecon(3), and keep using the path name otherwise.
+	 */
+	if (have_proc < 0) {
+		struct statfs sfs;
+
+		have_proc = statfs("/proc", &sfs) == 0 &&
+			    sfs.f_type == PROC_SUPER_MAGIC;
+	}
+	snprintf(procpath, sizeof(procpath), "/proc/self/fd/%d", pathfd);
+
+	if (have_proc)
+		ret = getxattr(procpath, XATTR_NAME_SELINUX, NULL, 0);
+	else
+		ret = lgetxattr(fullpath, XATTR_NAME_SELINUX, NULL, 0);
 	if (ret <= 0) {
 		if (errno != ENODATA && errno != ENOTSUP)
 			fprintf(stderr,
@@ -51,7 +81,10 @@ static void unset(int atfd, const char *path, const char *fullpath,
 			if (verbose)
 				printf("Removing label of %s\n", fullpath);
 
-			rc = lremovexattr(fullpath, XATTR_NAME_SELINUX);
+			if (have_proc)
+				rc = removexattr(procpath, XATTR_NAME_SELINUX);
+			else
+				rc = lremovexattr(fullpath, XATTR_NAME_SELINUX);
 			if (rc < 0)
 				fprintf(stderr,
 					"Failed to remove SELinux label of %s:  %m\n",
@@ -59,16 +92,20 @@ static void unset(int atfd, const char *path, const char *fullpath,
 		}
 	}
 
-	if (!recursive)
+	if (!recursive) {
+		close(pathfd);
 		return;
+	}
 
-	fd = openat(atfd, path,
+	fd = openat(pathfd, ".",
 		    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 	if (fd < 0) {
 		if (errno != ENOTDIR)
 			fprintf(stderr, "Failed to open %s:  %m\n", fullpath);
+		close(pathfd);
 		return;
 	}
+	close(pathfd);
 
 	if (root_dev != (dev_t)-1) {
 		struct stat sb;
