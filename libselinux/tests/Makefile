@@ -81,6 +81,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-compare-order ../utils/sefcontext_compile
 	./test-validate-lifetime
 	./test-matchpathcon-verify
+	./test-class-cache-flush
 
 clean:
 	rm -f test-avc-open-setenforce
@@ -124,6 +125,7 @@ clean:
 	rm -f test-compare-order
 	rm -f test-validate-lifetime
 	rm -f test-matchpathcon-verify
+	rm -f test-class-cache-flush
 	rm -f test-label-init-failure
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
@@ -283,6 +285,10 @@ test-compare-order: test_compare_order.c ../src/libselinux.a
 test: test-validate-lifetime
 test-validate-lifetime: test_validate_lifetime.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-class-cache-flush
+test-class-cache-flush: test_class_cache_flush.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=security_compute_av_flags_raw $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-matchpathcon-verify
 test-matchpathcon-verify: test_matchpathcon_verify.c ../utils/matchpathcon.c ../src/libselinux.a

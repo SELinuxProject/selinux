@@ -54,6 +54,34 @@ get_class_cache_entry_value(security_class_t c)
 }
 
 /*
+ * Look up the entry that names class value c and its permissions.
+ *
+ * A class value outlives selinux_flush_class_cache(): avc_has_perm()
+ * processes a pending policy load, which flushes the cache, before it
+ * audits the check it was called with, and only a lookup by name
+ * refills the cache. A value without a current entry is thus one the
+ * caller obtained before the flush, so name it from the retired
+ * entries, most recently retired first. Do not use this to translate
+ * names to values; the values in a retired entry may be outdated.
+ *
+ * Caller must hold discover_class_lock.
+ */
+static struct discover_class_node *
+get_class_names_entry_value(security_class_t c)
+{
+	struct discover_class_node *node = get_class_cache_entry_value(c);
+
+	if (node != NULL)
+		return node;
+
+	node = discover_class_retired;
+	for (; node != NULL && c != node->value; node = node->next)
+		;
+
+	return node;
+}
+
+/*
  * A policy load builds the directories of all classes anew aside, exchanges
  * the new "class" directory with the one in place, and then removes the old
  * one with all that is below it, name by name. A lookup that goes on below
@@ -519,7 +547,7 @@ const char *security_class_to_string(security_class_t tclass)
 	tclass = unmap_class(tclass);
 
 	__pthread_mutex_lock(&discover_class_lock);
-	node = get_class_cache_entry_value(tclass);
+	node = get_class_names_entry_value(tclass);
 	name = node ? node->name : NULL;
 	__pthread_mutex_unlock(&discover_class_lock);
 
@@ -537,7 +565,7 @@ const char *security_av_perm_to_string(security_class_t tclass,
 	tclass = unmap_class(tclass);
 
 	__pthread_mutex_lock(&discover_class_lock);
-	node = get_class_cache_entry_value(tclass);
+	node = get_class_names_entry_value(tclass);
 	if (av && node)
 		for (i = 0; i < MAXVECTORS; i++)
 			if ((UINT32_C(1) << i) & av) {
