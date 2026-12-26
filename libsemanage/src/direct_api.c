@@ -1578,8 +1578,17 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 			goto cleanup;
 		}
 
-		/* No modules - nothing to rebuild. */
+		/*
+		 * No modules - nothing to rebuild. A policy cannot be built
+		 * without modules, so module changes that leave none enabled
+		 * cannot be committed: fail instead of silently dropping them.
+		 */
 		if (num_modinfos == 0) {
+			if (sh->modules_modified) {
+				ERR(sh,
+				    "No enabled modules would remain, unable to commit module changes.");
+				retval = -1;
+			}
 			goto cleanup;
 		}
 

@@ -25,6 +25,7 @@ clean distclean:
 	rm -f test-genhomedircon-parent test-ro-store-policydb
 	rm -f test-ro-store-self
 	rm -f test-active-modules-error
+	rm -f test-commit-last-module
 	rm -f test-read-lock-release
 	rm -f test-install-stale-disabled
 	rm -f test-ro-store-clear
@@ -81,6 +82,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-check-ext-changes
 	./test-activedb-flush
 	./test-active-modules-error
+	./test-commit-last-module
 	./test-port-legacy-range
 	./test-setfiles-link
 	./test-refresh-cil-checksum
@@ -182,6 +184,10 @@ test-python-module-buffer:
 
 test-python-module-strings:
 	$(PYTHON) regression/test_module_strings.py
+
+test: test-commit-last-module
+test-commit-last-module: regression/test_commit_last_module.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 ALLOC_WRAPS = malloc calloc realloc strdup
 test: test-active-modules-error
