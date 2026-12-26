@@ -330,6 +330,9 @@ def handleFcontext(args):
     if args.action == "delete":
         if args.equal:
             OBJECT.delete(args.file_spec, args.equal)
+        elif args.ftype == "" and (args.type or args.seuser or args.range):
+            # a file context is meant, not an equivalence
+            OBJECT.delete(args.file_spec, "a")
         else:
             OBJECT.delete(args.file_spec, args.ftype)
     if args.action == "list":
