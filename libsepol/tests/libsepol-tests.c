@@ -83,6 +83,7 @@
 #include "test-cil-validatetrans.h"
 #include "test-cil-constraint-names.h"
 #include "test-cil-filecon-any.h"
+#include "test-cil-tunableif.h"
 #include "test-bounds-cond.h"
 #include "test-cil-write-ast-classorder.h"
 #include "test-cil-write-ast-blockinherit.h"
@@ -197,6 +198,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_validatetrans);
 	DECLARE_SUITE(cil_constraint_names);
 	DECLARE_SUITE(cil_filecon_any);
+	DECLARE_SUITE(cil_tunableif);
 	DECLARE_SUITE(bounds_cond);
 	DECLARE_SUITE(cil_write_ast_classorder);
 	DECLARE_SUITE(cil_write_ast_blockinherit);

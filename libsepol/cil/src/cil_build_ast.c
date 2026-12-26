@@ -6788,7 +6788,16 @@ __cil_build_ast_last_child_helper(struct cil_tree_node *parse_current,
 	args->ast = ast->parent;
 
 	if (ast->flavor == CIL_TUNABLEIF) {
+		struct cil_tree_node *n = ast->parent;
 		args->tunif = NULL;
+		/* Tunableifs can be nested */
+		while (n && n->flavor != CIL_ROOT) {
+			if (n->flavor == CIL_TUNABLEIF) {
+				args->tunif = n;
+				break;
+			}
+			n = n->parent;
+		}
 	}
 
 	if (ast->flavor == CIL_IN) {
