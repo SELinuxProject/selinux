@@ -1185,7 +1185,7 @@ static void cil_xperms_to_policy(FILE *out, struct cil_permissionx *permx)
 		kind = "???";
 	}
 
-	fprintf(out, "%s %s {", DATUM(permx->obj)->fqn, kind);
+	fprintf(out, "%s {", kind);
 
 	ebitmap_for_each_positive_bit(permx->perms, node, i) {
 		if (need_first == CIL_TRUE) {
@@ -1279,6 +1279,9 @@ static void cil_av_rulex_to_policy(FILE *out, struct cil_db *db,
 {
 	const char *kind;
 	struct cil_symtab_datum *src, *tgt;
+	struct cil_list *class_list;
+	struct cil_list_item *i1;
+	const char *class;
 	unsigned int s;
 
 	src = rule->src;
@@ -1302,20 +1305,27 @@ static void cil_av_rulex_to_policy(FILE *out, struct cil_db *db,
 		break;
 	}
 
-	if (tgt->fqn != CIL_KEY_NOTSELF && tgt->fqn != CIL_KEY_OTHER) {
-		fprintf(out, "%s %s %s : ", kind, src->fqn, tgt->fqn);
-		cil_xperms_to_policy(out, rule->perms.x.permx);
-		fprintf(out, ";\n");
-		return;
-	}
-
-	for (s = 0; s < (unsigned int)db->num_types; s++) {
-		if (cil_notself_other_to_policy(out, db, kind, rule, s)) {
-			fprintf(out, " : ");
+	class_list = cil_expand_class(rule->perms.x.permx->obj);
+	cil_list_for_each(i1, class_list) {
+		class = DATUM(i1->data)->fqn;
+		if (tgt->fqn != CIL_KEY_NOTSELF && tgt->fqn != CIL_KEY_OTHER) {
+			fprintf(out, "%s %s %s : %s ", kind, src->fqn, tgt->fqn,
+				class);
 			cil_xperms_to_policy(out, rule->perms.x.permx);
 			fprintf(out, ";\n");
+			continue;
+		}
+
+		for (s = 0; s < (unsigned int)db->num_types; s++) {
+			if (cil_notself_other_to_policy(out, db, kind, rule,
+							s)) {
+				fprintf(out, " : %s ", class);
+				cil_xperms_to_policy(out, rule->perms.x.permx);
+				fprintf(out, ";\n");
+			}
 		}
 	}
+	cil_list_destroy(&class_list, CIL_FALSE);
 }
 
 static void cil_av_rule_to_policy(FILE *out, struct cil_db *db,
