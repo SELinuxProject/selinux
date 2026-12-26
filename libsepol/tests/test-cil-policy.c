@@ -181,8 +181,107 @@ static void test_cil_policy_genfscon_file_type(void)
 	cil_db_destroy(&db);
 }
 
+/*
+ * The attributes below are all ones the binary policy writer expands instead
+ * of keeping: used only as the source of a "self" rule, marked with
+ * expandtypeattribute, generated and used only in a neverallow rule, and not
+ * used at all.
+ */
+static const char attr_policy[] =
+	"(class file (read write))\n"
+	"(classorder (file))\n"
+	"(sid kernel)\n"
+	"(sidorder (kernel))\n"
+	"(sensitivity s0)\n"
+	"(sensitivityorder (s0))\n"
+	"(user sys_u)\n"
+	"(role sys_r)\n"
+	"(type kern_t)\n"
+	"(roletype sys_r kern_t)\n"
+	"(userrole sys_u sys_r)\n"
+	"(userlevel sys_u (s0))\n"
+	"(userrange sys_u ((s0) (s0)))\n"
+	"(sidcontext kernel (sys_u sys_r kern_t ((s0) (s0))))\n"
+	"(type app_t)\n"
+	"(type daemon_t)\n"
+	"(type secret_t)\n"
+	"(typeattribute self_attr)\n"
+	"(typeattributeset self_attr (app_t daemon_t))\n"
+	"(allow self_attr self (file (read)))\n"
+	"(typeattribute expand_attr)\n"
+	"(typeattributeset expand_attr (app_t))\n"
+	"(expandtypeattribute (expand_attr) true)\n"
+	"(neverallow expand_attr secret_t (file (write)))\n"
+	"(typeattribute test_typeattr_1)\n"
+	"(typeattributeset test_typeattr_1 (not (secret_t kern_t)))\n"
+	"(neverallow test_typeattr_1 secret_t (file (read)))\n"
+	"(typeattribute unused_attr)\n"
+	"(typeattributeset unused_attr (secret_t))\n";
+
+/*
+ * policy.conf declares every type attribute and names it in the rules, so
+ * the members of every attribute must be written as well; otherwise the
+ * rules on an attribute that the binary policy writer would have expanded
+ * apply to no type at all.
+ */
+static void test_cil_policy_typeattributes(void)
+{
+	static const char *const expected[] = {
+		"attribute self_attr;\n",
+		"attribute expand_attr;\n",
+		"attribute test_typeattr_1;\n",
+		"attribute unused_attr;\n",
+		"allow self_attr self : file { read };\n",
+		"neverallow expand_attr secret_t : file { write };\n",
+		"neverallow test_typeattr_1 secret_t : file { read };\n",
+		"typeattribute app_t self_attr, expand_attr, test_typeattr_1;\n",
+		"typeattribute daemon_t self_attr, test_typeattr_1;\n",
+		"typeattribute secret_t unused_attr;\n",
+	};
+	struct cil_db *db = NULL;
+	char *buf = NULL;
+	size_t len = 0;
+	unsigned int i;
+	FILE *out;
+
+	cil_db_init(&db);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(db);
+	cil_set_mls(db, mls);
+	/* as secil2conf does */
+	cil_set_attrs_expand_generated(db, 0);
+	cil_set_attrs_expand_size(db, 0);
+
+	CU_ASSERT_FATAL(cil_add_file(db, "attr_policy.cil", attr_policy,
+				     strlen(attr_policy)) == SEPOL_OK);
+	CU_ASSERT_FATAL(cil_compile(db) == SEPOL_OK);
+
+	out = open_memstream(&buf, &len);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
+	cil_write_policy_conf(out, db);
+	CU_ASSERT_FATAL(fclose(out) == 0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(buf);
+
+	for (i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+		if (strstr(buf, expected[i]) == NULL) {
+			CU_FAIL("statement missing from policy.conf");
+			fprintf(stderr, "\n<expected: '''%s'''>\n",
+				expected[i]);
+		}
+	}
+	/* kern_t is in no attribute */
+	CU_ASSERT_PTR_NULL(strstr(buf, "typeattribute kern_t "));
+
+	free(buf);
+	cil_db_destroy(&db);
+}
+
 int cil_policy_add_tests(CU_pSuite suite)
 {
+	if (NULL == CU_add_test(suite, "cil_policy_typeattributes",
+				test_cil_policy_typeattributes)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
 	if (NULL == CU_add_test(suite, "cil_policy_genfscon_file_type",
 				test_cil_policy_genfscon_file_type)) {
 		CU_cleanup_registry();
