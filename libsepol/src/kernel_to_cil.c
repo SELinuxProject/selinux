@@ -2369,6 +2369,11 @@ static int write_cond_nodes_to_cil(FILE *out, struct policydb *pdb)
 		expr = cond_data[i].expr;
 		cond = cond_data[i].cond;
 
+		/* CIL requires a booleanif to have a true or a false block */
+		if (cond->true_list == NULL && cond->false_list == NULL) {
+			continue;
+		}
+
 		sepol_printf(out, "(booleanif %s\n", expr);
 
 		if (cond->true_list != NULL) {
