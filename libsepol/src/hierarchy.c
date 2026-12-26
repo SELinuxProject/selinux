@@ -26,6 +26,7 @@
  *  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
+#include <stdbool.h>
 #include <string.h>
 #include <stdlib.h>
 #include <assert.h>
@@ -38,6 +39,8 @@
 #include "debug.h"
 
 #define BOUNDS_AVTAB_SIZE 1024
+/* EXTENDED_PERMS_LEN words for each of the 256 drivers */
+#define BOUNDS_XPERMS_LEN (256 * EXTENDED_PERMS_LEN)
 
 static int bounds_insert_helper(sepol_handle_t *handle, avtab_t *avtab,
 				avtab_key_t *avtab_key, avtab_datum_t *datum)
@@ -288,11 +291,273 @@ static int bounds_add_bad(sepol_handle_t *handle, uint32_t src, uint32_t tgt,
 	return 0;
 }
 
+/*
+ * The extended permissions of one kind (ioctl or nlmsg) that a set of rules
+ * allows a source type on a target type and class. As in the kernel, the
+ * base permission is limited to them only if there is such a rule at all.
+ */
+struct bounds_xperms {
+	bool found;
+	uint32_t perms[BOUNDS_XPERMS_LEN];
+};
+
+/* The permission of class that the extended permissions of a kind refine. */
+static uint32_t bounds_base_perm(policydb_t *p, uint32_t class, bool nlmsg)
+{
+	class_datum_t *cladatum = p->class_val_to_struct[class - 1];
+	const char *name = nlmsg ? "nlmsg" : "ioctl";
+	perm_datum_t *perm;
+
+	if (!cladatum)
+		return 0;
+
+	perm = hashtab_search(cladatum->permissions.table, name);
+	if (!perm && cladatum->comdatum)
+		perm = hashtab_search(cladatum->comdatum->permissions.table,
+				      name);
+
+	return perm ? UINT32_C(1) << (perm->s.value - 1) : 0;
+}
+
+static void bounds_add_xperms(struct bounds_xperms *x, avtab_ptr_t node,
+			      bool nlmsg)
+{
+	const avtab_extended_perms_t *xperms = node->datum.xperms;
+	uint8_t kind = nlmsg ? AVTAB_XPERMS_NLMSG : AVTAB_XPERMS_IOCTLFUNCTION;
+	uint32_t *perms = &x->perms[xperms->driver * EXTENDED_PERMS_LEN];
+	unsigned int i;
+
+	x->found = true;
+
+	if (!(node->key.specified & AVTAB_XPERMS_ALLOWED))
+		return;
+
+	if (xperms->specified == kind) {
+		for (i = 0; i < EXTENDED_PERMS_LEN; i++)
+			perms[i] |= xperms->perms[i];
+	} else if (!nlmsg && xperms->specified == AVTAB_XPERMS_IOCTLDRIVER) {
+		for (i = 0; i < BOUNDS_XPERMS_LEN; i++) {
+			if (xperm_test(i / EXTENDED_PERMS_LEN, xperms->perms))
+				x->perms[i] = ~UINT32_C(0);
+		}
+	}
+}
+
+static bool bounds_match_cond_xperms(policydb_t *p, avtab_ptr_t node,
+				     const avtab_key_t *k)
+{
+	return node && (node->key.specified & AVTAB_XPERMS) &&
+	       node->key.target_class == k->target_class &&
+	       ebitmap_get_bit(&p->attr_type_map[node->key.source_type - 1],
+			       k->source_type - 1) &&
+	       ebitmap_get_bit(&p->attr_type_map[node->key.target_type - 1],
+			       k->target_type - 1);
+}
+
+/*
+ * Add the extended permission rules of a conditional branch for the source,
+ * target and class of k to x, if given. Return whether there are any.
+ */
+static bool bounds_cond_xperms(policydb_t *p, cond_av_list_t *cur,
+			       const avtab_key_t *k, bool nlmsg,
+			       struct bounds_xperms *x)
+{
+	bool found = false;
+
+	for (; cur; cur = cur->next) {
+		if (!bounds_match_cond_xperms(p, cur->node, k))
+			continue;
+		found = true;
+		if (x)
+			bounds_add_xperms(x, cur->node, nlmsg);
+	}
+
+	return found;
+}
+
+static bool bounds_cond_has_xperms(policydb_t *p, cond_list_t *cond,
+				   const avtab_key_t *k)
+{
+	return bounds_cond_xperms(p, cond->true_list, k, false, NULL) ||
+	       bounds_cond_xperms(p, cond->false_list, k, false, NULL);
+}
+
+/*
+ * Set x to the extended permission rules for the source, target and class of
+ * k that are enabled whenever cond evaluates to state: the unconditional ones
+ * and those of that branch of cond, if given.
+ */
+static void bounds_known_xperms(policydb_t *p, const avtab_key_t *k,
+				cond_list_t *cond, bool state, bool nlmsg,
+				struct bounds_xperms *x)
+{
+	avtab_key_t key = *k;
+	avtab_ptr_t node;
+	ebitmap_node_t *snode, *tnode;
+	cond_av_list_t *cal;
+	unsigned int i, j;
+
+	memset(x, 0, sizeof(*x));
+
+	key.specified = AVTAB_XPERMS;
+	ebitmap_for_each_positive_bit(&p->type_attr_map[k->source_type - 1],
+				      snode, i) {
+		key.source_type = i + 1;
+		ebitmap_for_each_positive_bit(
+			&p->type_attr_map[k->target_type - 1], tnode, j) {
+			key.target_type = j + 1;
+			for (node = avtab_search_node(&p->te_avtab, &key); node;
+			     node = avtab_search_node_next(node, key.specified))
+				bounds_add_xperms(x, node, nlmsg);
+		}
+	}
+
+	if (cond) {
+		cal = state ? cond->true_list : cond->false_list;
+		bounds_cond_xperms(p, cal, k, nlmsg, x);
+	}
+}
+
+/*
+ * Whether the child may have an extended permission that the parent does not
+ * have while cond evaluates to state or, without cond, at any time.
+ *
+ * A branch of another conditional may or may not be enabled then, but always
+ * for the child and the parent alike. So what it allows the child has to be
+ * allowed to the parent by the same branch or by the rules that are known to
+ * be enabled, and if it limits the parent, the child has to be limited too.
+ */
+static bool bounds_xperms_exceeded(policydb_t *p, const avtab_key_t *ckey,
+				   const avtab_key_t *pkey, cond_list_t *cond,
+				   bool state, bool nlmsg)
+{
+	struct bounds_xperms cx, px, cb, pb;
+	cond_list_t *cl;
+	cond_av_list_t *cal;
+	bool limited, unlimited, cfound, pfound;
+	unsigned int b, i;
+
+	bounds_known_xperms(p, ckey, cond, state, nlmsg, &cx);
+	bounds_known_xperms(p, pkey, cond, state, nlmsg, &px);
+
+	/*
+	 * limited: the parent is limited to its extended permissions in some
+	 * state. unlimited: the child is not limited in such a state.
+	 */
+	limited = px.found;
+	unlimited = px.found && !cx.found;
+
+	for (cl = p->cond_list; cl; cl = cl->next) {
+		if (cl == cond)
+			continue;
+
+		for (b = 0; b < 2; b++) {
+			cal = b ? cl->true_list : cl->false_list;
+			cfound = bounds_cond_xperms(p, cal, ckey, nlmsg, NULL);
+			pfound = bounds_cond_xperms(p, cal, pkey, nlmsg, NULL);
+			if (pfound) {
+				limited = true;
+				if (!cfound && !cx.found)
+					unlimited = true;
+			}
+			if (!cfound)
+				continue;
+
+			memset(&cb, 0, sizeof(cb));
+			memset(&pb, 0, sizeof(pb));
+			bounds_cond_xperms(p, cal, ckey, nlmsg, &cb);
+			bounds_cond_xperms(p, cal, pkey, nlmsg, &pb);
+			for (i = 0; i < BOUNDS_XPERMS_LEN; i++)
+				cx.perms[i] |= cb.perms[i] & ~pb.perms[i];
+		}
+	}
+
+	if (!limited)
+		return false;
+	if (unlimited)
+		return true;
+
+	for (i = 0; i < BOUNDS_XPERMS_LEN; i++) {
+		if (cx.perms[i] & ~px.perms[i])
+			return true;
+	}
+
+	return false;
+}
+
+/*
+ * Return the permissions in data (which both the child and the parent are
+ * allowed) whose extended permissions for the child are not a subset of
+ * those for the parent. pkey is the parent's source, target and class.
+ */
+static uint32_t bounds_check_xperms(policydb_t *p, cond_list_t *cond,
+				    bool state, uint32_t child, uint32_t tgt,
+				    const avtab_key_t *pkey, uint32_t data)
+{
+	avtab_key_t ckey = *pkey;
+	cond_list_t *cl;
+	uint32_t perm, bad = 0;
+	int nlmsg;
+
+	ckey.source_type = child;
+	ckey.target_type = tgt;
+
+	for (nlmsg = 0; nlmsg < 2; nlmsg++) {
+		perm = data & bounds_base_perm(p, pkey->target_class, nlmsg);
+		if (!perm)
+			continue;
+		if (!bounds_xperms_exceeded(p, &ckey, pkey, cond, state, nlmsg))
+			continue;
+
+		/*
+		 * An unconditional rule is within bounds as well if it is so
+		 * in both states of one conditional that has extended
+		 * permission rules for the child or the parent.
+		 */
+		for (cl = cond ? NULL : p->cond_list; cl; cl = cl->next) {
+			if (!bounds_cond_has_xperms(p, cl, &ckey) &&
+			    !bounds_cond_has_xperms(p, cl, pkey))
+				continue;
+			if (!bounds_xperms_exceeded(p, &ckey, pkey, cl, true,
+						    nlmsg) &&
+			    !bounds_xperms_exceeded(p, &ckey, pkey, cl, false,
+						    nlmsg))
+				break;
+		}
+		if (!cl)
+			bad |= perm;
+	}
+
+	return bad;
+}
+
+/*
+ * Note the permissions of a class on a target for which the child has
+ * extended permissions that the parent does not have. This is reported as a
+ * warning: the kernel does not hold extended permissions to the bounds.
+ */
+static int bounds_add_xbad(sepol_handle_t *handle, uint32_t src, uint32_t tgt,
+			   uint32_t class, uint32_t data, avtab_ptr_t *xbad)
+{
+	avtab_ptr_t cur;
+
+	for (cur = *xbad; cur; cur = cur->next) {
+		if (cur->key.target_type == tgt &&
+		    cur->key.target_class == class) {
+			cur->datum.data |= data;
+			return 0;
+		}
+	}
+
+	return bounds_add_bad(handle, src, tgt, class, data, xbad);
+}
+
 static int bounds_check_rule(sepol_handle_t *handle, policydb_t *p,
 			     avtab_t *global_avtab, avtab_t *cur_avtab,
-			     uint32_t child, uint32_t parent, uint32_t src,
-			     uint32_t tgt, uint32_t class, uint32_t data,
-			     avtab_ptr_t *bad, int *numbad)
+			     cond_list_t *cond, bool state, uint32_t child,
+			     uint32_t parent, uint32_t src, uint32_t tgt,
+			     uint32_t class, uint32_t data, avtab_ptr_t *bad,
+			     int *numbad, avtab_ptr_t *xbad)
 {
 	int rc = 0;
 	avtab_key_t avtab_key;
@@ -325,6 +590,14 @@ static int bounds_check_rule(sepol_handle_t *handle, policydb_t *p,
 				if (rc)
 					goto exit;
 			}
+			d = bounds_check_xperms(p, cond, state, child, i + 1,
+						&avtab_key, data & ~d);
+			if (d) {
+				rc = bounds_add_xbad(handle, child, i + 1,
+						     class, d, xbad);
+				if (rc)
+					goto exit;
+			}
 		}
 	}
 
@@ -334,23 +607,26 @@ exit:
 
 static int bounds_check_cond_rules(sepol_handle_t *handle, policydb_t *p,
 				   avtab_t *global_avtab, avtab_t *cond_avtab,
-				   cond_av_list_t *rules, uint32_t child,
-				   uint32_t parent, avtab_ptr_t *bad,
-				   int *numbad)
+				   cond_list_t *cond, bool state,
+				   uint32_t child, uint32_t parent,
+				   avtab_ptr_t *bad, int *numbad,
+				   avtab_ptr_t *xbad)
 {
 	int rc = 0;
 	cond_av_list_t *cur;
 
-	for (cur = rules; cur; cur = cur->next) {
+	for (cur = state ? cond->true_list : cond->false_list; cur;
+	     cur = cur->next) {
 		avtab_ptr_t ap = cur->node;
 		avtab_key_t *key = &ap->key;
 		avtab_datum_t *datum = &ap->datum;
 		if (!(key->specified & AVTAB_ALLOWED))
 			continue;
 		rc = bounds_check_rule(handle, p, global_avtab, cond_avtab,
-				       child, parent, key->source_type,
-				       key->target_type, key->target_class,
-				       datum->data, bad, numbad);
+				       cond, state, child, parent,
+				       key->source_type, key->target_type,
+				       key->target_class, datum->data, bad,
+				       numbad, xbad);
 		if (rc)
 			goto exit;
 	}
@@ -367,6 +643,7 @@ struct bounds_check_args {
 	uint32_t parent;
 	avtab_ptr_t bad;
 	int numbad;
+	avtab_ptr_t *xbad;
 };
 
 static int bounds_check_rule_callback(avtab_key_t *k, avtab_datum_t *d,
@@ -377,16 +654,18 @@ static int bounds_check_rule_callback(avtab_key_t *k, avtab_datum_t *d,
 	if (!(k->specified & AVTAB_ALLOWED))
 		return 0;
 
-	return bounds_check_rule(a->handle, a->p, NULL, a->cur_avtab, a->child,
-				 a->parent, k->source_type, k->target_type,
-				 k->target_class, d->data, &a->bad, &a->numbad);
+	return bounds_check_rule(a->handle, a->p, NULL, a->cur_avtab, NULL,
+				 false, a->child, a->parent, k->source_type,
+				 k->target_type, k->target_class, d->data,
+				 &a->bad, &a->numbad, a->xbad);
 }
 
 static int bounds_check_child_rules(sepol_handle_t *handle, policydb_t *p,
 				    avtab_t *global_avtab,
 				    struct bounds_cond_info *cond_info,
 				    uint32_t child, uint32_t parent,
-				    avtab_ptr_t *bad, int *numbad)
+				    avtab_ptr_t *bad, int *numbad,
+				    avtab_ptr_t *xbad)
 {
 	int rc;
 	struct bounds_check_args args;
@@ -399,6 +678,7 @@ static int bounds_check_child_rules(sepol_handle_t *handle, policydb_t *p,
 	args.parent = parent;
 	args.bad = NULL;
 	args.numbad = 0;
+	args.xbad = xbad;
 	rc = avtab_map(&p->te_avtab, bounds_check_rule_callback, &args);
 	if (rc)
 		goto exit;
@@ -406,16 +686,16 @@ static int bounds_check_child_rules(sepol_handle_t *handle, policydb_t *p,
 	for (cur = cond_info; cur; cur = cur->next) {
 		cond_list_t *node = cur->cond_list;
 		rc = bounds_check_cond_rules(handle, p, global_avtab,
-					     &cur->true_avtab, node->true_list,
+					     &cur->true_avtab, node, true,
 					     child, parent, &args.bad,
-					     &args.numbad);
+					     &args.numbad, xbad);
 		if (rc)
 			goto exit;
 
 		rc = bounds_check_cond_rules(handle, p, global_avtab,
-					     &cur->false_avtab,
-					     node->false_list, child, parent,
-					     &args.bad, &args.numbad);
+					     &cur->false_avtab, node, false,
+					     child, parent, &args.bad,
+					     &args.numbad, xbad);
 		if (rc)
 			goto exit;
 	}
@@ -427,12 +707,38 @@ exit:
 	return rc;
 }
 
+static void bounds_warn_xperms(sepol_handle_t *handle, policydb_t *p,
+			       uint32_t child, uint32_t parent, avtab_ptr_t cur)
+{
+	if (!cur)
+		return;
+
+	WARN(handle,
+	     "Child type %s is allowed extended permissions that its parent %s is not, for:",
+	     p->p_type_val_to_name[child - 1],
+	     p->p_type_val_to_name[parent - 1]);
+	for (; cur; cur = cur->next) {
+		char *permstr = sepol_av_to_string(p, cur->key.target_class,
+						   cur->datum.data);
+
+		/* the permissions come with a space before each of them */
+		WARN(handle, "    %s %s : %s {%s }",
+		     p->p_type_val_to_name[cur->key.source_type - 1],
+		     p->p_type_val_to_name[cur->key.target_type - 1],
+		     p->p_class_val_to_name[cur->key.target_class - 1],
+		     permstr ?: " <format-failure>");
+
+		free(permstr);
+	}
+}
+
 int bounds_check_type(sepol_handle_t *handle, policydb_t *p, uint32_t child,
 		      uint32_t parent, avtab_ptr_t *bad, int *numbad)
 {
 	int rc = 0;
 	avtab_t global_avtab;
 	struct bounds_cond_info *cond_info = NULL;
+	avtab_ptr_t xbad = NULL;
 
 	rc = bounds_expand_parent_rules(handle, p, &global_avtab, &cond_info,
 					parent);
@@ -440,7 +746,10 @@ int bounds_check_type(sepol_handle_t *handle, policydb_t *p, uint32_t child,
 		goto exit;
 
 	rc = bounds_check_child_rules(handle, p, &global_avtab, cond_info,
-				      child, parent, bad, numbad);
+				      child, parent, bad, numbad, &xbad);
+	if (!rc)
+		bounds_warn_xperms(handle, p, child, parent, xbad);
+	bounds_destroy_bad(xbad);
 
 	bounds_destroy_cond_info(cond_info);
 	avtab_destroy(&global_avtab);
