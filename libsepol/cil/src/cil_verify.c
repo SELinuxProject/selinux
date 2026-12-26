@@ -1004,6 +1004,10 @@ static int __cil_verify_user_post_eval(struct cil_db *db,
 {
 	int rc = SEPOL_ERR;
 	struct cil_user *user = node->data;
+	struct cil_levelrange low_to_dft = { .low = user->range->low,
+					     .high = user->dftlevel };
+	struct cil_levelrange dft_to_high = { .low = user->dftlevel,
+					      .high = user->range->high };
 
 	/* Verify user range only if anonymous */
 	if (user->range->datum.name == NULL) {
@@ -1011,6 +1015,15 @@ static int __cil_verify_user_post_eval(struct cil_db *db,
 		if (rc != SEPOL_OK) {
 			goto exit;
 		}
+	}
+
+	/* Named range or not, the default level must be valid and inside it */
+	if (__cil_verify_levelrange(db, &low_to_dft) != SEPOL_OK ||
+	    __cil_verify_levelrange(db, &dft_to_high) != SEPOL_OK) {
+		cil_log(CIL_ERR, "Default level is invalid for user %s\n",
+			user->datum.name);
+		rc = SEPOL_ERR;
+		goto exit;
 	}
 
 	return SEPOL_OK;

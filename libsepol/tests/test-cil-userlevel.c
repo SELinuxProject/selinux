@@ -118,11 +118,13 @@ static void test_cil_userrange_conflict(void)
 {
 	check_conflict(one_level, "(userrange staff_u ((s0) (s0)))",
 		       "(userrange staff_u ((s0) (s1 (c0))))");
-	check_conflict(one_level, "(userrange staff_u ((s0) (s1)))",
+	check_conflict("(userlevel staff_u (s1))\n",
+		       "(userrange staff_u ((s0) (s1)))",
 		       "(userrange staff_u ((s1) (s1)))");
 	check_conflict(one_level, "(userrange staff_u (low (s1 (c0))))",
 		       "(userrange staff_u (low (s1 (all))))");
-	check_conflict(one_level, "(userrange staff_u ((s0 (c0)) high))",
+	check_conflict("(userlevel staff_u high)\n",
+		       "(userrange staff_u ((s0 (c0)) high))",
 		       "(userrange staff_u ((s0 (c1)) high))");
 	check_conflict(one_level, "(userrange staff_u low_low)",
 		       "(userrange staff_u low_high)");

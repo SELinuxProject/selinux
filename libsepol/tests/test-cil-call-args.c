@@ -388,7 +388,8 @@ static void test_cil_call_args_disabled_declaration(void)
 		{ sens_alias, "(call label (dep_u (gone) ((s0) (s1))))" },
 		{ cat_alias, "(call clear (dep_u (gone)))" },
 		{ cat_set, "(call clear (dep_u (gone)))" },
-		{ cat_set, "(call label (dep_u (s0 (gone)) ((s0) (s1))))" },
+		{ cat_set,
+		  "(call label (dep_u (s0 (gone)) ((s0) (s1 (gone)))))" },
 		{ cat_set, "(call label (dep_u (s0) ((s0) (s1 (gone)))))" },
 	};
 	sepol_policydb_t *pdb;
