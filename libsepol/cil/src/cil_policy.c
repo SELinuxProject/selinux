@@ -2079,11 +2079,102 @@ static void cil_devicetreecons_to_policy(FILE *out,
 	}
 }
 
-void cil_gen_policy(FILE *out, struct cil_db *db)
+/*
+ * A policy.conf can only express the bounds of a type, so the bounds of roles
+ * and users cannot be left to be checked when the policy.conf is compiled.
+ * Check them here like bounds_check_roles() and bounds_check_users() do when
+ * a binary policy is created.
+ */
+static int cil_check_role_bounds(struct cil_db *db)
+{
+	int i;
+	struct cil_role *child;
+	struct cil_role *parent;
+	int rc = SEPOL_OK;
+
+	for (i = 0; i < db->num_roles; i++) {
+		child = db->val_to_role[i];
+		parent = child->bounds;
+		if (parent == NULL) {
+			continue;
+		}
+		if (child->types != NULL && !ebitmap_is_empty(child->types) &&
+		    (parent->types == NULL ||
+		     !ebitmap_contains(parent->types, child->types))) {
+			cil_log(CIL_ERR,
+				"Role bounds violation, %s exceeds %s\n",
+				child->datum.fqn, parent->datum.fqn);
+			rc = SEPOL_ERR;
+			continue;
+		}
+		cil_log(CIL_WARN,
+			"Cannot write bounds of role %s by %s to policy.conf\n",
+			child->datum.fqn, parent->datum.fqn);
+	}
+
+	return rc;
+}
+
+static int cil_check_user_bounds(struct cil_db *db)
+{
+	int i;
+	unsigned int j;
+	struct cil_user *child;
+	struct cil_user *parent;
+	ebitmap_node_t *rnode;
+	int exceeds;
+	int rc = SEPOL_OK;
+
+	for (i = 0; i < db->num_users; i++) {
+		child = db->val_to_user[i];
+		parent = child->bounds;
+		if (parent == NULL) {
+			continue;
+		}
+		exceeds = CIL_FALSE;
+		if (child->roles != NULL) {
+			ebitmap_for_each_positive_bit(child->roles, rnode, j) {
+				/* object_r is implicit for all users */
+				if (strcmp(db->val_to_role[j]->datum.fqn,
+					   "object_r") == 0) {
+					continue;
+				}
+				if (parent->roles == NULL ||
+				    !ebitmap_get_bit(parent->roles, j)) {
+					exceeds = CIL_TRUE;
+					break;
+				}
+			}
+		}
+		if (exceeds) {
+			cil_log(CIL_ERR,
+				"User bounds violation, %s exceeds %s\n",
+				child->datum.fqn, parent->datum.fqn);
+			rc = SEPOL_ERR;
+			continue;
+		}
+		cil_log(CIL_WARN,
+			"Cannot write bounds of user %s by %s to policy.conf\n",
+			child->datum.fqn, parent->datum.fqn);
+	}
+
+	return rc;
+}
+
+int cil_gen_policy(FILE *out, struct cil_db *db)
 {
 	unsigned i;
 	struct cil_tree_node *head = db->ast->root;
 	struct cil_list *lists[CIL_LIST_NUM_LISTS];
+	int rc_role, rc_user;
+
+	if (db->disable_neverallow != CIL_TRUE) {
+		rc_role = cil_check_role_bounds(db);
+		rc_user = cil_check_user_bounds(db);
+		if (rc_role != SEPOL_OK || rc_user != SEPOL_OK) {
+			return SEPOL_ERR;
+		}
+	}
 
 	for (i = 0; i < CIL_LIST_NUM_LISTS; i++) {
 		cil_list_init(&lists[i], CIL_LIST);
@@ -2171,4 +2262,6 @@ void cil_gen_policy(FILE *out, struct cil_db *db)
 	for (i = 0; i < CIL_LIST_NUM_LISTS; i++) {
 		cil_list_destroy(&lists[i], CIL_FALSE);
 	}
+
+	return SEPOL_OK;
 }

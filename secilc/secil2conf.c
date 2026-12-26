@@ -185,6 +185,28 @@ int main(int argc, char *argv[])
 		goto exit;
 	}
 
+	/*
+	 * cil_write_policy_conf() returns nothing: when it fails, it writes
+	 * nothing.  Have it write to memory, so that a failure is seen, and
+	 * seen before the output file is opened and emptied.
+	 */
+	file = open_memstream(&buffer, &file_size);
+	if (file == NULL) {
+		fprintf(stderr, "Failure allocating the policy.conf\n");
+		rc = SEPOL_ERR;
+		goto exit;
+	}
+
+	cil_write_policy_conf(file, db);
+
+	rc = fclose(file);
+	file = NULL;
+	if (rc != 0 || file_size == 0) {
+		fprintf(stderr, "Failed to write policy.conf\n");
+		rc = SEPOL_ERR;
+		goto exit;
+	}
+
 	if (output == NULL) {
 		file = fopen("policy.conf", "w");
 	} else {
@@ -197,11 +219,19 @@ int main(int argc, char *argv[])
 		goto exit;
 	}
 
-	cil_write_policy_conf(file, db);
+	if (fwrite(buffer, file_size, 1, file) != 1) {
+		fprintf(stderr, "Failure writing policy.conf file\n");
+		rc = SEPOL_ERR;
+		goto exit;
+	}
 
-	fclose(file);
+	rc = fclose(file);
 	file = NULL;
-	rc = SEPOL_OK;
+	if (rc != 0) {
+		fprintf(stderr, "Failure writing policy.conf file\n");
+		rc = SEPOL_ERR;
+		goto exit;
+	}
 
 exit:
 	if (file != NULL) {
