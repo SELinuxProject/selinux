@@ -151,7 +151,8 @@ int avtab_insert(avtab_t *h, avtab_key_t *key, avtab_datum_t *datum)
 		    key->target_class == cur->key.target_class &&
 		    (specified & cur->key.specified)) {
 			/* Extended permissions are not necessarily unique */
-			if (specified & AVTAB_XPERMS)
+			if (specified &
+			    (AVTAB_XPERMS | AVTAB_XPERMS_NEVERALLOW))
 				break;
 			return SEPOL_EEXIST;
 		}

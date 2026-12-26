@@ -1919,7 +1919,7 @@ static avtab_ptr_t find_avtab_node(sepol_handle_t *handle, avtab_t *avtab,
 	int match = 0;
 
 	/* AVTAB_XPERMS entries are not necessarily unique */
-	if (key->specified & AVTAB_XPERMS) {
+	if (key->specified & (AVTAB_XPERMS | AVTAB_XPERMS_NEVERALLOW)) {
 		if (xperms == NULL) {
 			ERR(handle, "searching xperms NULL");
 			node = NULL;
@@ -3707,7 +3707,7 @@ static int expand_avtab_insert(avtab_t *a, avtab_key_t *k, avtab_datum_t *d)
 	unsigned int i;
 	unsigned int match = 0;
 
-	if (k->specified & AVTAB_XPERMS) {
+	if (k->specified & (AVTAB_XPERMS | AVTAB_XPERMS_NEVERALLOW)) {
 		/*
 		 * AVTAB_XPERMS entries are not necessarily unique.
 		 * find node with matching xperms
@@ -3751,6 +3751,7 @@ static int expand_avtab_insert(avtab_t *a, avtab_key_t *k, avtab_datum_t *d)
 	case AVTAB_XPERMS_ALLOWED:
 	case AVTAB_XPERMS_AUDITALLOW:
 	case AVTAB_XPERMS_DONTAUDIT:
+	case AVTAB_XPERMS_NEVERALLOW:
 		for (i = 0; i < ARRAY_SIZE(xperms->perms); i++)
 			xperms->perms[i] |= d->xperms->perms[i];
 		break;

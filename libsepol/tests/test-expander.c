@@ -40,6 +40,7 @@
 #include "test-expander-alias.h"
 #include "test-expander-tunables.h"
 #include "test-expander-nested-attr.h"
+#include "test-expander-neverallowxperm.h"
 
 #include <sepol/policydb/policydb.h>
 #include <sepol/policydb/expand.h>
@@ -375,6 +376,11 @@ int expander_add_tests(CU_pSuite suite)
 	}
 	if (!CU_add_test(suite, "expander_nested_attr",
 			 test_expander_nested_attr)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "expander_neverallowxperm",
+				test_expander_neverallowxperm)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
