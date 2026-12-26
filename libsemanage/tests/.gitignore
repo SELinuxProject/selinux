@@ -43,3 +43,4 @@ test-genhomedircon-default-root
 /test-genhomedircon-null-user
 /test-genhomedircon-member-name
 /test-genhomedircon-replace
+/test-genhomedircon-context

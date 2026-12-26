@@ -1311,9 +1311,12 @@ static int write_contexts(genhomedircon_settings_t *s, FILE *out,
 			goto fail;
 		}
 
-		temp = semanage_str_replace(old_context_str, new_context_str,
-					    line, 1);
-		if (!temp) {
+		/*
+		 * Put the new context where the last field starts: its text
+		 * may be in the home directory or the user name as well.
+		 */
+		if (asprintf(&temp, "%.*s%s", (int)(old_context_str - line),
+			     line, new_context_str) < 0) {
 			goto fail;
 		}
 		free(line);
