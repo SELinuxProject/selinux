@@ -15,6 +15,7 @@ sestatus/tests/test-sestatus-errors
 setfiles/restorecon
 setfiles/restorecon_xattr
 setfiles/setfiles
+setfiles/tests/test-glob-dots
 setfiles/tests/test-restorecon-count
 setsebool/setsebool
 unsetfiles/unsetfiles
