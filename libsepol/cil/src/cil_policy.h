@@ -32,6 +32,6 @@
 
 #include "cil_internal.h"
 
-void cil_gen_policy(FILE *out, struct cil_db *db);
+int cil_gen_policy(FILE *out, struct cil_db *db);
 
 #endif
