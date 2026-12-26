@@ -2081,6 +2081,24 @@ static int __cil_copy_node_helper(struct cil_tree_node *orig,
 		new->flavor = orig->flavor;
 		new->data = data;
 
+		/*
+		 * Whether the path of a filecon or the name of a
+		 * typetransition is a macro parameter depends on where the
+		 * rule is. A rule in an in-statement is only placed in its
+		 * macro by this copy, so the decision made in the build phase
+		 * has to be made again for the copy.
+		 */
+		if (new->flavor == CIL_FILECON) {
+			struct cil_filecon *filecon = new->data;
+			filecon->path = cil_gen_declared_string(
+				db, filecon->path_str, new);
+		} else if (new->flavor == CIL_NAMETYPETRANSITION) {
+			struct cil_nametypetransition *nametypetrans =
+				new->data;
+			nametypetrans->name = cil_gen_declared_string(
+				db, nametypetrans->name_str, new);
+		}
+
 		if (orig->flavor == CIL_BLOCK &&
 		    DATUM(data)->nodes->head != NULL) {
 			/* Duplicate block */

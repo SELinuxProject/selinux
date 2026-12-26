@@ -108,7 +108,10 @@ struct cil_symtab_datum *cil_gen_declared_string(struct cil_db *db,
 
 	while (parent) {
 		if (parent->flavor == CIL_MACRO) {
-			/* This condition is only reached in the build phase */
+			/*
+			 * This condition is reached in the build phase and
+			 * when a rule is copied into a macro
+			 */
 			macro = parent->data;
 			break;
 		} else if (parent->flavor == CIL_CALL) {

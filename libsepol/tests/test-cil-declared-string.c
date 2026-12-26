@@ -3,10 +3,14 @@
 #include "helpers.h"
 
 #include <sepol/cil/cil.h>
+#include <sepol/kernel_to_cil.h>
 #include <sepol/policydb.h>
+#include <sepol/policydb/policydb.h>
 #include <sepol/policydb/ebitmap.h>
 #include <sepol/policydb/hashtab.h>
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 extern int mls;
@@ -165,8 +169,101 @@ static void test_cil_declared_string_tunableif(void)
 	test_first_use("tunableif.cil", tunableif, 0);
 }
 
+/*
+ * The in-statement adds rules to the macro that use its string and name
+ * parameters. They must be replaced by the arguments of each call, as in the
+ * rule written in the macro itself, while "lock" is not a parameter and must
+ * be kept.
+ */
+static const char in_macro_policy[] =
+	"(class file (read))\n"
+	"(classorder (file))\n"
+	"(sid kernel)\n"
+	"(sidorder (kernel))\n"
+	"(user u)\n"
+	"(role r)\n"
+	"(userrole u r)\n"
+	"(sensitivity s0)\n"
+	"(sensitivityorder (s0))\n"
+	"(userlevel u (s0))\n"
+	"(userrange u ((s0) (s0)))\n"
+	"(type p_t)\n"
+	"(type a_t)\n"
+	"(type a_key_t)\n"
+	"(type b_t)\n"
+	"(type b_key_t)\n"
+	"(roletype r p_t)\n"
+	"(roletype r a_t)\n"
+	"(roletype r a_key_t)\n"
+	"(roletype r b_t)\n"
+	"(roletype r b_key_t)\n"
+	"(sidcontext kernel (u r p_t ((s0) (s0))))\n"
+	"(allow p_t self (file (read)))\n"
+	"(macro app ((type DATA) (type KEY) (string DATADIR)\n"
+	"            (string KEYPATH) (name KEYNAME))\n"
+	"    (filecon DATADIR any (u r DATA ((s0) (s0)))))\n"
+	"(in app\n"
+	"    (filecon KEYPATH file (u r KEY ((s0) (s0))))\n"
+	"    (typetransition p_t DATA file KEYNAME KEY)\n"
+	"    (typetransition p_t DATA file \"lock\" DATA))\n"
+	"(call app (a_t a_key_t \"/srv/a(/.*)?\"\n"
+	"           \"/srv/a/tls\\.key\" \"a.key\"))\n"
+	"(call app (b_t b_key_t \"/srv/b(/.*)?\"\n"
+	"           \"/srv/b/tls\\.key\" \"b.key\"))\n";
+
+static void test_cil_declared_string_in_macro_params(void)
+{
+	cil_db_t *db = NULL;
+	sepol_policydb_t *pdb = NULL;
+	char *fc = NULL, *buf = NULL;
+	size_t fc_len = 0, len = 0;
+	FILE *out;
+
+	cil_db_init(&db);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(db);
+	cil_set_mls(db, mls);
+
+	CU_ASSERT_FATAL(cil_add_file(db, "in-macro.cil", in_macro_policy,
+				     sizeof(in_macro_policy) - 1) == 0);
+	CU_ASSERT_FATAL(cil_compile(db) == 0);
+	CU_ASSERT_FATAL(cil_build_policydb(db, &pdb) == 0);
+	CU_ASSERT_FATAL(cil_filecons_to_string(db, &fc, &fc_len) == 0);
+
+	CU_ASSERT_PTR_NOT_NULL(strstr(fc, "/srv/a(/.*)?\tu:r:a_t"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(fc, "/srv/b(/.*)?\tu:r:b_t"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(fc, "/srv/a/tls\\.key\t--\tu:r:a_key_t"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(fc, "/srv/b/tls\\.key\t--\tu:r:b_key_t"));
+	CU_ASSERT_PTR_NULL(strstr(fc, "KEYPATH"));
+
+	out = open_memstream(&buf, &len);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
+	CU_ASSERT(sepol_kernel_policydb_to_cil(out, &pdb->p) == 0);
+	CU_ASSERT_FATAL(fclose(out) == 0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(buf);
+
+	CU_ASSERT_PTR_NOT_NULL(strstr(
+		buf, "(typetransition p_t a_t file \"a.key\" a_key_t)\n"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(
+		buf, "(typetransition p_t b_t file \"b.key\" b_key_t)\n"));
+	CU_ASSERT_PTR_NOT_NULL(
+		strstr(buf, "(typetransition p_t a_t file \"lock\" a_t)\n"));
+	CU_ASSERT_PTR_NOT_NULL(
+		strstr(buf, "(typetransition p_t b_t file \"lock\" b_t)\n"));
+	CU_ASSERT_PTR_NULL(strstr(buf, "KEYNAME"));
+
+	free(buf);
+	free(fc);
+	sepol_policydb_free(pdb);
+	cil_db_destroy(&db);
+}
+
 int cil_declared_string_add_tests(CU_pSuite suite)
 {
+	if (NULL == CU_add_test(suite, "cil_declared_string_in_macro_params",
+				test_cil_declared_string_in_macro_params)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
 	if (NULL ==
 	    CU_add_test(suite, "cil_declared_string_optional_typetransition",
 			test_cil_declared_string_optional_typetransition)) {
