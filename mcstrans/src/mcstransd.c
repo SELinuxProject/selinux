@@ -83,37 +83,45 @@ static __attribute__((noreturn)) void clean_exit(void)
 
 static int send_response(int fd, uint32_t function, char *data, int32_t ret_val)
 {
-	struct iovec resp_hdr[3];
+	struct msghdr msgh;
+	struct iovec resp[4];
 	uint32_t data_size;
-	struct iovec resp_data;
-	ssize_t count;
+	ssize_t count, expected;
+	unsigned int i;
 
 	if (!data)
 		data = (char *)"";
 
 	data_size = strlen(data) + 1;
 
-	resp_hdr[0].iov_base = &function;
-	resp_hdr[0].iov_len = sizeof(function);
-	resp_hdr[1].iov_base = &data_size;
-	resp_hdr[1].iov_len = sizeof(data_size);
-	resp_hdr[2].iov_base = &ret_val;
-	resp_hdr[2].iov_len = sizeof(ret_val);
+	resp[0].iov_base = &function;
+	resp[0].iov_len = sizeof(function);
+	resp[1].iov_base = &data_size;
+	resp[1].iov_len = sizeof(data_size);
+	resp[2].iov_base = &ret_val;
+	resp[2].iov_len = sizeof(ret_val);
+	resp[3].iov_base = data;
+	resp[3].iov_len = data_size;
+	memset(&msgh, 0, sizeof(msgh));
+	msgh.msg_iov = resp;
+	msgh.msg_iovlen = sizeof(resp) / sizeof(resp[0]);
 
-	while (((count = writev(fd, resp_hdr, 3)) < 0) && (errno == EINTR))
-		;
-	if (count != (sizeof(function) + sizeof(data_size) + sizeof(ret_val))) {
-		syslog(LOG_ERR, "Failed to write response header");
-		return -1;
-	}
+	expected = 0;
+	for (i = 0; i < sizeof(resp) / sizeof(resp[0]); i++)
+		expected += resp[i].iov_len;
 
-	resp_data.iov_base = data;
-	resp_data.iov_len = data_size;
-
-	while (((count = writev(fd, &resp_data, 1)) < 0) && (errno == EINTR))
-		;
-	if (count < 0 || (size_t)count != data_size) {
-		syslog(LOG_ERR, "Failed to write response data");
+	/*
+	 * Never wait for the client to make room: this is the only thread,
+	 * so blocking here would stop service for every other client. A
+	 * client that reads its responses always has room for the next one;
+	 * one that lets them pile up until the socket buffer is full gets
+	 * its connection dropped by the caller instead.
+	 */
+	do {
+		count = sendmsg(fd, &msgh, MSG_DONTWAIT | MSG_NOSIGNAL);
+	} while (count < 0 && errno == EINTR);
+	if (count != expected) {
+		syslog(LOG_ERR, "Failed to write response");
 		return -1;
 	}
 
