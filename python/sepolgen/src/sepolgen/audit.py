@@ -65,6 +65,11 @@ def get_audit_msgs():
 def get_dmesg_msgs():
     """Obtain all of the avc and policy load messages from /bin/dmesg.
 
+    The kernel log also holds text chosen by unprivileged users, e.g.
+    the name of a crashed executable, so only the lines that start with
+    the header of an AVC, USER_AVC, SELINUX_ERR or MAC_POLICY_LOAD
+    record of the kernel audit subsystem are returned.
+
     Returns:
        string contain all of the audit messages returned by dmesg.
     """
@@ -73,7 +78,16 @@ def get_dmesg_msgs():
                               stdout=subprocess.PIPE).communicate()[0]
     if util.PY3:
         output = util.decode_input(output)
-    return output
+    # "[  12.345678] audit: type=1400 audit(1700000000.123:45): ...",
+    # optionally with a printk caller id after the time stamp, without
+    # the time stamp where the kernel log has none and, for older
+    # kernels, without the "audit: " prefix. The match is anchored at
+    # the start of the line: dmesg indents the continuation lines of a
+    # record that contains newlines.
+    audit_record = re.compile(r"(\[ *[0-9]+\.[0-9]+\] ?)?(\[ *[CT][0-9]+\] )?"
+                              r"(audit: )?type=(1107|1400|1401|1403) "
+                              r"audit\([0-9]+\.[0-9]+:[0-9]+\):")
+    return "\n".join([l for l in output.split("\n") if audit_record.match(l)])
 
 # Classes representing audit messages
 
