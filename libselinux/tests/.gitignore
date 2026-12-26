@@ -67,3 +67,4 @@ test-restorecon-digest
 /test-label-parse-oom
 /test-compare-order
 /test-validate-lifetime
+/test-matchpathcon-verify

@@ -138,6 +138,16 @@ int main(int argc, char **argv)
 			strerror(errno));
 		return -1;
 	}
+	/* The -V verdict is given by the handle the library keeps itself. */
+	if (verify &&
+	    matchpathcon_init_prefix(options[SELABEL_OPT_PATH].value,
+				     options[SELABEL_OPT_SUBSET].value) < 0) {
+		fprintf(stderr,
+			"Error while opening file contexts database: %s\n",
+			strerror(errno));
+		selabel_close(hnd);
+		return -1;
+	}
 	for (i = optind; i < argc; i++) {
 		int rc, mode = 0;
 		struct stat buf;
