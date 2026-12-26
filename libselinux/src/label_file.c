@@ -38,6 +38,7 @@ void free_spec_node(struct spec_node *node)
 		struct literal_spec *lspec = &node->literal_specs[i];
 
 		free(lspec->lr.ctx_raw);
+		free(lspec->lr.ctx_orig);
 		free(lspec->lr.ctx_trans);
 		__pthread_mutex_destroy(&lspec->lr.lock);
 
@@ -53,6 +54,7 @@ void free_spec_node(struct spec_node *node)
 		struct regex_spec *rspec = &node->regex_specs[i];
 
 		free(rspec->lr.ctx_raw);
+		free(rspec->lr.ctx_orig);
 		free(rspec->lr.ctx_trans);
 		__pthread_mutex_destroy(&rspec->lr.lock);
 		regex_data_free(rspec->regex);
@@ -321,6 +323,7 @@ static int merge_spec_nodes(struct spec_node *restrict dest,
 				source->literal_specs[i].regex_str = NULL;
 				source->literal_specs[i].literal_match = NULL;
 				source->literal_specs[i].lr.ctx_raw = NULL;
+				source->literal_specs[i].lr.ctx_orig = NULL;
 				source->literal_specs[i].lr.ctx_trans = NULL;
 			}
 
@@ -366,6 +369,7 @@ static int merge_spec_nodes(struct spec_node *restrict dest,
 			for (uint32_t i = 0; i < source->regex_specs_num; i++) {
 				source->regex_specs[i].regex_str = NULL;
 				source->regex_specs[i].lr.ctx_raw = NULL;
+				source->regex_specs[i].lr.ctx_orig = NULL;
 				source->regex_specs[i].lr.ctx_trans = NULL;
 				source->regex_specs[i].regex = NULL;
 				source->regex_specs[i].regex_compiled = false;
@@ -2227,6 +2231,11 @@ FUZZ_EXTERN void free_lookup_result(struct lookup_result *result)
 	}
 }
 
+static inline bool lr_is_none(const struct selabel_lookup_rec *lr)
+{
+	return strcmp(selabel_ctx_raw(lr), "<<none>>") == 0;
+}
+
 /**
  * all_node_specs() - Return all definitions in the given node and all transitive children.
  * @node:      The top level node to return all definitions for.
@@ -2258,7 +2267,7 @@ static struct lookup_result *all_node_specs(struct spec_node *node,
 		    lspec->file_kind != file_kind)
 			continue;
 
-		if (!find_all && strcmp(lspec->lr.ctx_raw, "<<none>>") == 0)
+		if (!find_all && lr_is_none(&lspec->lr))
 			continue;
 
 		if (likely(!find_all && buf)) {
@@ -2294,7 +2303,7 @@ static struct lookup_result *all_node_specs(struct spec_node *node,
 		    file_kind != rspec->file_kind)
 			continue;
 
-		if (!find_all && strcmp(rspec->lr.ctx_raw, "<<none>>") == 0)
+		if (!find_all && lr_is_none(&rspec->lr))
 			continue;
 
 		if (likely(!find_all && buf)) {
@@ -2413,8 +2422,7 @@ static struct lookup_result *lookup_check_node(struct spec_node *node,
 #endif
 
 						if (!find_all &&
-						    strcmp(lspec->lr.ctx_raw,
-							   "<<none>>") == 0) {
+						    lr_is_none(&lspec->lr)) {
 							errno = ENOENT;
 							if (partial) {
 								literal_idx++;
@@ -2505,8 +2513,7 @@ static struct lookup_result *lookup_check_node(struct spec_node *node,
 #endif
 				}
 
-				if (!find_all && strcmp(rspec->lr.ctx_raw,
-							"<<none>>") == 0) {
+				if (!find_all && lr_is_none(&rspec->lr)) {
 					errno = ENOENT;
 					if (partial)
 						continue;
@@ -2570,7 +2577,7 @@ parent_node:
 
 	if (child_regex_match) {
 		/* <<none>> is the last matching entry */
-		if (strcmp(child_regex_match->lr->ctx_raw, "<<none>>") == 0) {
+		if (lr_is_none(child_regex_match->lr)) {
 			errno = ENOENT;
 			goto fail;
 		}
@@ -2959,7 +2966,7 @@ static bool hash_all_partial_matches(struct selabel_handle *rec,
 		const struct lookup_result *m = ordered[i];
 		const char *regex_str = m->regex_str;
 		uint8_t file_kind = m->file_kind;
-		const char *ctx_raw = m->lr->ctx_raw;
+		const char *ctx_raw = selabel_ctx_raw(m->lr);
 
 		if (strcmp(ctx_raw, "<<none>>") != 0)
 			any_context = true;
@@ -3089,7 +3096,7 @@ static void spec_node_stats(const struct spec_node *node)
 				   "Warning!  No matches for (%s, %s, %s)\n",
 				   lspec->regex_str,
 				   file_kind_to_string(lspec->file_kind),
-				   lspec->lr.ctx_raw);
+				   selabel_ctx_raw(&lspec->lr));
 		}
 	}
 
@@ -3108,7 +3115,7 @@ static void spec_node_stats(const struct spec_node *node)
 				   "Warning!  No matches for (%s, %s, %s)\n",
 				   rspec->regex_str,
 				   file_kind_to_string(rspec->file_kind),
-				   rspec->lr.ctx_raw);
+				   selabel_ctx_raw(&rspec->lr));
 		}
 	}
 
@@ -3138,9 +3145,10 @@ static enum selabel_cmp_result lspec_incomp(const char *stem,
 		SELINUX_INFO,
 		"selabel_cmp: mismatched %s in stem %s on literal entry %u: (%s, %s, %s) vs entry %u: (%s, %s, %s)\n",
 		reason, fmt_stem(stem), iter1, lspec1->regex_str,
-		file_kind_to_string(lspec1->file_kind), lspec1->lr.ctx_raw,
-		iter2, lspec2->regex_str,
-		file_kind_to_string(lspec2->file_kind), lspec2->lr.ctx_raw);
+		file_kind_to_string(lspec1->file_kind),
+		selabel_ctx_raw(&lspec1->lr), iter2, lspec2->regex_str,
+		file_kind_to_string(lspec2->file_kind),
+		selabel_ctx_raw(&lspec2->lr));
 	return SELABEL_INCOMPARABLE;
 }
 
@@ -3154,9 +3162,10 @@ static enum selabel_cmp_result rspec_incomp(const char *stem,
 		SELINUX_INFO,
 		"selabel_cmp: mismatched %s in stem %s on regex entry %u: (%s, %s, %s) vs entry %u: (%s, %s, %s)\n",
 		reason, fmt_stem(stem), iter1, rspec1->regex_str,
-		file_kind_to_string(rspec1->file_kind), rspec1->lr.ctx_raw,
-		iter2, rspec2->regex_str,
-		file_kind_to_string(rspec2->file_kind), rspec2->lr.ctx_raw);
+		file_kind_to_string(rspec1->file_kind),
+		selabel_ctx_raw(&rspec1->lr), iter2, rspec2->regex_str,
+		file_kind_to_string(rspec2->file_kind),
+		selabel_ctx_raw(&rspec2->lr));
 	return SELABEL_INCOMPARABLE;
 }
 
@@ -3366,7 +3375,7 @@ static enum selabel_cmp_result spec_node_cmp(const struct spec_node *node1,
 					fmt_stem(node1->stem), iter1,
 					rspec1->regex_str,
 					file_kind_to_string(rspec1->file_kind),
-					rspec1->lr.ctx_raw);
+					selabel_ctx_raw(&rspec1->lr));
 				return SELABEL_INCOMPARABLE;
 			}
 		}
@@ -3384,7 +3393,7 @@ static enum selabel_cmp_result spec_node_cmp(const struct spec_node *node1,
 					fmt_stem(node1->stem), iter2,
 					rspec2->regex_str,
 					file_kind_to_string(rspec2->file_kind),
-					rspec2->lr.ctx_raw);
+					selabel_ctx_raw(&rspec2->lr));
 				return SELABEL_INCOMPARABLE;
 			}
 		}
@@ -3597,7 +3606,7 @@ static bool spec_node_pair(const struct spec_node *sub,
 				"selabel_cmp: mismatch regex order in stem %s entry %u: (%s, %s, %s)\n",
 				fmt_stem(sub->stem), i, rspec1->regex_str,
 				file_kind_to_string(rspec1->file_kind),
-				rspec1->lr.ctx_raw);
+				selabel_ctx_raw(&rspec1->lr));
 			return false;
 		}
 

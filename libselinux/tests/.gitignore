@@ -66,3 +66,4 @@ test-restorecon-digest
 /test-avc-create-reload
 /test-label-parse-oom
 /test-compare-order
+/test-validate-lifetime

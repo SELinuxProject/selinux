@@ -83,6 +83,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-restorecon-alt-rootpath
 	./test-restorecon-foreign-proc
 	./test-compare-order ../utils/sefcontext_compile
+	./test-validate-lifetime
 	./test-avc-open-setenforce
 	./test-context-check-failure
 	./test-restorecon-xattr-symlink
@@ -156,6 +157,7 @@ clean:
 	rm -f test-restorecon-alt-rootpath
 	rm -f test-restorecon-foreign-proc
 	rm -f test-compare-order
+	rm -f test-validate-lifetime
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -385,6 +387,10 @@ test-restorecon-foreign-proc: test_restorecon_foreign_proc.c ../src/libselinux.a
 test: test-compare-order
 test-compare-order: test_compare_order.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DUSE_PCRE2 -DPCRE2_CODE_UNIT_WIDTH=8 $(LDFLAGS) -o $@ $^ -Wl,--wrap=calloc $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-validate-lifetime
+test-validate-lifetime: test_validate_lifetime.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
 
 # Not run by "make test": needs SWIG, the Python headers and ../src/libselinux.so.1.
 .PHONY: test-python-realpath-not-final
