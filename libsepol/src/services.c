@@ -133,6 +133,9 @@ int sepol_set_policydb(policydb_t *p)
 	return 0;
 }
 
+/* Whether mypolicydb holds a policy that was read from a file */
+static int mypolicydb_read;
+
 int sepol_set_policydb_from_file(FILE *fp)
 {
 	struct policy_file pf;
@@ -140,8 +143,11 @@ int sepol_set_policydb_from_file(FILE *fp)
 	policy_file_init(&pf);
 	pf.fp = fp;
 	pf.type = PF_USE_STDIO;
-	if (mypolicydb.policy_type)
+	/* Release the policy that an earlier call read. */
+	if (mypolicydb_read) {
 		policydb_destroy(&mypolicydb);
+		mypolicydb_read = 0;
+	}
 	if (policydb_init(&mypolicydb)) {
 		ERR(NULL, "Out of memory!");
 		return -1;
@@ -151,7 +157,11 @@ int sepol_set_policydb_from_file(FILE *fp)
 		ERR(NULL, "can't read binary policy: %m");
 		return -1;
 	}
+	mypolicydb_read = 1;
 	policydb = &mypolicydb;
+	/* A SID table of the caller is the caller's to release. */
+	if (sidtab == &mysidtab)
+		sepol_sidtab_destroy(sidtab);
 	return sepol_sidtab_init(sidtab);
 }
 
