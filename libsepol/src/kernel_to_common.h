@@ -94,3 +94,5 @@ int sort_ocontexts(struct policydb *pdb, int keep_range_order);
 int netif_data_cmp(const void *a, const void *b);
 
 int check_for_supported_policy(struct policydb *pdb);
+
+int is_cil_constraint_operand(const char *name);

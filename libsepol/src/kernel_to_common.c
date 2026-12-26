@@ -842,3 +842,19 @@ int check_for_supported_policy(struct policydb *pdb)
 
 	return 0;
 }
+
+/* Bare, CIL takes these words as operands; only in a list are they names */
+int is_cil_constraint_operand(const char *name)
+{
+	static const char *const operands[] = { "u1", "u2", "u3", "r1", "r2",
+						"r3", "t1", "t2", "t3", "l1",
+						"l2", "h1", "h2" };
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(operands); i++) {
+		if (strcmp(name, operands[i]) == 0)
+			return 1;
+	}
+
+	return 0;
+}
