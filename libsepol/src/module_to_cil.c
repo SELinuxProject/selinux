@@ -2886,7 +2886,7 @@ static int sens_to_cil(int indent, struct policydb *pdb,
 			    pdb->name, decl->decl_id, key, key);
 	}
 
-	if (!ebitmap_is_empty(&level->level->cat)) {
+	if (!level->isalias && !ebitmap_is_empty(&level->level->cat)) {
 		cil_indent(indent);
 		cil_printf("(sensitivitycategory %s (", key);
 		ebitmap_to_cil(pdb, &level->level->cat, SYM_CATS);
@@ -4026,6 +4026,51 @@ exit:
 	return rc;
 }
 
+/*
+ * An alias of a sensitivity or of a category has the value of the one that
+ * it is an alias of, and so no bit of its own in the map of the declared
+ * symbols: it is only found in the symbol table.
+ */
+static int mls_alias_to_cil_map(char *key, void *data, void *arg)
+{
+	struct map_args *args = arg;
+	struct avrule_decl *decl = stack_peek(args->decl_stack);
+	struct scope_datum *scope;
+	uint32_t i;
+	int isalias;
+
+	if (args->sym_index == SYM_LEVELS) {
+		isalias = ((struct level_datum *)data)->isalias;
+	} else {
+		isalias = ((struct cat_datum *)data)->isalias;
+	}
+	if (!isalias) {
+		return 0;
+	}
+
+	scope = hashtab_search(args->pdb->scope[args->sym_index].table, key);
+	if (scope == NULL) {
+		return -1;
+	}
+	if (scope->scope != SCOPE_DECL) {
+		return 0;
+	}
+
+	for (i = 0; i < scope->decl_ids_len; i++) {
+		if (scope->decl_ids[i] == decl->decl_id) {
+			break;
+		}
+	}
+	if (i >= scope->decl_ids_len) {
+		// declared by another decl
+		return 0;
+	}
+
+	return func_to_cil[args->sym_index](args->indent, args->pdb,
+					    args->block, args->decl_stack, key,
+					    data, SCOPE_DECL);
+}
+
 static int declared_scopes_to_cil(int indent, struct policydb *pdb,
 				  struct avrule_block *block,
 				  struct stack *decl_stack)
@@ -4039,6 +4084,12 @@ static int declared_scopes_to_cil(int indent, struct policydb *pdb,
 	int sym;
 	void *datum;
 	struct avrule_decl *decl = stack_peek(decl_stack);
+	struct map_args args;
+
+	args.pdb = pdb;
+	args.block = block;
+	args.decl_stack = decl_stack;
+	args.indent = indent;
 
 	for (sym = 0; sym < SYM_NUM; sym++) {
 		if (func_to_cil[sym] == NULL) {
@@ -4069,6 +4120,15 @@ static int declared_scopes_to_cil(int indent, struct policydb *pdb,
 			}
 			rc = func_to_cil[sym](indent, pdb, block, decl_stack,
 					      key, datum, scope->scope);
+			if (rc != 0) {
+				goto exit;
+			}
+		}
+
+		if (sym == SYM_LEVELS || sym == SYM_CATS) {
+			args.sym_index = sym;
+			rc = hashtab_map(pdb->symtab[sym].table,
+					 mls_alias_to_cil_map, &args);
 			if (rc != 0) {
 				goto exit;
 			}
