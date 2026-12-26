@@ -777,6 +777,7 @@ static int (*const copy_callback_f[SYM_NUM])(
 static int type_bounds_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 				     void *data)
 {
+	char *id = key;
 	link_state_t *state = (link_state_t *)data;
 	type_datum_t *type = (type_datum_t *)datum;
 	type_datum_t *dest;
@@ -786,20 +787,31 @@ static int type_bounds_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 	if (!type->bounds)
 		return 0;
 
+	/* the boundary of an alias is the boundary of its primary type */
+	if (type->flavor == TYPE_ALIAS)
+		id = state->cur->policy->p_type_val_to_name[type->primary - 1];
+	else if (type->flavor == TYPE_TYPE && !type->primary)
+		id = state->cur->policy->p_type_val_to_name[type->s.value - 1];
+
 	if (state->dest_decl == NULL)
 		type_tab = state->base->p_types.table;
 	else
 		type_tab = state->dest_decl->p_types.table;
 
 	bounds_val = state->cur->map[SYM_TYPES][type->bounds - 1];
+	if (!bounds_val) {
+		ERR(state->handle, "No mapping for the boundary of type %s",
+		    id);
+		return -1;
+	}
 
-	dest = hashtab_search(type_tab, key);
+	dest = hashtab_search(type_tab, id);
 	if (!dest) {
-		ERR(state->handle, "Type lookup failed for %s", (char *)key);
+		ERR(state->handle, "Type lookup failed for %s", id);
 		return -1;
 	}
 	if (dest->bounds != 0 && dest->bounds != bounds_val) {
-		ERR(state->handle, "Inconsistent boundary for %s", (char *)key);
+		ERR(state->handle, "Inconsistent boundary for %s", id);
 		return -1;
 	}
 	dest->bounds = bounds_val;
@@ -1618,11 +1630,13 @@ static int copy_identifiers(link_state_t *state, symtab_t *src_symtab,
 		}
 	}
 
-	if (hashtab_map(src_symtab[SYM_TYPES].table, type_bounds_copy_callback,
+	/* the aliases have to be mapped before the boundaries are copied,
+	 * because a boundary may name its parent type by an alias */
+	if (hashtab_map(src_symtab[SYM_TYPES].table, alias_copy_callback,
 			state))
 		return -1;
 
-	if (hashtab_map(src_symtab[SYM_TYPES].table, alias_copy_callback,
+	if (hashtab_map(src_symtab[SYM_TYPES].table, type_bounds_copy_callback,
 			state))
 		return -1;
 

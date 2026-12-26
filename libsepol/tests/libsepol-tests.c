@@ -22,6 +22,7 @@
 #include "test-cond-normalize.h"
 #include "test-ebitmap.h"
 #include "test-linker.h"
+#include "test-linker-bounds.h"
 #include "test-expander.h"
 #include "test-expander-xperms.h"
 #include "test-deps.h"
@@ -95,6 +96,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cond);
 	DECLARE_SUITE(cond_normalize);
 	DECLARE_SUITE(linker);
+	DECLARE_SUITE(linker_bounds);
 	DECLARE_SUITE(expander);
 	DECLARE_SUITE(expander_xperms);
 	DECLARE_SUITE(deps);
