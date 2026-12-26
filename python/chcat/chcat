@@ -124,7 +124,7 @@ def chcat_add(orig, newcat, objects, login_ind):
     sensitivity = newcat[0]
     for f in objects:
         (rc, c) = selinux.getfilecon(f)
-        con = c.split(":")[3:]
+        con = c.split(":", 3)[3:]
         clist = translate(con)
         if sensitivity != clist[0]:
             print(_("Can not modify sensitivity levels using '+' on %s") % f)
@@ -187,7 +187,7 @@ def chcat_remove(orig, newcat, objects, login_ind):
 
     for f in objects:
         (rc, c) = selinux.getfilecon(f)
-        con = c.split(":")[3:]
+        con = c.split(":", 3)[3:]
         clist = translate(con)
         if sensitivity != clist[0]:
             print(_("Can not modify sensitivity levels using '+' on %s") % f)
