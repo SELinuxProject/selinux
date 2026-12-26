@@ -48,7 +48,7 @@ clean distclean:
 	rm -f test-setfiles-link
 	rm -f test-refresh-cil-checksum
 	rm -f test-genhomedircon-group
-	rm -f test-seuser-duplicate
+	rm -f test-seuser-duplicate test-seuser-audit
 	rm -f test-final-stat-error
 	rm -f test-install-file-ext
 	rm -f test-genhomedircon-null-user
@@ -90,6 +90,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-refresh-cil-checksum
 	./test-genhomedircon-group
 	./test-seuser-duplicate
+	./test-seuser-audit
 	./test-final-stat-error
 	./test-install-file-ext
 	./test-genhomedircon-null-user
@@ -215,6 +216,11 @@ test-final-stat-error: regression/test_final_stat_error.c ../src/libsemanage.a
 test: test-seuser-duplicate
 test-seuser-duplicate: regression/test_seuser_duplicate.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=audit_open $(LDLIBS)
+
+test: test-seuser-audit
+SEUSER_AUDIT_WRAPS = audit_open audit_close audit_log_semanage_message
+test-seuser-audit: regression/test_seuser_audit.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SEUSER_AUDIT_WRAPS)) $(LDLIBS)
 
 test: test-install-file-ext
 test-install-file-ext: regression/test_install_file_ext.c ../src/libsemanage.a
