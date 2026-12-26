@@ -138,6 +138,8 @@ static int bounds_expand_cond_rules(sepol_handle_t *handle, policydb_t *p,
 
 	for (; cur; cur = cur->next) {
 		avtab_ptr_t n = cur->node;
+		if (!(n->key.specified & AVTAB_ALLOWED))
+			continue;
 		rc = bounds_expand_rule(handle, p, avtab, global, other, parent,
 					n->key.source_type, n->key.target_type,
 					n->key.target_class, n->datum.data);

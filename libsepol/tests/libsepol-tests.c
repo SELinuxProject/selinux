@@ -73,6 +73,7 @@
 #include "test-module-to-cil-xen.h"
 #include "test-cil-validatetrans.h"
 #include "test-cil-filecon-any.h"
+#include "test-bounds-cond.h"
 #include "test-cil-write-ast-classorder.h"
 #include "test-cil-write-ast-blockinherit.h"
 #include "test-cil-write-ast-defaultrange.h"
@@ -176,6 +177,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(module_to_cil_xen);
 	DECLARE_SUITE(cil_validatetrans);
 	DECLARE_SUITE(cil_filecon_any);
+	DECLARE_SUITE(bounds_cond);
 	DECLARE_SUITE(cil_write_ast_classorder);
 	DECLARE_SUITE(cil_write_ast_blockinherit);
 	DECLARE_SUITE(cil_write_ast_defaultrange);
