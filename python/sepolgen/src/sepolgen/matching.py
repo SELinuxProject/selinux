@@ -259,6 +259,7 @@ class AccessMatcher:
 
     def search_ifs(self, ifset, av, match_list):
         match_list.av = av
+        av_dir = self.perm_maps.getdefault_direction(av.obj_class, av.perms)
         for iv in itertools.chain(ifset.tgt_type_all,
                                   ifset.tgt_type_map.get(av.tgt_type, [])):
             if not iv.enabled:
@@ -268,6 +269,12 @@ class AccessMatcher:
             dist = self.av_set_match(iv.access, av, iv.params)
             if dist >= 0:
                 m = Match(iv, dist)
+                # Flag the addition of a write if the requested access
+                # is read or none (iv.access.info_dir was computed by
+                # av_set_match), so that the match list does not prefer
+                # this interface over one that does not add a write.
+                m.info_dir_change = (av_dir & objectmodel.FLOW_WRITE == 0) and \
+                                    (iv.access.info_dir & objectmodel.FLOW_WRITE != 0)
                 match_list.append(m)
 
 
