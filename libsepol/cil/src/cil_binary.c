@@ -700,12 +700,10 @@ static int __cil_typeattr_bitmap_init(policydb_t *pdb)
 	int rc = SEPOL_ERR;
 	uint32_t i;
 
-	pdb->type_attr_map = cil_malloc(pdb->p_types.nprim * sizeof(ebitmap_t));
-	pdb->attr_type_map = cil_malloc(pdb->p_types.nprim * sizeof(ebitmap_t));
+	pdb->type_attr_map = cil_calloc(pdb->p_types.nprim, sizeof(ebitmap_t));
+	pdb->attr_type_map = cil_calloc(pdb->p_types.nprim, sizeof(ebitmap_t));
 
 	for (i = 0; i < pdb->p_types.nprim; i++) {
-		ebitmap_init(&pdb->type_attr_map[i]);
-		ebitmap_init(&pdb->attr_type_map[i]);
 		if (ebitmap_set_bit(&pdb->type_attr_map[i], i, 1)) {
 			rc = SEPOL_ERR;
 			goto exit;
