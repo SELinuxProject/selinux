@@ -45,3 +45,4 @@ test-genhomedircon-default-root
 /test-genhomedircon-replace
 /test-genhomedircon-context
 /test-copy-file-tmp
+/test-hll-filter
