@@ -27,6 +27,11 @@
         free(*$1);
 }
 
+/* const char ** results still belong to the record they were read from */
+%typemap(argout) const char** {
+        %append_output(SWIG_FromCharPtr(*$1));
+}
+
 %typemap(in, numinputs=0) char ***(char **temp=NULL) {
         $1 = &temp;
 }
