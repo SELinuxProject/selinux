@@ -149,5 +149,61 @@ class GenerateWritablePathTests(unittest.TestCase):
             self.check_package_files()
 
 
+ROLES = ["object_r", "system_r", "staff_r", "staff_uk_r", "staff_test_r"]
+
+
+class GenerateNameSuffixTests(unittest.TestCase):
+    """Only the _u that ends a user name and the _t that ends a type name
+    are removed to make the names of the role and the type."""
+
+    def new_policy(self, name, policytype):
+        # The rules are expanded from templates and the roles are given
+        # here, the loaded policy is not looked at
+        with mock.patch.object(generate, "get_all_roles", return_value=ROLES), \
+                mock.patch.object(generate, "get_all_ports", return_value={}):
+            return generate.policy(name, policytype)
+
+    def test_application_user_with_u_in_name(self):
+        mypolicy = self.new_policy("payroll", generate.USER)
+        mypolicy.set_transition_users(["staff_uk_u"])
+        te = mypolicy.generate_transition_rules()
+        self.assertIn("type staff_uk_t;", te)
+        self.assertIn("role staff_uk_r;", te)
+        self.assertIn("payroll_run(staff_uk_t, staff_uk_r)", te)
+        self.assertNotIn("staff_t", te)
+        self.assertNotIn("staff_r", te)
+
+    def test_application_user_suffix(self):
+        mypolicy = self.new_policy("payroll", generate.USER)
+        # selinux-polgengui passes the user names without the suffix
+        mypolicy.set_transition_users(["staff_u", "staff_uk"])
+        te = mypolicy.generate_transition_rules()
+        self.assertIn("payroll_run(staff_t, staff_r)", te)
+        self.assertIn("payroll_run(staff_uk_t, staff_uk_r)", te)
+
+    def test_admin_user_with_u_in_name(self):
+        mypolicy = self.new_policy("payadm", generate.RUSER)
+        mypolicy.set_transition_users(["staff_uk_u"])
+        te = mypolicy.generate_admin_rules()
+        self.assertIn("role staff_uk_r;", te)
+        self.assertIn("allow staff_uk_r payadm_r;", te)
+        self.assertNotIn("staff_r", te)
+
+    def test_existing_domain_with_t_in_name(self):
+        mypolicy = self.new_policy("payroll", generate.EUSER)
+        mypolicy.set_existing_domains(["staff_test_t"])
+        te = mypolicy.generate_existing_user_types()
+        self.assertIn("type staff_test_t;", te)
+        self.assertIn("role staff_test_r;", te)
+        self.assertNotIn("staff_r", te)
+
+    def test_existing_domain_admin_with_t_in_name(self):
+        mypolicy = self.new_policy("payroll", generate.EUSER)
+        mypolicy.set_existing_domains(["staff_test_t"])
+        mypolicy.set_admin_domains(["httpd"])
+        te = mypolicy.generate_admin_rules()
+        self.assertIn("httpd_admin(staff_test_t, staff_test_r)", te)
+
+
 if __name__ == "__main__":
     unittest.main()

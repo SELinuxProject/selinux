@@ -748,7 +748,7 @@ allow %s_t %s_t:%s_socket name_%s;
         if self.type == USER:
             for u in self.transition_users:
                 temp = re.sub("TEMPLATETYPE", self.name, executable.te_run_rules)
-                newte += re.sub("USER", u.split("_u")[0], temp)
+                newte += re.sub("USER", re.sub("_u$", "", u), temp)
 
         return newte
 
@@ -756,7 +756,7 @@ allow %s_t %s_t:%s_socket name_%s;
         newte = ""
         if self.type == EUSER:
             for d in self.existing_domains:
-                name = d.split("_t")[0]
+                name = re.sub("_t$", "", d)
                 role = name + "_r"
                 for app in self.admin_domains:
                     tmp = re.sub("TEMPLATETYPE", name, user.te_admin_domain_rules)
@@ -775,7 +775,7 @@ allow %s_t %s_t:%s_socket name_%s;
                 newte += re.sub("APPLICATION", app, tmp)
 
             for u in self.transition_users:
-                role = u.split("_u")[0]
+                role = re.sub("_u$", "", u)
 
                 if (role + "_r") in self.all_roles:
                     tmp = re.sub("TEMPLATETYPE", self.name, user.te_admin_trans_rules)
@@ -851,7 +851,7 @@ allow %s_t %s_t:%s_socket name_%s;
         for d in self.existing_domains:
             newte += """
         type %s;""" % d
-            role = d.split("_t")[0] + "_r"
+            role = re.sub("_t$", "", d) + "_r"
             if role in self.all_roles:
                 newte += """
 	role %s;""" % role
