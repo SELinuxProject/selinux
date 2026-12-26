@@ -60,7 +60,10 @@ CFLAGS ?= -Werror -Wall -W -Wundef -Wshadow -Wmissing-noreturn -Wmissing-format-
 SWIG_CFLAGS += -Wno-error -Wno-unused-but-set-variable -Wno-unused-variable -Wno-shadow \
 		-Wno-unused-parameter -Wno-missing-prototypes -Wno-missing-field-initializers
 
-override CFLAGS += -I../include -I../../libselinux/include -D_GNU_SOURCE
+PCRE2_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libpcre2-8)
+PCRE2_LDLIBS ?= $(shell $(PKG_CONFIG) --libs libpcre2-8)
+
+override CFLAGS += -I../include -I../../libselinux/include -D_GNU_SOURCE $(PCRE2_CFLAGS)
 RANLIB ?= ranlib
 
 SWIG = swig -Wall -python -o $(SWIGCOUT) -outdir ./
@@ -98,7 +101,7 @@ $(LIBA): $(OBJS)
 	$(RANLIB) $@
 
 $(LIBSO): $(LOBJS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -fPIC -shared -o $@ $^ -L../../libselinux/src -lsepol -laudit -lselinux -lbz2 -Wl,-soname,$(LIBSO),--version-script=libsemanage.map,-z,defs
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -fPIC -shared -o $@ $^ -L../../libselinux/src -lsepol -laudit -lselinux -lbz2 $(PCRE2_LDLIBS) -Wl,-soname,$(LIBSO),--version-script=libsemanage.map,-z,defs
 	ln -sf $@ $(TARGET)
 
 $(LIBPC): $(LIBPC).in ../VERSION

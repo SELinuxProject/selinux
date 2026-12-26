@@ -53,9 +53,11 @@
 #include <pwd.h>
 #include <errno.h>
 #include <unistd.h>
-#include <regex.h>
 #include <grp.h>
 #include <search.h>
+
+#define PCRE2_CODE_UNIT_WIDTH 8
+#include <pcre2.h>
 
 /* paths used in get_home_dirs() */
 #define PATH_ETC_USERADD "/etc/default/useradd"
@@ -137,6 +139,7 @@ typedef struct {
 } replacement_pair_t;
 
 typedef struct {
+	semanage_handle_t *h_semanage;
 	const char *dir;
 	int matched;
 } fc_match_handle_t;
@@ -556,14 +559,30 @@ static int get_shell_list(semanage_list_t **out)
 	return STATUS_SUCCESS;
 }
 
+/* Whether the first len characters of expr end in a backslash that escapes
+ * what follows them */
+static bool ends_in_escape(const char *expr, size_t len)
+{
+	size_t n = 0;
+
+	while (n < len && expr[len - 1 - n] == '\\')
+		n++;
+
+	return n % 2;
+}
+
 /* Helper function called via semanage_fcontext_iterate() */
 static int fcontext_matches(const semanage_fcontext_t *fcontext, void *varg)
 {
 	const char *oexpr = semanage_fcontext_get_expr(fcontext);
 	fc_match_handle_t *handp = varg;
 	char *expr = NULL;
-	regex_t re;
-	int type, retval = -1;
+	pcre2_compile_context *cctx = NULL;
+	pcre2_match_data *match_data = NULL;
+	pcre2_code *re = NULL;
+	PCRE2_UCHAR errmsg[256];
+	PCRE2_SIZE erroffset;
+	int type, errcode, rc, retval = -1;
 	size_t len;
 
 	/* Only match ALL or DIR */
@@ -572,12 +591,16 @@ static int fcontext_matches(const semanage_fcontext_t *fcontext, void *varg)
 		return 0;
 
 	len = strlen(oexpr);
-	/* Define a macro to strip a literal string from the end of oexpr */
-#define rstrip_oexpr_len(cstr, cstrlen)                                   \
-	do {                                                              \
-		if (len >= (cstrlen) &&                                   \
-		    !strncmp(oexpr + len - (cstrlen), (cstr), (cstrlen))) \
-			len -= (cstrlen);                                 \
+	/*
+	 * Define a macro to strip a literal string from the end of oexpr,
+	 * unless its first character is escaped: "\.*" is not ".*"
+	 */
+#define rstrip_oexpr_len(cstr, cstrlen)                                     \
+	do {                                                                \
+		if (len >= (cstrlen) &&                                     \
+		    !strncmp(oexpr + len - (cstrlen), (cstr), (cstrlen)) && \
+		    !ends_in_escape(oexpr, len - (cstrlen)))                \
+			len -= (cstrlen);                                   \
 	} while (0)
 #define rstrip_oexpr(cstr) rstrip_oexpr_len(cstr, sizeof(cstr) - 1)
 
@@ -607,20 +630,52 @@ static int fcontext_matches(const semanage_fcontext_t *fcontext, void *varg)
 			return 0;
 	}
 
-	/* Anchor oexpr at the beginning and append pattern to eat up trailing slashes */
-	if (asprintf(&expr, "^%.*s/*$", (int)len, oexpr) < 0)
+	/* Append pattern to eat up trailing slashes, after each alternative */
+	if (asprintf(&expr, "(?:%.*s)/*", (int)len, oexpr) < 0)
 		return -1;
 
-	/* Check dir against expr */
-	if (regcomp(&re, expr, REG_EXTENDED) != 0)
+	/*
+	 * File context expressions are PCRE: compile and anchor expr the way
+	 * libselinux does, so that it matches here what it matches when
+	 * labeling.
+	 */
+	cctx = pcre2_compile_context_create(NULL);
+	if (!cctx)
 		goto done;
-	if (regexec(&re, handp->dir, 0, NULL, 0) == 0)
+	pcre2_set_compile_extra_options(cctx, PCRE2_EXTRA_MATCH_LINE);
+
+	re = pcre2_compile((PCRE2_SPTR)expr, PCRE2_ZERO_TERMINATED,
+			   PCRE2_DOTALL | PCRE2_DOLLAR_ENDONLY, &errcode,
+			   &erroffset, cctx);
+	if (!re) {
+		errmsg[0] = '\0';
+		(void)pcre2_get_error_message(errcode, errmsg, sizeof(errmsg));
+		ERR(handp->h_semanage,
+		    "Could not compile file context expression %s: %s", oexpr,
+		    (const char *)errmsg);
+		goto done;
+	}
+
+	match_data = pcre2_match_data_create_from_pattern(re, NULL);
+	if (!match_data)
+		goto done;
+
+	/*
+	 * Check dir against expr.  If the match cannot be decided (e.g. the
+	 * match limit was hit), err on the side of not labeling dir as a
+	 * home root.
+	 */
+	rc = pcre2_match(re, (PCRE2_SPTR)handp->dir, PCRE2_ZERO_TERMINATED, 0,
+			 0, match_data, NULL);
+	if (rc != PCRE2_ERROR_NOMATCH)
 		handp->matched = 1;
-	regfree(&re);
 
 	retval = 0;
 
 done:
+	pcre2_match_data_free(match_data);
+	pcre2_code_free(re);
+	pcre2_compile_context_free(cctx);
 	free(expr);
 
 	return retval;
@@ -978,6 +1033,7 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 			 * Now check for an existing file context that matches
 			 * so we don't label a non-homedir as a homedir.
 			 */
+			hand.h_semanage = s->h_semanage;
 			hand.dir = path;
 			hand.matched = 0;
 			if (semanage_fcontext_iterate(s->h_semanage,

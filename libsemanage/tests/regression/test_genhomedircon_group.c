@@ -4,7 +4,6 @@
 #endif
 #undef NDEBUG
 #include <assert.h>
-#include <regex.h>
 #include <stdarg.h>
 #include "../../src/genhomedircon.c"
 
@@ -204,7 +203,10 @@ static bool expected_match(const char *expr, const char *dir)
 	static const char *const tails[] = { ".+", ".*", "(/.*)?", "/" };
 	size_t len = strlen(expr);
 	char pattern[128];
-	regex_t re;
+	pcre2_match_data *match_data;
+	pcre2_code *re;
+	PCRE2_SIZE erroffset;
+	int errcode;
 	bool matched;
 
 	for (size_t i = 0; i < sizeof(tails) / sizeof(tails[0]); i++) {
@@ -213,11 +215,18 @@ static bool expected_match(const char *expr, const char *dir)
 		if (len >= tlen && !strncmp(expr + len - tlen, tails[i], tlen))
 			len -= tlen;
 	}
-	snprintf(pattern, sizeof(pattern), "^%.*s/*$", (int)len, expr);
-	if (regcomp(&re, pattern, REG_EXTENDED) != 0)
-		return false;
-	matched = regexec(&re, dir, 0, NULL, 0) == 0;
-	regfree(&re);
+	/* as libselinux reads it: all of the expression is anchored */
+	snprintf(pattern, sizeof(pattern), "^(?:(?:%.*s)/*)$", (int)len, expr);
+	re = pcre2_compile((PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED,
+			   PCRE2_DOTALL | PCRE2_DOLLAR_ENDONLY, &errcode,
+			   &erroffset, NULL);
+	assert(re);
+	match_data = pcre2_match_data_create_from_pattern(re, NULL);
+	assert(match_data);
+	matched = pcre2_match(re, (PCRE2_SPTR)dir, PCRE2_ZERO_TERMINATED, 0, 0,
+			      match_data, NULL) >= 0;
+	pcre2_match_data_free(match_data);
+	pcre2_code_free(re);
 	return matched;
 }
 
