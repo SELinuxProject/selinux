@@ -38,6 +38,7 @@ test-genhomedircon-default-root
 /test-genhomedircon-context
 /test-copy-file-tmp
 /test-hll-filter
+/test-genhomedircon-fcontext-pcre
 test-active-modules-error
 test-commit-last-module
 test-genhomedircon-conflict

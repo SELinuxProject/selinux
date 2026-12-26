@@ -7,7 +7,7 @@ Name: libsemanage
 Description: SELinux management library
 Version: @VERSION@
 URL: https://github.com/selinuxproject/selinux/wiki/Releases
-Requires.private: libselinux libsepol
+Requires.private: libselinux libsepol libpcre2-8
 Libs: -L${libdir} -lsemanage
 Libs.private: -laudit -lbz2
 Cflags: -I${includedir}

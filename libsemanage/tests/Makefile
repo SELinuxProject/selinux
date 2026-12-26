@@ -6,8 +6,11 @@ CILS = $(sort $(wildcard *.cil))
 
 EXECUTABLE = libsemanage-tests
 CFLAGS += -g -O0 -Wall -W -Wundef -Wmissing-noreturn -Wmissing-format-attribute
-override CFLAGS += -I../src -I../include
-override LDLIBS += -lcunit -lbz2 -laudit -lselinux -lsepol
+PKG_CONFIG ?= pkg-config
+PCRE2_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libpcre2-8)
+PCRE2_LDLIBS ?= $(shell $(PKG_CONFIG) --libs libpcre2-8)
+override CFLAGS += -I../src -I../include $(PCRE2_CFLAGS)
+override LDLIBS += -lcunit -lbz2 -laudit -lselinux -lsepol $(PCRE2_LDLIBS)
 
 OBJECTS = $(SOURCES:.c=.o)
 POLICIES = $(CILS:.cil=.policy)
@@ -58,6 +61,7 @@ clean distclean:
 	rm -f test-genhomedircon-member-name
 	rm -f test-genhomedircon-context
 	rm -f test-copy-file-tmp
+	rm -f test-genhomedircon-fcontext-pcre
 	rm -f test-pending-user
 	rm -f test-failed-commit
 
@@ -104,6 +108,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-genhomedircon-context
 	./test-copy-file-tmp
 	./test-hll-filter
+	./test-genhomedircon-fcontext-pcre
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -276,3 +281,8 @@ test-refresh-cil-checksum: regression/test_refresh_cil_checksum.c ../src/libsema
 test: test-hll-filter
 test-hll-filter: regression/test_hll_filter.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+FCONTEXT_PCRE_WRAPS = semanage_findval semanage_findval_last getpwent setpwent endpwent fopen stat semanage_fcontext_iterate
+test: test-genhomedircon-fcontext-pcre
+test-genhomedircon-fcontext-pcre: regression/test_genhomedircon_fcontext_pcre.c ../src/genhomedircon.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(FCONTEXT_PCRE_WRAPS)) $(LDLIBS)
