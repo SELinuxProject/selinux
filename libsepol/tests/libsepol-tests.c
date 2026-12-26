@@ -29,6 +29,7 @@
 #include "test-link-packages.h"
 #include "test-module-to-cil-require.h"
 #include "test-cil-netifcon.h"
+#include "test-cil-policy-conf.h"
 #include "test-linker-bounds.h"
 #include "test-filename-trans.h"
 #include "test-cil-fsuse.h"
@@ -119,6 +120,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(link_packages);
 	DECLARE_SUITE(module_to_cil_require);
 	DECLARE_SUITE(cil_netifcon);
+	DECLARE_SUITE(cil_policy_conf);
 	DECLARE_SUITE(linker_bounds);
 	DECLARE_SUITE(filename_trans);
 	DECLARE_SUITE(cil_fsuse);

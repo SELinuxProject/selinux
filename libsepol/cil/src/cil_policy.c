@@ -1193,10 +1193,65 @@ static void cil_xperms_to_policy(FILE *out, struct cil_permissionx *permx)
 	fprintf(out, " }");
 }
 
-static void cil_av_rulex_to_policy(FILE *out, struct cil_avrule *rule)
+/*
+ * policy.conf has no notself or other target. A rule with one of them is
+ * written once for each type of its source with the targets given by type,
+ * which is also how such a rule is expanded for the binary policy. Write
+ * "<kind> <source> <targets>" for the source type with value s. Returns
+ * CIL_FALSE without writing anything if the source does not contain that type
+ * or the rule has no targets for it.
+ */
+static int cil_notself_other_to_policy(FILE *out, struct cil_db *db,
+				       const char *kind,
+				       struct cil_avrule *rule, unsigned int s)
+{
+	struct cil_symtab_datum *src = rule->src;
+	struct cil_symtab_datum *tgt = rule->tgt;
+	const char *name = DATUM(db->val_to_type[s])->fqn;
+	ebitmap_t *attr_types = NULL;
+	unsigned int t;
+	int other = tgt->fqn == CIL_KEY_OTHER;
+	int first = CIL_TRUE;
+
+	if (FLAVOR(src) == CIL_TYPEATTRIBUTE) {
+		attr_types = ((struct cil_typeattribute *)src)->types;
+		if (!ebitmap_get_bit(attr_types, s))
+			return CIL_FALSE;
+	} else if (src != DATUM(db->val_to_type[s])) {
+		return CIL_FALSE;
+	}
+
+	if (!other && rule->rule_kind == CIL_AVRULE_NEVERALLOW) {
+		/* checkpolicy accepts a complement in neverallow rules only */
+		fprintf(out, "%s %s ~%s", kind, name, name);
+		return CIL_TRUE;
+	}
+
+	for (t = 0; t < (unsigned int)db->num_types; t++) {
+		if (t == s)
+			continue;
+		if (other && (!attr_types || !ebitmap_get_bit(attr_types, t)))
+			continue;
+		if (first) {
+			fprintf(out, "%s %s {", kind, name);
+			first = CIL_FALSE;
+		}
+		/* one per line: checkpolicy limits the length of a line */
+		fprintf(out, "\n\t%s", DATUM(db->val_to_type[t])->fqn);
+	}
+	if (first)
+		return CIL_FALSE;
+	fprintf(out, "\n}");
+
+	return CIL_TRUE;
+}
+
+static void cil_av_rulex_to_policy(FILE *out, struct cil_db *db,
+				   struct cil_avrule *rule)
 {
 	const char *kind;
 	struct cil_symtab_datum *src, *tgt;
+	unsigned int s;
 
 	src = rule->src;
 	tgt = rule->tgt;
@@ -1219,17 +1274,30 @@ static void cil_av_rulex_to_policy(FILE *out, struct cil_avrule *rule)
 		break;
 	}
 
-	fprintf(out, "%s %s %s : ", kind, src->fqn, tgt->fqn);
-	cil_xperms_to_policy(out, rule->perms.x.permx);
-	fprintf(out, ";\n");
+	if (tgt->fqn != CIL_KEY_NOTSELF && tgt->fqn != CIL_KEY_OTHER) {
+		fprintf(out, "%s %s %s : ", kind, src->fqn, tgt->fqn);
+		cil_xperms_to_policy(out, rule->perms.x.permx);
+		fprintf(out, ";\n");
+		return;
+	}
+
+	for (s = 0; s < (unsigned int)db->num_types; s++) {
+		if (cil_notself_other_to_policy(out, db, kind, rule, s)) {
+			fprintf(out, " : ");
+			cil_xperms_to_policy(out, rule->perms.x.permx);
+			fprintf(out, ";\n");
+		}
+	}
 }
 
-static void cil_av_rule_to_policy(FILE *out, struct cil_avrule *rule)
+static void cil_av_rule_to_policy(FILE *out, struct cil_db *db,
+				  struct cil_avrule *rule)
 {
 	const char *kind;
 	struct cil_symtab_datum *src, *tgt;
 	struct cil_list *classperms_strs;
 	struct cil_list_item *i1;
+	unsigned int s;
 
 	src = rule->src;
 	tgt = rule->tgt;
@@ -1256,8 +1324,16 @@ static void cil_av_rule_to_policy(FILE *out, struct cil_avrule *rule)
 	cil_classperms_to_strings(rule->perms.classperms, classperms_strs);
 	cil_list_for_each(i1, classperms_strs) {
 		char *cp_str = i1->data;
-		fprintf(out, "%s %s %s : %s;\n", kind, src->fqn, tgt->fqn,
-			cp_str);
+		if (tgt->fqn != CIL_KEY_NOTSELF && tgt->fqn != CIL_KEY_OTHER) {
+			fprintf(out, "%s %s %s : %s;\n", kind, src->fqn,
+				tgt->fqn, cp_str);
+		} else {
+			for (s = 0; s < (unsigned int)db->num_types; s++) {
+				if (cil_notself_other_to_policy(out, db, kind,
+								rule, s))
+					fprintf(out, " : %s;\n", cp_str);
+			}
+		}
 		free(cp_str);
 	}
 	cil_list_destroy(&classperms_strs, CIL_FALSE);
@@ -1360,6 +1436,7 @@ static void cil_typeneveraudit_to_policy(FILE *out,
 
 struct block_te_rules_extra {
 	FILE *out;
+	struct cil_db *db;
 	enum cil_flavor flavor;
 	uint32_t rule_kind;
 };
@@ -1390,9 +1467,11 @@ static int __cil_block_te_rules_to_policy_helper(struct cil_tree_node *node,
 			struct cil_avrule *rule = node->data;
 			if (args->rule_kind == rule->rule_kind) {
 				if (rule->is_extended) {
-					cil_av_rulex_to_policy(args->out, rule);
+					cil_av_rulex_to_policy(args->out,
+							       args->db, rule);
 				} else {
-					cil_av_rule_to_policy(args->out, rule);
+					cil_av_rule_to_policy(args->out,
+							      args->db, rule);
 				}
 			}
 		}
@@ -1434,12 +1513,13 @@ static int __cil_block_te_rules_to_policy_helper(struct cil_tree_node *node,
 	return SEPOL_OK;
 }
 
-static void cil_block_te_rules_to_policy(FILE *out, struct cil_tree_node *start,
-					 int mls)
+static void cil_block_te_rules_to_policy(FILE *out, struct cil_db *db,
+					 struct cil_tree_node *start, int mls)
 {
 	struct block_te_rules_extra args;
 
 	args.out = out;
+	args.db = db;
 
 	args.flavor = CIL_TYPEPERMISSIVE;
 	args.rule_kind = 0;
@@ -1508,6 +1588,7 @@ static void cil_block_te_rules_to_policy(FILE *out, struct cil_tree_node *start,
 
 struct te_rules_extra {
 	FILE *out;
+	struct cil_db *db;
 	int mls;
 };
 
@@ -1552,13 +1633,13 @@ static int __cil_te_rules_to_policy_helper(struct cil_tree_node *node,
 					CIL_TRUE);
 		fprintf(args->out, " {\n");
 		if (true_node != NULL) {
-			cil_block_te_rules_to_policy(args->out, true_node,
-						     args->mls);
+			cil_block_te_rules_to_policy(args->out, args->db,
+						     true_node, args->mls);
 		}
 		if (false_node != NULL) {
 			fprintf(args->out, "} else {\n");
-			cil_block_te_rules_to_policy(args->out, false_node,
-						     args->mls);
+			cil_block_te_rules_to_policy(args->out, args->db,
+						     false_node, args->mls);
 		}
 		fprintf(args->out, "}\n");
 		*finished = CIL_TREE_SKIP_HEAD;
@@ -1571,15 +1652,16 @@ static int __cil_te_rules_to_policy_helper(struct cil_tree_node *node,
 	return SEPOL_OK;
 }
 
-static void cil_te_rules_to_policy(FILE *out, struct cil_tree_node *head,
-				   int mls)
+static void cil_te_rules_to_policy(FILE *out, struct cil_db *db,
+				   struct cil_tree_node *head, int mls)
 {
 	struct te_rules_extra args;
 
 	args.out = out;
+	args.db = db;
 	args.mls = mls;
 
-	cil_block_te_rules_to_policy(out, head, mls);
+	cil_block_te_rules_to_policy(out, db, head, mls);
 	cil_tree_walk(head, __cil_te_rules_to_policy_helper, NULL, NULL, &args);
 }
 
@@ -2352,7 +2434,7 @@ int cil_gen_policy(FILE *out, struct cil_db *db)
 	cil_typebounds_to_policy(out, lists[CIL_LIST_TYPE]);
 	cil_typeattributes_to_policy(out, lists[CIL_LIST_TYPE],
 				     lists[CIL_LIST_TYPEATTRIBUTE]);
-	cil_te_rules_to_policy(out, head, db->mls);
+	cil_te_rules_to_policy(out, db, head, db->mls);
 
 	cil_roles_to_policy(out, lists[CIL_LIST_ROLE]);
 	cil_role_types_to_policy(out, lists[CIL_LIST_ROLE],
