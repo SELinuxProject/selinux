@@ -79,6 +79,7 @@ class AccessVector(util.Comparison):
      .perms - The permissions allowed to the object class. [IdSet]
      .audit_msgs - The audit messages that generated this access vector [List of strings]
      .xperms - Extended permissions attached to the AV. [Dictionary {operation: xperm set}]
+     .no_xperms - Operations that were also denied without an extended permission. [Set of strings]
     """
     def __init__(self, init_list=None):
         if init_list:
@@ -93,6 +94,7 @@ class AccessVector(util.Comparison):
         self.type = audit2why.TERULE
         self.data = []
         self.xperms = {}
+        self.no_xperms = set()
         # when implementing __eq__ also __hash__ is needed on py2
         # if object is muttable __hash__ should be None
         self.__hash__ = None
@@ -142,6 +144,8 @@ class AccessVector(util.Comparison):
             if op not in self.xperms:
                 self.xperms[op] = refpolicy.XpermSet()
             self.xperms[op].extend(av.xperms[op])
+
+        self.no_xperms.update(av.no_xperms)
 
     def __str__(self):
         return self.to_string()
