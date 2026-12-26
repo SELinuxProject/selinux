@@ -71,6 +71,7 @@ clean distclean:
 	rm -f test-genhomedircon-context
 	rm -f test-copy-file-tmp
 	rm -f test-genhomedircon-fcontext-pcre
+	rm -f test-genhomedircon-mapped-homes
 	rm -f test-pending-user
 	rm -f test-failed-commit
 
@@ -127,6 +128,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-copy-file-tmp
 	./test-hll-filter
 	./test-genhomedircon-fcontext-pcre
+	./test-genhomedircon-mapped-homes
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -342,6 +344,10 @@ test-hll-filter: regression/test_hll_filter.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 FCONTEXT_PCRE_WRAPS = semanage_findval semanage_findval_last getpwent setpwent endpwent fopen stat semanage_fcontext_iterate
+MAPPED_HOMES_WRAPS = semanage_seuser_list semanage_user_list semanage_user_query getpwnam_r getpwent setpwent endpwent semanage_findval semanage_findval_last sepol_policydb_mls_enabled sepol_context_check
+test: test-genhomedircon-mapped-homes
+test-genhomedircon-mapped-homes: regression/test_genhomedircon_mapped_homes.c ../src/genhomedircon.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(MAPPED_HOMES_WRAPS)) $(LDLIBS)
 test: test-genhomedircon-fcontext-pcre
 test-genhomedircon-fcontext-pcre: regression/test_genhomedircon_fcontext_pcre.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(FCONTEXT_PCRE_WRAPS)) $(LDLIBS)
