@@ -860,6 +860,13 @@ static int semanage_pipe_data(semanage_handle_t *sh, const char *path,
 		ERR(sh, "Unable to create pipe for input pipe.");
 		goto cleanup;
 	}
+	/* Our write end only; the compiler keeps a blocking stdin. A write()
+	 * that sleeps stops pump_pipes() from draining stdout and stderr. */
+	retval = fcntl(input_fd[PIPE_WRITE], F_SETFL, O_NONBLOCK);
+	if (retval == -1) {
+		ERR(sh, "Unable to make input pipe non-blocking.");
+		goto cleanup;
+	}
 	retval = pipe2(output_fd, O_CLOEXEC);
 	if (retval == -1) {
 		ERR(sh, "Unable to create pipe for output pipe.");

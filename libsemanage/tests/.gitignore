@@ -15,4 +15,5 @@ test-genhomedircon-user-home
 test-genhomedircon-default-root
 /test-pending-user
 /test-port-legacy-range
+/test-hll-filter
 test-genhomedircon-conflict
