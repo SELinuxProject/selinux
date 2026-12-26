@@ -25,6 +25,7 @@
 #include "test-ebitmap.h"
 #include "test-linker.h"
 #include "test-linker-role-attrs.h"
+#include "test-optional-deps.h"
 #include "test-module-to-cil-require.h"
 #include "test-linker-bounds.h"
 #include "test-filename-trans.h"
@@ -148,6 +149,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cond_normalize);
 	DECLARE_SUITE(linker);
 	DECLARE_SUITE(linker_role_attrs);
+	DECLARE_SUITE(optional_deps);
 	DECLARE_SUITE(module_to_cil_require);
 	DECLARE_SUITE(linker_bounds);
 	DECLARE_SUITE(filename_trans);
