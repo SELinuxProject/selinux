@@ -67,6 +67,7 @@ struct cil_args_resolve {
 	struct cil_list *in_list_before;
 	struct cil_list *in_list_after;
 	struct cil_list *abstract_blocks;
+	struct cil_list *template_copies;
 };
 
 static int __cil_resolve_perms(symtab_t *class_symtab, symtab_t *common_symtab,
@@ -2508,13 +2509,88 @@ static void cil_mark_subtree_abstract(struct cil_tree_node *node)
 	}
 }
 
+static int cil_node_is_below(const struct cil_tree_node *node,
+			     const struct cil_tree_node *ancestor)
+{
+	for (node = node->parent; node != NULL; node = node->parent) {
+		if (node == ancestor) {
+			return CIL_TRUE;
+		}
+	}
+
+	return CIL_FALSE;
+}
+
+static int cil_node_is_below_any(const struct cil_tree_node *node,
+				 const struct cil_list *ancestors)
+{
+	const struct cil_list_item *item;
+
+	cil_list_for_each(item, ancestors) {
+		if (item->data != NULL && cil_node_is_below(node, item->data)) {
+			return CIL_TRUE;
+		}
+	}
+
+	return CIL_FALSE;
+}
+
+static int __cil_forget_removed_block(struct cil_tree_node *node,
+				      __attribute__((unused))
+				      uint32_t *finished,
+				      void *extra_args)
+{
+	if (node->flavor == CIL_BLOCKABSTRACT) {
+		struct cil_blockabstract *abstract = node->data;
+
+		if (abstract->block != NULL &&
+		    cil_node_is_below_any(NODE(abstract->block), extra_args)) {
+			abstract->block = NULL;
+		}
+	}
+
+	return SEPOL_OK;
+}
+
+/*
+ * The copy of a template that was merged with a block of the inheriting
+ * block cannot be marked: the block is not abstract. Nothing inherits the
+ * copy, so remove what was copied.
+ */
+static void cil_remove_template_copies(struct cil_tree_node *root,
+				       struct cil_list *copies)
+{
+	struct cil_list_item *item;
+
+	if (copies->head == NULL) {
+		return;
+	}
+
+	/* A copy inside of another copy is removed with that one */
+	cil_list_for_each(item, copies) {
+		if (cil_node_is_below_any(item->data, copies)) {
+			item->data = NULL;
+		}
+	}
+
+	/* A blockabstract statement elsewhere may name a block in a copy */
+	cil_tree_walk(root, __cil_forget_removed_block, NULL, NULL, copies);
+
+	cil_list_for_each(item, copies) {
+		cil_tree_children_destroy(item->data);
+	}
+}
+
 static int cil_resolve_blockabstract(struct cil_tree_node *current,
 				     struct cil_db *db,
-				     struct cil_list *abstract_blocks)
+				     struct cil_list *abstract_blocks,
+				     struct cil_list *template_copies)
 {
 	struct cil_blockabstract *abstract = current->data;
 	struct cil_symtab_datum *block_datum = NULL;
 	struct cil_tree_node *block_node = NULL;
+	struct cil_tree_node *inherit;
+	struct cil_list_item *item;
 	int rc = SEPOL_ERR;
 
 	rc = cil_resolve_name(current, abstract->block_str, CIL_SYM_BLOCKS, db,
@@ -2534,7 +2610,34 @@ static int cil_resolve_blockabstract(struct cil_tree_node *current,
 
 	abstract->block = (struct cil_block *)block_datum;
 
-	cil_list_append(abstract_blocks, CIL_NODE, block_node);
+	for (inherit = current->parent; inherit != NULL;
+	     inherit = inherit->parent) {
+		if (inherit->flavor == CIL_BLOCKINHERIT) {
+			break;
+		}
+	}
+
+	if (inherit == NULL) {
+		cil_list_append(abstract_blocks, CIL_NODE, block_node);
+		return SEPOL_OK;
+	}
+
+	/*
+	 * The statement was copied with a block that is inherited, for a
+	 * template inside of that block. Only what was copied with it is a
+	 * template: a block of that name that the inheriting block has itself
+	 * is merged with the copy and keeps its own contents.
+	 */
+	cil_list_for_each(item, block_datum->nodes) {
+		if (!cil_node_is_below(item->data, inherit)) {
+			continue;
+		}
+		if (block_datum->nodes->head == block_datum->nodes->tail) {
+			cil_list_append(abstract_blocks, CIL_NODE, item->data);
+		} else {
+			cil_list_append(template_copies, CIL_NODE, item->data);
+		}
+	}
 
 	return SEPOL_OK;
 
@@ -3974,7 +4077,8 @@ static int __cil_resolve_ast_node(struct cil_tree_node *node,
 	case CIL_PASS_BLKABS:
 		if (node->flavor == CIL_BLOCKABSTRACT) {
 			rc = cil_resolve_blockabstract(node, db,
-						       args->abstract_blocks);
+						       args->abstract_blocks,
+						       args->template_copies);
 		}
 		break;
 	case CIL_PASS_IN_AFTER:
@@ -4499,6 +4603,7 @@ int cil_resolve_ast(struct cil_db *db, struct cil_tree_node *current)
 	extra_args.in_list_before = NULL;
 	extra_args.in_list_after = NULL;
 	extra_args.abstract_blocks = NULL;
+	extra_args.template_copies = NULL;
 
 	cil_list_init(&extra_args.to_destroy, CIL_NODE);
 	cil_list_init(&extra_args.sidorder_lists, CIL_SIDORDER);
@@ -4509,6 +4614,7 @@ int cil_resolve_ast(struct cil_db *db, struct cil_tree_node *current)
 	cil_list_init(&extra_args.in_list_before, CIL_IN);
 	cil_list_init(&extra_args.in_list_after, CIL_IN);
 	cil_list_init(&extra_args.abstract_blocks, CIL_NODE);
+	cil_list_init(&extra_args.template_copies, CIL_NODE);
 
 	for (pass = CIL_PASS_TIF; pass < CIL_PASS_NUM; pass++) {
 		extra_args.pass = pass;
@@ -4554,6 +4660,8 @@ int cil_resolve_ast(struct cil_db *db, struct cil_tree_node *current)
 			cil_list_for_each(item, extra_args.abstract_blocks) {
 				cil_mark_subtree_abstract(item->data);
 			}
+			cil_remove_template_copies(current,
+						   extra_args.template_copies);
 		}
 
 		if (pass == CIL_PASS_BLKIN_LINK) {
@@ -4724,6 +4832,7 @@ exit:
 	cil_list_destroy(&extra_args.in_list_before, CIL_FALSE);
 	cil_list_destroy(&extra_args.in_list_after, CIL_FALSE);
 	cil_list_destroy(&extra_args.abstract_blocks, CIL_FALSE);
+	cil_list_destroy(&extra_args.template_copies, CIL_FALSE);
 
 	return rc;
 }

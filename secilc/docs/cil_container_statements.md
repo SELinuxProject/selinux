@@ -53,6 +53,8 @@ blockabstract
 
 Declares the namespace as a 'template' and does not generate code until instantiated by another namespace that has a [`blockinherit`](cil_container_statements.md#blockinherit) statement.
 
+A template inside of a block that is inherited is copied with that block, and its copy is a template as well: it does not generate code in the inheriting namespace. Where the inheriting namespace has a block of the template's name itself, that block keeps its own contents and nothing of the template is added to it.
+
 Not allowed in [`macro`](cil_call_macro_statements.md#macro) and [`optional`](cil_container_statements.md#optional) blocks.
 
 **Statement definition:**

@@ -39,6 +39,7 @@
 #include "cil_symtab.h"
 #include "cil_copy_ast.h"
 #include "cil_build_ast.h"
+#include "cil_resolve_ast.h"
 #include "cil_strpool.h"
 #include "cil_verify.h"
 
@@ -1709,6 +1710,35 @@ static int cil_copy_src_info(__attribute__((unused)) struct cil_db *db,
 	return SEPOL_OK;
 }
 
+/*
+ * Tell whether a blockabstract statement in a block that is being inherited
+ * names a block inside of that block.
+ */
+static int cil_blockabstract_names_sub_block(struct cil_db *db,
+					     struct cil_tree_node *orig,
+					     struct cil_tree_node *dest)
+{
+	struct cil_blockabstract *abstract = orig->data;
+	struct cil_blockinherit *inherit = dest->data;
+	struct cil_symtab_datum *datum = NULL;
+	struct cil_tree_node *node;
+	int rc;
+
+	rc = cil_resolve_name(orig, abstract->block_str, CIL_SYM_BLOCKS, db,
+			      &datum);
+	if (rc != SEPOL_OK || NODE(datum)->flavor != CIL_BLOCK) {
+		return CIL_FALSE;
+	}
+
+	for (node = NODE(datum)->parent; node != NULL; node = node->parent) {
+		if (node->flavor == CIL_BLOCK && node->data == inherit->block) {
+			return CIL_TRUE;
+		}
+	}
+
+	return CIL_FALSE;
+}
+
 static int __cil_copy_node_helper(struct cil_tree_node *orig,
 				  uint32_t *finished, void *extra_args)
 {
@@ -1738,10 +1768,14 @@ static int __cil_copy_node_helper(struct cil_tree_node *orig,
 		copy_func = &cil_copy_block;
 		break;
 	case CIL_BLOCKABSTRACT:
-		if (args->orig_dest->flavor == CIL_BLOCKINHERIT) {
-			/* When inheriting a block, don't copy any blockabstract
-			 * statements. Inheriting a block from a block that was
-			 * just inherited never worked. */
+		if (args->orig_dest->flavor == CIL_BLOCKINHERIT &&
+		    !cil_blockabstract_names_sub_block(db, orig,
+						       args->orig_dest)) {
+			/* When inheriting a block, don't copy the blockabstract
+			 * statement for the block itself: its contents are
+			 * being instantiated. The statement for a block inside
+			 * of it is copied, as nothing inherits that block: its
+			 * copy is a template like it. */
 			return SEPOL_OK;
 		}
 		copy_func = &cil_copy_blockabstract;
