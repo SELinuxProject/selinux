@@ -44,3 +44,4 @@ test-restorecon-digest
 /test-digest-none
 /test-digest-rule-order
 /test-restorecon-foreign-proc
+/test-compare-order

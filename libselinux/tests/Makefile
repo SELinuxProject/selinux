@@ -74,6 +74,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-digest-none
 	./test-digest-rule-order
 	./test-restorecon-foreign-proc
+	./test-compare-order ../utils/sefcontext_compile
 
 clean:
 	rm -f test-context-level
@@ -111,6 +112,7 @@ clean:
 	rm -f test-digest-none
 	rm -f test-digest-rule-order
 	rm -f test-restorecon-foreign-proc
+	rm -f test-compare-order
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -246,3 +248,7 @@ test-digest-rule-order: test_digest_rule_order.c ../src/libselinux.a
 test: test-restorecon-foreign-proc
 test-restorecon-foreign-proc: test_restorecon_foreign_proc.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ERROR_WRAPS) statfs statfs64) $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-compare-order
+test-compare-order: test_compare_order.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DUSE_PCRE2 -DPCRE2_CODE_UNIT_WIDTH=8 $(LDFLAGS) -o $@ $^ -Wl,--wrap=calloc $(PCRE_LDLIBS) -ldl -pthread
