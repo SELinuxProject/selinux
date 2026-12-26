@@ -15,3 +15,4 @@ libsepol-tests
 /regression/test_cil_deny_tail
 /regression/test_cil_typeattr_oom
 /regression/test_policydb_init_oom
+/regression/test_symtab_insert

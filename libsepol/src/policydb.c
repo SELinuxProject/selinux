@@ -1419,6 +1419,8 @@ static int type_is_alias(const type_datum_t *type)
  *   -2                    scope conflicted
  *   -ENOMEM               memory error
  *   error codes from hashtab_insert
+ *
+ * On error the symbol was not inserted and the caller still owns key and datum.
  */
 int symtab_insert(policydb_t *pol, uint32_t sym, hashtab_key_t key,
 		  hashtab_datum_t datum, uint32_t scope,
@@ -1431,9 +1433,6 @@ int symtab_insert(policydb_t *pol, uint32_t sym, hashtab_key_t key,
 	/* check if the symbol is already there.  multiple
 	 * declarations of non-roles/non-users are illegal, but
 	 * multiple requires are allowed. */
-
-	/* FIX ME - the failures after the hashtab_insert will leave
-	 * the policy in a inconsistent state. */
 	rc = hashtab_insert(pol->symtab[sym].table, key, datum);
 	if (rc == SEPOL_OK) {
 		/* if no value is passed in the symbol is not primary
@@ -1452,28 +1451,40 @@ int symtab_insert(policydb_t *pol, uint32_t sym, hashtab_key_t key,
 		(scope_datum_t *)hashtab_search(pol->scope[sym].table, key);
 	if (scope_datum == NULL) {
 		hashtab_key_t key2 = strdup((char *)key);
-		if (!key2)
-			return -ENOMEM;
+		if (!key2) {
+			rc = -ENOMEM;
+			goto err;
+		}
 		if ((scope_datum = malloc(sizeof(*scope_datum))) == NULL) {
 			free(key2);
-			return -ENOMEM;
+			rc = -ENOMEM;
+			goto err;
 		}
 		scope_datum->scope = scope;
 		scope_datum->decl_ids = NULL;
 		scope_datum->decl_ids_len = 0;
+		/* give the new entry its declaration before it goes into the
+		 * table, so that a failure cannot leave an empty scope there */
+		if (add_i_to_a(avrule_decl_id, &scope_datum->decl_ids_len,
+			       &scope_datum->decl_ids) == -1) {
+			scope_destroy(key2, scope_datum, NULL);
+			rc = -ENOMEM;
+			goto err;
+		}
 		if ((rc = hashtab_insert(pol->scope[sym].table, key2,
 					 scope_datum)) != 0) {
-			free(key2);
-			free(scope_datum);
-			return rc;
+			scope_destroy(key2, scope_datum, NULL);
+			goto err;
 		}
+		return retval;
 	} else if (scope_datum->scope == SCOPE_DECL && scope == SCOPE_DECL) {
 		/* disallow multiple declarations for non-roles/users, unless
 		 * the policy opted in to multiple declarations of types and
 		 * attributes */
 		if (sym != SYM_ROLES && sym != SYM_USERS &&
 		    !(sym == SYM_TYPES && pol->multiple_decls)) {
-			return -2;
+			rc = -2;
+			goto err;
 		}
 		/* Further confine that a role attribute can't have the same
 		 * name as another regular role, and a role attribute can't
@@ -1490,7 +1501,8 @@ int symtab_insert(policydb_t *pol, uint32_t sym, hashtab_key_t key,
 			      (cur_role->flavor == ROLE_ROLE))) {
 				/* Only regular roles are allowed to have
 				 * multiple declarations. */
-				return -2;
+				rc = -2;
+				goto err;
 			}
 		}
 		if (sym == SYM_TYPES) {
@@ -1505,7 +1517,8 @@ int symtab_insert(policydb_t *pol, uint32_t sym, hashtab_key_t key,
 			    type_is_alias(cur_type)) {
 				/* Only regular types and attributes are
 				 * allowed to have multiple declarations. */
-				return -2;
+				rc = -2;
+				goto err;
 			}
 		}
 	}
@@ -1517,8 +1530,10 @@ int symtab_insert(policydb_t *pol, uint32_t sym, hashtab_key_t key,
 
 	if (i == scope_datum->decl_ids_len) {
 		if (add_i_to_a(avrule_decl_id, &scope_datum->decl_ids_len,
-			       &scope_datum->decl_ids) == -1)
-			return -ENOMEM;
+			       &scope_datum->decl_ids) == -1) {
+			rc = -ENOMEM;
+			goto err;
+		}
 	} else if (scope_datum->scope == SCOPE_REQ && scope == SCOPE_DECL) {
 		/* This block already required the symbol. Keep its declaration last. */
 		uint32_t *ids = scope_datum->decl_ids;
@@ -1538,7 +1553,8 @@ int symtab_insert(policydb_t *pol, uint32_t sym, hashtab_key_t key,
 		len = scope_datum->decl_ids_len;
 		if (len < 2) {
 			/* This should be impossible here */
-			return -1;
+			rc = -1;
+			goto err;
 		}
 		tmp = scope_datum->decl_ids[len - 2];
 		scope_datum->decl_ids[len - 2] = scope_datum->decl_ids[len - 1];
@@ -1546,6 +1562,15 @@ int symtab_insert(policydb_t *pol, uint32_t sym, hashtab_key_t key,
 	}
 
 	return retval;
+
+err:
+	/* undo the insertion above, but only if this call made it */
+	if (retval == 0) {
+		(void)hashtab_remove(pol->symtab[sym].table, key, NULL, NULL);
+		if (value)
+			pol->symtab[sym].nprim--;
+	}
+	return rc;
 }
 
 static int type_set_or(type_set_t *dst, const type_set_t *a,
