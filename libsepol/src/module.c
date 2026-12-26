@@ -249,8 +249,10 @@ static int link_file_contexts(sepol_module_package_t *base,
 
 	fc_len = base->file_contexts_len;
 	for (i = 0; i < num_modules; i++) {
+		/* plus one byte in case a newline has to go in front */
 		if (__builtin_add_overflow(
-			    fc_len, modules[i]->file_contexts_len, &fc_len))
+			    fc_len, modules[i]->file_contexts_len, &fc_len) ||
+		    __builtin_add_overflow(fc_len, 1, &fc_len))
 			return -1;
 	}
 
@@ -259,6 +261,11 @@ static int link_file_contexts(sepol_module_package_t *base,
 	}
 	base->file_contexts = s;
 	for (i = 0; i < num_modules; i++) {
+		if (modules[i]->file_contexts_len == 0)
+			continue;
+		if (base->file_contexts_len > 0 &&
+		    s[base->file_contexts_len - 1] != '\n')
+			s[base->file_contexts_len++] = '\n';
 		memcpy(base->file_contexts + base->file_contexts_len,
 		       modules[i]->file_contexts,
 		       modules[i]->file_contexts_len);
@@ -283,9 +290,11 @@ static int link_netfilter_contexts(sepol_module_package_t *base,
 
 	base_nc_len = base->netfilter_contexts_len;
 	for (i = 0; i < num_modules; i++) {
+		/* plus one byte in case a newline has to go in front */
 		if (__builtin_add_overflow(base_nc_len,
 					   modules[i]->netfilter_contexts_len,
-					   &base_nc_len))
+					   &base_nc_len) ||
+		    __builtin_add_overflow(base_nc_len, 1, &base_nc_len))
 			return -1;
 	}
 
@@ -296,6 +305,11 @@ static int link_netfilter_contexts(sepol_module_package_t *base,
 	base->netfilter_contexts = base_context;
 	for (i = 0; i < num_modules; i++) {
 		if (modules[i]->netfilter_contexts_len > 0) {
+			if (base->netfilter_contexts_len > 0 &&
+			    base_context[base->netfilter_contexts_len - 1] !=
+				    '\n')
+				base_context[base->netfilter_contexts_len++] =
+					'\n';
 			memcpy(base->netfilter_contexts +
 				       base->netfilter_contexts_len,
 			       modules[i]->netfilter_contexts,
