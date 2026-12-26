@@ -2,6 +2,9 @@
 
 #include <sepol/cil/cil.h>
 #include <sepol/errcodes.h>
+#include <sepol/kernel_to_conf.h>
+#include <sepol/policydb.h>
+#include <sepol/policydb/policydb.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -513,8 +516,85 @@ static void test_cil_policy_typetransition_star_name(void)
 	cil_db_destroy(&db);
 }
 
+static const char user_without_role_cil[] =
+	"(class file (read))\n"
+	"(classorder (file))\n"
+	"(sid kernel)\n"
+	"(sidorder (kernel))\n"
+	"(sensitivity s0)\n"
+	"(sensitivityorder (s0))\n"
+	"(user u)\n"
+	"(role r)\n"
+	"(type t)\n"
+	"(roletype r t)\n"
+	"(userrole u r)\n"
+	"(userlevel u (s0))\n"
+	"(userrange u ((s0) (s0)))\n"
+	"(sidcontext kernel (u r t ((s0) (s0))))\n"
+	"(allow t self (file (read)))\n"
+	"(user lonely_u)\n"
+	"(userlevel lonely_u (s0))\n"
+	"(userrange lonely_u ((s0) (s0)))\n";
+
+/*
+ * A user statement of policy.conf needs a role. A user without one is
+ * written with object_r, which every user has.
+ */
+static void test_cil_policy_user_without_role(void)
+{
+	struct cil_db *db = NULL;
+	sepol_policydb_t *pdb = NULL;
+	char *buf = NULL;
+	size_t len = 0;
+	FILE *out;
+
+	cil_db_init(&db);
+	cil_set_mls(db, mls);
+
+	if (cil_add_file(db, "user.cil", user_without_role_cil,
+			 strlen(user_without_role_cil)) != SEPOL_OK)
+		CU_FAIL_FATAL("Failed to parse policy");
+
+	if (cil_compile(db) != SEPOL_OK)
+		CU_FAIL_FATAL("Failed to compile policy");
+
+	/* from CIL */
+	out = open_memstream(&buf, &len);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
+	cil_write_policy_conf(out, db);
+	CU_ASSERT_FATAL(fclose(out) == 0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(buf);
+
+	CU_ASSERT_PTR_NOT_NULL(strstr(buf, "\nuser lonely_u roles object_r"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(buf, "\nuser u roles r"));
+	free(buf);
+	buf = NULL;
+
+	/* from the binary policy */
+	if (cil_build_policydb(db, &pdb) != SEPOL_OK)
+		CU_FAIL_FATAL("Failed to build policy");
+
+	out = open_memstream(&buf, &len);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
+	CU_ASSERT_EQUAL(sepol_kernel_policydb_to_conf(out, &pdb->p), 0);
+	CU_ASSERT_FATAL(fclose(out) == 0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(buf);
+
+	CU_ASSERT_PTR_NOT_NULL(strstr(buf, "\nuser lonely_u roles object_r"));
+	CU_ASSERT_PTR_NOT_NULL(strstr(buf, "\nuser u roles r"));
+	free(buf);
+
+	sepol_policydb_free(pdb);
+	cil_db_destroy(&db);
+}
+
 int cil_policy_add_tests(CU_pSuite suite)
 {
+	if (NULL == CU_add_test(suite, "cil_policy_user_without_role",
+				test_cil_policy_user_without_role)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
 	if (NULL == CU_add_test(suite, "cil_policy_typetransition_star_name",
 				test_cil_policy_typetransition_star_name)) {
 		CU_cleanup_registry();

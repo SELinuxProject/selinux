@@ -1711,7 +1711,8 @@ static void cil_users_to_policy(FILE *out, int mls, struct cil_list *users,
 			role = i2->data;
 			if (strcmp(role->datum.fqn, "object_r") == 0)
 				continue;
-			if (ebitmap_get_bit(user->roles, role->value)) {
+			if (user->roles != NULL &&
+			    ebitmap_get_bit(user->roles, role->value)) {
 				if (num_roles == 0) {
 					cil_list_init(&roles, CIL_LIST);
 				}
@@ -1732,6 +1733,9 @@ static void cil_users_to_policy(FILE *out, int mls, struct cil_list *users,
 				fprintf(out, " }");
 			}
 			cil_list_destroy(&roles, CIL_FALSE);
+		} else {
+			/* The statement needs a role; every user has object_r */
+			fprintf(out, " roles object_r");
 		}
 
 		if (mls == CIL_TRUE && user->dftlevel != NULL) {
