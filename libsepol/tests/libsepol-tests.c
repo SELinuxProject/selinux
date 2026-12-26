@@ -77,6 +77,7 @@
 #include "test-write.h"
 #include "test-cil-emptyname.h"
 #include "test-cil-neverallowx.h"
+#include "test-cil-sidcontext.h"
 #include "test-module-to-cil-xen.h"
 #include "test-cil-validatetrans.h"
 #include "test-cil-filecon-any.h"
@@ -188,6 +189,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(write);
 	DECLARE_SUITE(cil_emptyname);
 	DECLARE_SUITE(cil_neverallowx);
+	DECLARE_SUITE(cil_sidcontext);
 	DECLARE_SUITE(module_to_cil_xen);
 	DECLARE_SUITE(cil_validatetrans);
 	DECLARE_SUITE(cil_filecon_any);
