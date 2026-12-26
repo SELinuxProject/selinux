@@ -22,6 +22,7 @@
 #include "test-cond-normalize.h"
 #include "test-ebitmap.h"
 #include "test-linker.h"
+#include "test-linker-bounds.h"
 #include "test-cil-netifcon.h"
 #include "test-cil-policy-conf.h"
 #include "test-cil-order.h"
@@ -94,6 +95,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cond);
 	DECLARE_SUITE(cond_normalize);
 	DECLARE_SUITE(linker);
+	DECLARE_SUITE(linker_bounds);
 	DECLARE_SUITE(cil_netifcon);
 	DECLARE_SUITE(cil_policy_conf);
 	DECLARE_SUITE(cil_order);
