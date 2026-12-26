@@ -146,13 +146,9 @@ static int __cil_gather_statements_helper(struct cil_tree_node *node,
 	case CIL_TYPEALIAS:
 		kind = CIL_LIST_TYPEALIAS;
 		break;
-	case CIL_ROLE: {
-		struct cil_role *role = node->data;
-		if (strcmp(role->datum.fqn, "object_r") != 0) {
-			kind = CIL_LIST_ROLE;
-		}
+	case CIL_ROLE:
+		kind = CIL_LIST_ROLE;
 		break;
-	}
 	case CIL_ROLEALLOW:
 		kind = CIL_LIST_ROLEALLOW;
 		break;
@@ -1625,8 +1621,6 @@ static void cil_roleattributes_to_policy(FILE *out, struct cil_list *roles,
 
 	cil_list_for_each(i1, roles) {
 		role = i1->data;
-		if (strcmp(role->datum.fqn, "object_r") == 0)
-			continue;
 		cil_list_for_each(i2, attributes) {
 			attribute = i2->data;
 			if (ebitmap_get_bit(attribute->roles, role->value)) {
@@ -1695,6 +1689,8 @@ static void cil_users_to_policy(FILE *out, int mls, struct cil_list *users,
 		fprintf(out, "user %s", user->datum.fqn);
 		cil_list_for_each(i2, all_roles) {
 			role = i2->data;
+			if (strcmp(role->datum.fqn, "object_r") == 0)
+				continue;
 			if (ebitmap_get_bit(user->roles, role->value)) {
 				if (num_roles == 0) {
 					cil_list_init(&roles, CIL_LIST);

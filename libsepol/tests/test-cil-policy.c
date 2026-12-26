@@ -275,8 +275,84 @@ static void test_cil_policy_typeattributes(void)
 	cil_db_destroy(&db);
 }
 
+static const char roleattribute_cil[] =
+	"(class file (write))\n"
+	"(classorder (file))\n"
+	"(sid kernel)\n"
+	"(sidorder (kernel))\n"
+	"(sensitivity s0)\n"
+	"(sensitivityorder (s0))\n"
+	"(type user_t)\n"
+	"(type sysadm_t)\n"
+	"(type etc_t)\n"
+	"(role user_r)\n"
+	"(roletype user_r user_t)\n"
+	"(role sysadm_r)\n"
+	"(roletype sysadm_r sysadm_t)\n"
+	"(role object_r)\n"
+	"(roletype object_r etc_t)\n"
+	"(roleattribute ordinary_roles)\n"
+	"(roleattributeset ordinary_roles (user_r object_r))\n"
+	"(user u)\n"
+	"(userrole u user_r)\n"
+	"(userrole u sysadm_r)\n"
+	"(userrole u object_r)\n"
+	"(userlevel u (s0))\n"
+	"(userrange u ((s0) (s0)))\n"
+	"(sidcontext kernel (u sysadm_r sysadm_t ((s0) (s0))))\n"
+	"(allow user_t etc_t (file (write)))\n"
+	"(allow sysadm_t etc_t (file (write)))\n"
+	"(constrain (file (write)) (or (eq r1 sysadm_r) (neq r2 ordinary_roles)))\n"
+	"(mlsconstrain (file (write)) (eq l1 l2))\n";
+
+/*
+ * policy.conf has the role object_r without a declaration, but not what
+ * role attributes it is in: a constraint that names such an attribute is
+ * for object_r as well only when that is written.
+ */
+static void test_cil_policy_roleattribute_object_r(void)
+{
+	struct cil_db *db = NULL;
+	char *buf = NULL;
+	size_t len = 0;
+	FILE *out;
+
+	cil_db_init(&db);
+	cil_set_mls(db, mls);
+
+	if (cil_add_file(db, "roleattribute.cil", roleattribute_cil,
+			 strlen(roleattribute_cil)) != SEPOL_OK)
+		CU_FAIL_FATAL("Failed to parse policy");
+
+	if (cil_compile(db) != SEPOL_OK)
+		CU_FAIL_FATAL("Failed to compile policy");
+
+	out = open_memstream(&buf, &len);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(out);
+	cil_write_policy_conf(out, db);
+	CU_ASSERT_FATAL(fclose(out) == 0);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(buf);
+
+	CU_ASSERT_PTR_NOT_NULL(
+		strstr(buf, "\nroleattribute user_r ordinary_roles;\n"));
+	CU_ASSERT_PTR_NOT_NULL(
+		strstr(buf, "\nroleattribute object_r ordinary_roles;\n"));
+	/* object_r is not declared, has no types and is not a role of a user */
+	CU_ASSERT_PTR_NULL(strstr(buf, "role object_r"));
+	CU_ASSERT_PTR_NOT_NULL(
+		strstr(buf, "\nuser u roles { user_r sysadm_r }"));
+
+	free(buf);
+	cil_db_destroy(&db);
+}
+
 int cil_policy_add_tests(CU_pSuite suite)
 {
+	if (NULL == CU_add_test(suite, "cil_policy_roleattribute_object_r",
+				test_cil_policy_roleattribute_object_r)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
 	if (NULL == CU_add_test(suite, "cil_policy_typeattributes",
 				test_cil_policy_typeattributes)) {
 		CU_cleanup_registry();
