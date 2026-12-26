@@ -63,6 +63,9 @@
 #include <sys/ioctl.h> /* for TIOCGWINSZ */
 #include <sys/types.h> /* to make getuid() and getpwuid() happy */
 #include <sys/wait.h> /* for wait() */
+#include <sys/stat.h> /* for fstat() */
+#include <sys/sysmacros.h> /* for makedev() */
+#include <linux/major.h> /* for TTYAUX_MAJOR */
 #include <getopt.h> /* for getopt_long() form of getopt() */
 #include <fcntl.h>
 #include <string.h>
@@ -789,6 +792,7 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 		       int enforcing)
 {
 	int fd, rc;
+	struct stat sb;
 	char *tty_con = NULL;
 	char *new_tty_con = NULL;
 	char *raw_context = NULL;
@@ -833,7 +837,21 @@ static int relabel_tty(const char *ttyn, const char *new_context,
 		return rc;
 	}
 
-	if (fgetfilecon_raw(fd, &tty_con) < 0) {
+	/*
+	 * /dev/tty and ptmx are nodes that all users share: a descriptor
+	 * opened through them talks to a terminal whose label sits on another
+	 * inode, so their own labels must stay as they are. /dev/console and
+	 * /dev/tty0 are not refused, a user may have logged in on them.
+	 */
+	if (fstat(fd, &sb) < 0 || sb.st_rdev == makedev(TTYAUX_MAJOR, 0) ||
+	    sb.st_rdev == makedev(TTYAUX_MAJOR, 2)) {
+		fprintf(stderr,
+			_("%s!  %s is not the terminal device itself, "
+			  "not relabeling tty.\n"),
+			enforcing ? "Error" : "Warning", ttyn);
+		if (enforcing)
+			goto close_fd;
+	} else if (fgetfilecon_raw(fd, &tty_con) < 0) {
 		fprintf(stderr,
 			_("%s!  Could not get current context "
 			  "for %s, not relabeling tty.\n"),
