@@ -12,6 +12,7 @@ setfiles/restorecon
 setfiles/restorecon_xattr
 setfiles/setfiles
 setfiles/tests/test-restorecon-count
+setfiles/tests/test-setfiles-audit
 setsebool/setsebool
 unsetfiles/unsetfiles
 hll/pp/pp
