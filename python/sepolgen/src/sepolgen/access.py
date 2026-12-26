@@ -294,6 +294,9 @@ class AccessVectorSet:
         if (av.obj_class, av.type) in cls:
             cls[av.obj_class, av.type].merge(av)
         else:
+            # Later additions are merged into this access vector, so it
+            # must not share its permissions with the caller.
+            av.perms = refpolicy.IdSet(av.perms)
             cls[av.obj_class, av.type] = av
 
         if audit_msg:

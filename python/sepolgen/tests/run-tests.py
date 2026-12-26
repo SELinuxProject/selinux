@@ -17,6 +17,7 @@ from test_interfaces import *
 from test_attributes import *
 from test_objectmodel import *
 from test_module import *
+from test_shared_perms import *
 
 if __name__ == "__main__":
     unittest.main()
