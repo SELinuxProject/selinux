@@ -3,3 +3,4 @@
 /test-read-back
 /test-client-table
 /test-suffix-regexp
+/test-send-response

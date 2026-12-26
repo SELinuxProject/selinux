@@ -13,12 +13,13 @@ ifeq ($(LIBSEPOLA),)
 endif
 
 .PHONY: test clean
-test: test-color-range-error test-include test-read-back test-client-table test-suffix-regexp
+test: test-color-range-error test-include test-read-back test-client-table test-suffix-regexp test-send-response
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-color-range-error
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-include
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-read-back
 	./test-client-table
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-suffix-regexp
+	./test-send-response
 
 test-color-range-error: test_color_range_error.c ../src/mcscolor.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(COLOR_WRAPS)) -lselinux
@@ -37,5 +38,9 @@ test-suffix-regexp: test_suffix_regexp.c ../src/mcstrans.c ../src/mls_level.c $(
 test-client-table: test_client_table.c ../src/mcstransd.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< -lcap
 
+# mcstransd.c is compiled as a part of test_send_response.c
+test-send-response: test_send_response.c ../src/mcstransd.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< -lcap
+
 clean:
-	rm -f test-color-range-error test-include test-read-back test-client-table test-suffix-regexp
+	rm -f test-color-range-error test-include test-read-back test-client-table test-suffix-regexp test-send-response
