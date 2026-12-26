@@ -1117,15 +1117,15 @@ class SELinuxGui():
             if rec[0] == "module":
                 self.cust_dict["module"][rec[-1]] = {"enabled": rec[2] != "-d"}
 
-        if "module" not in self.cust_dict:
-            return
-        for semodule, button in [("unconfined", self.disable_unconfined_button), ("permissivedomains", self.disable_permissive_button)]:
-            if semodule in self.cust_dict["module"]:
-                button.set_active(self.cust_dict["module"][semodule]["enabled"])
-
+        # The pages look up every kind of record, also those that have no
+        # local customization
         for i in keys:
             if i not in self.cust_dict:
                 self.cust_dict.update({i: {}})
+
+        for semodule, button in [("unconfined", self.disable_unconfined_button), ("permissivedomains", self.disable_permissive_button)]:
+            if semodule in self.cust_dict["module"]:
+                button.set_active(self.cust_dict["module"][semodule]["enabled"])
 
     def executable_files_initialize(self, application):
         self.entrypoints = sepolicy.get_entrypoints(application)

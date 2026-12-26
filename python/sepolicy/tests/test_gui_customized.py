@@ -39,7 +39,8 @@ class CustomizedTests(unittest.TestCase):
     def parsed(self, record):
         # What the window keeps of this record of semanage export
         kind = record.split()[0]
-        window = types.SimpleNamespace()
+        window = types.SimpleNamespace(disable_unconfined_button=mock.Mock(),
+                                       disable_permissive_button=mock.Mock())
         gui.SELinuxGui.previously_modified_initialize(window, "%s -D\n%s\n" % (kind, record))
         return window.cust_dict[kind]
 
@@ -73,6 +74,21 @@ class CustomizedTests(unittest.TestCase):
                          {"web_u": expected})
         self.assertEqual(self.parsed("user -a -L s1 -r s0-s2 -R 'staff_r system_r' -P user web_u"),
                          {"web_u": dict(expected, role="staff_r system_r")})
+
+    def test_kinds_without_records(self):
+        # The pages and the Delete windows look up every kind of record
+        window = types.SimpleNamespace(disable_unconfined_button=mock.Mock(),
+                                       disable_permissive_button=mock.Mock())
+        export = "".join("%s -D\n" % kind for kind in
+                         ("boolean", "login", "interface", "user", "port", "node", "fcontext", "module"))
+        gui.SELinuxGui.previously_modified_initialize(window, export + "login -a -s staff_u root\n")
+        self.assertEqual(window.cust_dict["login"], {"root": {"seuser": "staff_u"}})
+        for kind in ("boolean", "fcontext", "fcontext-equiv", "port", "user", "module", "node", "interface"):
+            self.assertEqual(window.cust_dict.get(kind), {}, kind)
+        window.disable_unconfined_button.set_active.assert_not_called()
+
+        gui.SELinuxGui.previously_modified_initialize(window, export)
+        self.assertEqual(window.cust_dict["login"], {})
 
     def test_other_records(self):
         # These are read as before
