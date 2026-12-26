@@ -485,7 +485,7 @@ class childWindow:
                 iter = self.boolean_store.iter_next(iter)
 
             if self.get_type() in sepolicy.generate.APPLICATIONS:
-                my_policy.set_program(self.exec_entry.get_text())
+                my_policy.set_program(os.path.realpath(self.exec_entry.get_text()))
                 my_policy.gen_symbols()
 
                 my_policy.set_use_syslog(self.syslog_checkbutton.get_active() == 1)
@@ -498,7 +498,9 @@ class childWindow:
                 my_policy.set_use_terminal(self.terminal_checkbutton.get_active() == 1)
                 my_policy.set_use_mail(self.mail_checkbutton.get_active() == 1)
                 if self.get_type() is sepolicy.generate.DAEMON:
-                    my_policy.set_init_script(self.init_script_entry.get_text())
+                    init_script = self.init_script_entry.get_text()
+                    if init_script != "":
+                        my_policy.set_init_script(os.path.realpath(init_script))
                 if self.get_type() == sepolicy.generate.USER:
                     selected = []
                     self.user_transition_treeview.get_selection().selected_foreach(foreach, selected)
@@ -752,7 +754,7 @@ class childWindow:
                 self.error(_("You must enter a executable"))
                 return True
             policy = sepolicy.generate.policy(name, self.get_type())
-            policy.set_program(exe)
+            policy.set_program(os.path.realpath(exe))
             policy.gen_writeable()
             policy.gen_symbols()
             for f in policy.files.keys():
