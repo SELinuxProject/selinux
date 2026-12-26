@@ -1817,6 +1817,31 @@ static void cil_genfscons_to_policy(FILE *out, struct cil_sort *genfscons,
 		genfscon = genfscons->array[i];
 		fprintf(out, "genfscon %s %s ", genfscon->fs_str,
 			genfscon->path_str);
+		switch (genfscon->file_type) {
+		case CIL_FILECON_FILE:
+			fprintf(out, "-- ");
+			break;
+		case CIL_FILECON_DIR:
+			fprintf(out, "-d ");
+			break;
+		case CIL_FILECON_CHAR:
+			fprintf(out, "-c ");
+			break;
+		case CIL_FILECON_BLOCK:
+			fprintf(out, "-b ");
+			break;
+		case CIL_FILECON_SOCKET:
+			fprintf(out, "-s ");
+			break;
+		case CIL_FILECON_PIPE:
+			fprintf(out, "-p ");
+			break;
+		case CIL_FILECON_SYMLINK:
+			fprintf(out, "-l ");
+			break;
+		default:
+			break;
+		}
 		cil_context_to_policy(out, genfscon->context, mls);
 		fprintf(out, "\n");
 	}
