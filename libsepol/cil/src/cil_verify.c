@@ -1014,6 +1014,40 @@ exit:
 	return rc;
 }
 
+static int __cil_verify_userlevel(struct cil_tree_node *node)
+{
+	struct cil_userlevel *userlevel = node->data;
+	struct cil_user *user = userlevel->user;
+
+	/* The user carries the level of whichever userlevel resolved last */
+	if (cil_level_equals(userlevel->level, user->dftlevel) != CIL_TRUE) {
+		cil_tree_log(node, CIL_ERR,
+			     "Conflicting userlevel statements for user %s",
+			     user->datum.fqn);
+		return SEPOL_ERR;
+	}
+
+	return SEPOL_OK;
+}
+
+static int __cil_verify_userrange(struct cil_tree_node *node)
+{
+	struct cil_userrange *userrange = node->data;
+	struct cil_user *user = userrange->user;
+	struct cil_levelrange *range = userrange->range;
+
+	/* The user carries the range of whichever userrange resolved last */
+	if (cil_level_equals(range->low, user->range->low) != CIL_TRUE ||
+	    cil_level_equals(range->high, user->range->high) != CIL_TRUE) {
+		cil_tree_log(node, CIL_ERR,
+			     "Conflicting userrange statements for user %s",
+			     user->datum.fqn);
+		return SEPOL_ERR;
+	}
+
+	return SEPOL_OK;
+}
+
 static int __cil_verify_role(struct cil_tree_node *node)
 {
 	int rc = SEPOL_ERR;
@@ -1872,6 +1906,12 @@ int __cil_verify_helper(struct cil_tree_node *node, uint32_t *finished,
 		switch (node->flavor) {
 		case CIL_USER:
 			rc = __cil_verify_user_post_eval(db, node);
+			break;
+		case CIL_USERLEVEL:
+			rc = __cil_verify_userlevel(node);
+			break;
+		case CIL_USERRANGE:
+			rc = __cil_verify_userrange(node);
 			break;
 		case CIL_SELINUXUSERDEFAULT:
 			(*nseuserdflt)++;
