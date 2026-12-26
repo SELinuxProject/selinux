@@ -4,6 +4,7 @@ newrole/tests/test_audit_context
 newrole/tests/test_exec_audit
 newrole/tests/test_relabel_tty
 newrole/tests/test_securetty_audit
+newrole/tests/test_shadow_order
 newrole/tests/test_tty_access
 newrole/tests/test_tty_class
 newrole/tests/test_tty_label
