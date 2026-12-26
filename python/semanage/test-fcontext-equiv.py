@@ -146,8 +146,10 @@ class FcontextEquivTests(unittest.TestCase):
         self.records.equiv_dist = {}
         self.records.equal_ind = False
         # fcontextRecords.commit() writes the equivalences to the
-        # file_contexts.subs of the running system: never let it.
+        # file_contexts.subs of the running system: never let it. Nor let
+        # begin() replace those of the test with what that file holds.
         self.records.commit = self.commit
+        self.records.read_equiv = lambda: None
 
     def tearDown(self):
         semanage.semanage_disconnect(self.sh)
