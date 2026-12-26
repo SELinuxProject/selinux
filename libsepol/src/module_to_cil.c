@@ -4174,7 +4174,13 @@ static int required_scopes_to_cil(int indent, struct policydb *pdb,
 	int sym;
 	void *datum;
 	struct avrule_decl *decl = stack_peek(decl_stack);
+	struct avrule_decl *parent = NULL;
 	struct scope_datum *scope_datum;
+
+	/* The block that this one is in, the global block for all others */
+	if (decl_stack->pos > 0) {
+		parent = decl_stack->stack[decl_stack->pos - 1];
+	}
 
 	for (sym = 0; sym < SYM_NUM; sym++) {
 		if (func_to_cil[sym] == NULL) {
@@ -4196,14 +4202,25 @@ static int required_scopes_to_cil(int indent, struct policydb *pdb,
 					break;
 				}
 			}
-			if (j >= scope_datum->decl_ids_len) {
+			if (j >= scope_datum->decl_ids_len &&
+			    ((parent != NULL &&
+			      ebitmap_get_bit(&parent->required.scope[sym],
+					      i)) ||
+			     (sym == SYM_ROLES &&
+			      !strcmp(key, DEFAULT_OBJECT)))) {
 				// Symbols required in the global scope are also in the
 				// required scope ebitmap of all avrule decls (i.e. required
-				// in all optionals). So we need to look at the scopes of each
-				// symbol in this avrule_decl to determine if it actually is
-				// required in this decl, or if it's just required in the
-				// global scope. If we got here, then this symbol is not
-				// actually required in this scope, so skip it.
+				// in all optionals), and those required in an optional
+				// are in that of the optionals in it. The scopes of a
+				// symbol list the avrule decls that require it
+				// themselves. This one is not listed and the block that
+				// it is in requires the symbol, so skip it.
+				//
+				// The linker does not keep the avrule decls that require
+				// a symbol on the list when another module declares it,
+				// so a symbol that the enclosing block does not require
+				// is required here, listed or not. object_r is never
+				// listed and is always there.
 				continue;
 			}
 
