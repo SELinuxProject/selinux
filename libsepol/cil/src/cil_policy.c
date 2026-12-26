@@ -196,7 +196,9 @@ static void cil_simple_rules_to_policy(FILE *out, struct cil_list *rules,
 
 static void cil_cats_to_policy(FILE *out, struct cil_cats *cats)
 {
-	const char *lead = "";
+	/* A category expression can evaluate to no category at all, so the
+	   ':' that follows the sensitivity is written with the first one. */
+	const char *lead = ":";
 	struct cil_cat *first = NULL, *last = NULL, *cat;
 	struct cil_list_item *i1;
 
@@ -244,7 +246,6 @@ static void cil_level_to_policy(FILE *out, struct cil_level *level)
 {
 	fprintf(out, "%s", DATUM(level->sens)->fqn);
 	if (level->cats != NULL) {
-		fprintf(out, ":");
 		cil_cats_to_policy(out, level->cats);
 	}
 }
@@ -1011,7 +1012,6 @@ static void cil_levels_to_policy(FILE *out, struct cil_list *sensorder,
 							CIL_DATUM, cat);
 				}
 			}
-			fprintf(out, ":");
 			cil_cats_to_policy(out, &all_cats);
 			cil_list_destroy(&all_cats.datum_expr, CIL_FALSE);
 		}

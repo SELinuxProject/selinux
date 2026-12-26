@@ -1662,7 +1662,7 @@ static int __cil_level_strlen(struct cil_level *lvl)
 
 	str_len += strlen(lvl->sens->datum.fqn);
 
-	if (cats && cats->datum_expr != NULL) {
+	if (cats && !cil_list_is_empty(cats->datum_expr)) {
 		str_len++; /* initial ":" */
 		cil_list_for_each(item, cats->datum_expr) {
 			struct cil_cat *cat = item->data;
@@ -1719,7 +1719,7 @@ static int __cil_level_to_string(struct cil_level *lvl, char *out)
 	buf_pos = sprintf(str_tmp, "%s", lvl->sens->datum.fqn);
 	str_tmp += buf_pos;
 
-	if (cats && cats->datum_expr != NULL) {
+	if (cats && !cil_list_is_empty(cats->datum_expr)) {
 		buf_pos = sprintf(str_tmp, ":");
 		str_tmp += buf_pos;
 
