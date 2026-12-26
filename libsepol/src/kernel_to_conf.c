@@ -2588,6 +2588,9 @@ static int write_user_decl_rules_to_conf(FILE *out, struct policydb *pdb)
 				sepol_printf(out, " roles %s", roles);
 			}
 			free(roles);
+		} else {
+			/* The statement needs a role; every user has object_r */
+			sepol_printf(out, " roles object_r");
 		}
 
 		if (pdb->mls) {
