@@ -62,6 +62,7 @@
 #include "test-cil-in-macro.h"
 #include "test-cil-levels.h"
 #include "test-kernel-to-cil-cond.h"
+#include "test-cil-empty-cats.h"
 #include "test-cil-validatetrans.h"
 #include "test-cil-filecon-any.h"
 #include "test-cil-write-ast-classorder.h"
@@ -155,6 +156,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_in_macro);
 	DECLARE_SUITE(cil_levels);
 	DECLARE_SUITE(kernel_to_cil_cond);
+	DECLARE_SUITE(cil_empty_cats);
 	DECLARE_SUITE(cil_validatetrans);
 	DECLARE_SUITE(cil_filecon_any);
 	DECLARE_SUITE(cil_write_ast_classorder);
