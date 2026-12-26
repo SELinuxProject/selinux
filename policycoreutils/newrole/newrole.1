@@ -72,6 +72,28 @@ The new shell will be the shell specified in the user's entry in the
 .I /etc/passwd
 file.
 .PP
+The user is the account of the audit login UID of the caller, if
+.B newrole
+was built with audit support and the login UID is set, and the account of
+the real UID of the caller otherwise.
+It is this user whose password is asked for, whose shell is run and whose
+home directory is put into a new environment.
+After
+.BR su (1)
+that is still the account that logged in.
+The password confirms that the user means to change the context; whether
+the new role, type or level may be entered is decided by the SELinux policy.
+.PP
+A process whose login UID is not set may set it once, to any UID, and so
+choose the account that
+.B newrole
+asks for.
+Sessions from which
+.B newrole
+is used should have their login UID set when they start, as
+.BR pam_loginuid (8)
+does.
+.PP
 The
 .B -V
 or 
