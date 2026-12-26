@@ -55,6 +55,7 @@ test-restorecon-digest
 /test-label-init-failure
 /test-context-new
 /test-boolean-sub
+/test-matchpathcon-fini
 /test-compare-order
 /test-validate-lifetime
 /test-matchpathcon-verify

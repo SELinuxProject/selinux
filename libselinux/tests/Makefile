@@ -86,6 +86,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-label-init-failure
 	./test-context-new
 	./test-boolean-sub
+	./test-matchpathcon-fini
 	./test-compare-order ../utils/sefcontext_compile
 	./test-validate-lifetime
 	./test-matchpathcon-verify
@@ -145,6 +146,7 @@ clean:
 	rm -f test-label-init-failure
 	rm -f test-context-new
 	rm -f test-boolean-sub
+	rm -f test-matchpathcon-fini
 
 test-restorecon-exclude: test_restorecon_exclude.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(EXCLUDE_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
@@ -323,6 +325,10 @@ test-context-new: test_context_new.c ../src/libselinux.a
 test: test-boolean-sub
 test-boolean-sub: test_boolean_sub.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-matchpathcon-fini
+test-matchpathcon-fini: test_matchpathcon_fini.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=reallocarray $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-restorecon-foreign-proc
 test-restorecon-foreign-proc: test_restorecon_foreign_proc.c ../src/libselinux.a
