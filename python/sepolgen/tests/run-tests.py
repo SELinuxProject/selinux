@@ -4,6 +4,7 @@ import sys
 sys.path.insert(0, "../src/.")
 from test_access import *
 from test_audit import *
+from test_audit_xperms import *
 from test_refpolicy import *
 from test_refparser import *
 from test_policygen import *

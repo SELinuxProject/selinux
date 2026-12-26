@@ -551,7 +551,7 @@ class AuditParser:
                 av.data = avc.data
                 av.type = avc.type
 
-                if avc.ioctlcmd:
+                if avc.ioctlcmd is not None:
                     xperm_set = refpolicy.XpermSet()
                     xperm_set.add(avc.ioctlcmd)
                     av.xperms["ioctl"] = xperm_set
