@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <ctype.h>
 
 #include <sepol/policydb/conditional.h>
 
@@ -3178,18 +3179,27 @@ static int cil_build_call_args(struct cil_tree_node *call_node,
 			break;
 		}
 		case CIL_IPADDR: {
-			if (arg_node->data == NULL) {
+			struct cil_tree_node *str_node = arg_node;
+			const char *str;
+			/* A literal address may be written in parentheses */
+			if (arg_node->cl_head != NULL &&
+			    arg_node->cl_head->next == NULL) {
+				str_node = arg_node->cl_head;
+			}
+			str = str_node->data;
+			if (str == NULL) {
 				cil_tree_log(call_node, CIL_ERR,
 					     "Invalid macro parameter");
 				cil_destroy_args(arg);
 				rc = SEPOL_ERR;
 				goto exit;
-			} else if (strchr(arg_node->data, '.') ||
-				   strchr(arg_node->data, ':')) {
+			} else if (str_node != arg_node || strchr(str, ':') ||
+				   (strchr(str, '.') &&
+				    isdigit((unsigned char)str[0]))) {
 				struct cil_ipaddr *ipaddr = NULL;
 				struct cil_tree_node *addr_node = NULL;
 				cil_ipaddr_init(&ipaddr);
-				rc = cil_fill_ipaddr(arg_node, ipaddr);
+				rc = cil_fill_ipaddr(str_node, ipaddr);
 				if (rc != SEPOL_OK) {
 					cil_tree_log(
 						call_node, CIL_ERR,

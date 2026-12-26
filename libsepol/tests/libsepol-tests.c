@@ -31,6 +31,7 @@
 #include "test-cil-netifcon.h"
 #include "test-cil-policy-conf.h"
 #include "test-cil-order.h"
+#include "test-cil-call-ipaddr.h"
 #include "test-linker-bounds.h"
 #include "test-filename-trans.h"
 #include "test-cil-fsuse.h"
@@ -123,6 +124,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_netifcon);
 	DECLARE_SUITE(cil_policy_conf);
 	DECLARE_SUITE(cil_order);
+	DECLARE_SUITE(cil_call_ipaddr);
 	DECLARE_SUITE(linker_bounds);
 	DECLARE_SUITE(filename_trans);
 	DECLARE_SUITE(cil_fsuse);
