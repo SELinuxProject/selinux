@@ -37,7 +37,8 @@
 
 #include <sysexits.h>
 
-#include <pty.h> /* for forkpty */
+#include <pty.h> /* for openpty */
+#include <utmp.h> /* for login_tty */
 #include <termios.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -310,6 +311,8 @@ int main(int argc, char *argv[])
 	struct termios tty_attr;
 	struct winsize window_size;
 	int pty_master;
+	int pty_slave;
+	int rc;
 
 	/* for select */
 	fd_set readfds;
@@ -364,27 +367,44 @@ int main(int argc, char *argv[])
 			exit(1);
 		}
 
-		child_pid = forkpty(&pty_master, NULL, &tty_attr, &window_size);
+		rc = openpty(&pty_master, &pty_slave, NULL, &tty_attr,
+			     &window_size);
 	} else { /* not interactive */
-		child_pid = forkpty(&pty_master, NULL, NULL, NULL);
+		rc = openpty(&pty_master, &pty_slave, NULL, NULL, NULL);
 	}
 
+	if (rc < 0) {
+		perror("openpty()");
+		exit(EX_OSERR);
+	}
+
+	/*
+	 * Before there is a child, and so before any input is passed on:
+	 * what is waiting on the standard input would be echoed to the
+	 * standard output if the child were to turn echo off itself.
+	 */
+	if (tcgetattr(pty_slave, &tty_attr) < 0) {
+		perror("tcgetattr(pty_slave,...)");
+		exit(EX_OSERR);
+	}
+	/* Turn off echo */
+	tty_attr.c_lflag &= ~(ECHO | ECHOE | ECHOK | ECHONL);
+	/* Also turn of NL to CR?LF on output */
+	tty_attr.c_oflag &= ~(ONLCR);
+	if (tcsetattr(pty_slave, TCSANOW, &tty_attr) < 0) {
+		perror("tcsetattr(pty_slave,...)");
+		exit(EX_OSERR);
+	}
+
+	child_pid = fork();
 	if (child_pid < 0) {
-		perror("forkpty()");
+		perror("fork()");
 		exit(EX_OSERR);
 	}
 	if (child_pid == 0) { /* in the child */
-		struct termios s_tty_attr;
-		if (tcgetattr(STDIN_FILENO, &s_tty_attr)) {
-			perror("tcgetattr(stdin,...)");
-			exit(EXIT_FAILURE);
-		}
-		/* Turn off echo */
-		s_tty_attr.c_lflag &= ~(ECHO | ECHOE | ECHOK | ECHONL);
-		/* Also turn of NL to CR?LF on output */
-		s_tty_attr.c_oflag &= ~(ONLCR);
-		if (tcsetattr(STDIN_FILENO, TCSANOW, &s_tty_attr)) {
-			perror("tcsetattr(stdin,...)");
+		close(pty_master);
+		if (login_tty(pty_slave)) {
+			perror("login_tty()");
 			exit(EXIT_FAILURE);
 		}
 
@@ -393,6 +413,7 @@ int main(int argc, char *argv[])
 			exit(EXIT_FAILURE);
 		}
 	}
+	close(pty_slave);
 
 	/* Non blocking mode for all file descriptors. */
 	setfd_nonblock(pty_master);
