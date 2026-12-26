@@ -687,13 +687,19 @@ struct cil_args_verify_order {
 };
 
 int __cil_verify_ordered_node_helper(struct cil_tree_node *node,
-				     __attribute__((unused)) uint32_t *finished,
-				     void *extra_args)
+				     uint32_t *finished, void *extra_args)
 {
 	struct cil_args_verify_order *args = extra_args;
 	uint32_t *flavor = args->flavor;
 
-	if (node->flavor == *flavor) {
+	if (node->flavor == CIL_BLOCK) {
+		struct cil_block *blk = node->data;
+		if (blk->is_abstract == CIL_TRUE) {
+			*finished = CIL_TREE_SKIP_HEAD;
+		}
+	} else if (node->flavor == CIL_MACRO) {
+		*finished = CIL_TREE_SKIP_HEAD;
+	} else if (node->flavor == *flavor) {
 		if (node->flavor == CIL_SID) {
 			struct cil_sid *sid = node->data;
 			if (sid->ordered == CIL_FALSE) {
