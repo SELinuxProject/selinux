@@ -4272,19 +4272,15 @@ int cil_gen_filecon(struct cil_db *db, struct cil_tree_node *parse_current,
 	}
 
 	if (parse_current->next->next->next->cl_head == NULL) {
+		/* an empty list also ends up here, with a NULL context_str */
 		filecon->context_str = parse_current->next->next->next->data;
 	} else {
-		if (parse_current->next->next->next->cl_head->next == NULL) {
-			filecon->context = NULL;
-		} else {
-			cil_context_init(&filecon->context);
+		cil_context_init(&filecon->context);
 
-			rc = cil_fill_context(
-				parse_current->next->next->next->cl_head,
-				filecon->context);
-			if (rc != SEPOL_OK) {
-				goto exit;
-			}
+		rc = cil_fill_context(parse_current->next->next->next->cl_head,
+				      filecon->context);
+		if (rc != SEPOL_OK) {
+			goto exit;
 		}
 	}
 
