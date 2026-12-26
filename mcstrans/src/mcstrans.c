@@ -1213,11 +1213,18 @@ static int build_regexps(domain_t *domain)
 
 	qsort(sortable, n_el, sizeof(char *), string_size);
 
+	APPEND("(?:");
 	for (i = 0; i < n_el; i++) {
 		APPEND_LIT(sortable[i]);
 		if (i != (n_el - 1))
 			APPEND("|");
 	}
+	/*
+	 * A classification must not end in the middle of a word, or "R"
+	 * would match the start of "RUS".  Unlike \b this also holds
+	 * after a classification that ends in punctuation.
+	 */
+	APPEND(")(?!(?<=\\w)\\w)");
 
 	free(sortable);
 	sortable = NULL;
