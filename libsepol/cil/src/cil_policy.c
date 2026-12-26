@@ -46,6 +46,7 @@
 #include "cil_policy.h"
 #include "cil_tree.h"
 #include "cil_list.h"
+#include "cil_log.h"
 #include "cil_symtab.h"
 
 enum cil_statement_list {
@@ -973,22 +974,49 @@ static void cil_categories_to_policy(FILE *out, struct cil_list *catorder,
 	}
 }
 
-static void cil_levels_to_policy(FILE *out, struct cil_list *sensorder)
+static void cil_levels_to_policy(FILE *out, struct cil_list *sensorder,
+				 struct cil_list *catorder)
 {
-	struct cil_list_item *i1, *i2;
+	struct cil_list_item *i1, *i2, *i3;
 	struct cil_sens *sens;
+	struct cil_cats *cats, all_cats;
+	struct cil_cat *cat;
+	ebitmap_t bitmap;
 
 	cil_list_for_each(i1, sensorder) {
 		sens = i1->data;
+		/* A sensitivity may only have a single level statement */
+		ebitmap_init(&bitmap);
 		if (sens->cats_list) {
 			cil_list_for_each(i2, sens->cats_list) {
-				fprintf(out, "level %s:", sens->datum.fqn);
-				cil_cats_to_policy(out, i2->data);
-				fprintf(out, ";\n");
+				cats = i2->data;
+				cil_list_for_each(i3, cats->datum_expr) {
+					cat = i3->data;
+					if (ebitmap_set_bit(&bitmap, cat->value,
+							    1)) {
+						cil_log(CIL_ERR,
+							"Failed to set cat bit\n");
+						exit(1);
+					}
+				}
 			}
-		} else {
-			fprintf(out, "level %s;\n", sens->datum.fqn);
 		}
+		fprintf(out, "level %s", sens->datum.fqn);
+		if (!ebitmap_is_empty(&bitmap)) {
+			cil_list_init(&all_cats.datum_expr, CIL_CAT);
+			cil_list_for_each(i2, catorder) {
+				cat = i2->data;
+				if (ebitmap_get_bit(&bitmap, cat->value)) {
+					cil_list_append(all_cats.datum_expr,
+							CIL_DATUM, cat);
+				}
+			}
+			fprintf(out, ":");
+			cil_cats_to_policy(out, &all_cats);
+			cil_list_destroy(&all_cats.datum_expr, CIL_FALSE);
+		}
+		fprintf(out, ";\n");
+		ebitmap_destroy(&bitmap);
 	}
 }
 
@@ -2410,7 +2438,7 @@ int cil_gen_policy(FILE *out, struct cil_db *db)
 		cil_dominance_to_policy(out, db->sensitivityorder);
 		cil_categories_to_policy(out, db->catorder,
 					 lists[CIL_LIST_CATALIAS]);
-		cil_levels_to_policy(out, db->sensitivityorder);
+		cil_levels_to_policy(out, db->sensitivityorder, db->catorder);
 		cil_mlsconstrains_to_policy(out, db,
 					    lists[CIL_LIST_MLSCONSTRAIN]);
 		cil_validatetrans_to_policy(out, db,
