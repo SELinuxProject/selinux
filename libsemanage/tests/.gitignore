@@ -39,3 +39,4 @@ test-genhomedircon-default-root
 /test-split-fc
 /test-findval-indent
 /test-cache-serial-error
+/test-install-file-ext

@@ -59,6 +59,7 @@ clean distclean:
 	rm -f test-split-fc
 	rm -f test-findval-indent
 	rm -f test-cache-serial-error
+	rm -f test-install-file-ext
 
 test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid
 	./$(EXECUTABLE)
@@ -101,6 +102,7 @@ test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-releas
 	./test-split-fc
 	./test-findval-indent
 	./test-cache-serial-error
+	./test-install-file-ext
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -235,6 +237,10 @@ test-setfiles-link: regression/test_setfiles_link.c ../src/libsemanage.a
 test: test-cache-serial-error
 test-cache-serial-error: regression/test_cache_serial_error.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=semanage_direct_get_serial $(LDLIBS)
+
+test: test-install-file-ext
+test-install-file-ext: regression/test_install_file_ext.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: test-findval-indent
 test-findval-indent: regression/test_findval_indent.c ../src/libsemanage.a

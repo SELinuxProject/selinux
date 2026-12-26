@@ -2116,7 +2116,7 @@ static int semanage_direct_install_file(semanage_handle_t *sh,
 		lang_ext = separator + 1;
 	}
 
-	if (strcmp(lang_ext, "pp") == 0) {
+	if (strcasecmp(lang_ext, "pp") == 0) {
 		retval = parse_module_headers(sh, contents.data, contents.len,
 					      &module_name, &version);
 		free(version);
