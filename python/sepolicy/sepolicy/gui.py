@@ -2502,7 +2502,7 @@ class SELinuxGui():
             if k in "fcontext-equiv":
                 for f in self.cur_dict[k]:
                     if self.cur_dict[k][f]["action"] == "-d":
-                        update_buffer += "fcontext -d %s\n" % f
+                        update_buffer += "fcontext -d -e %s %s\n" % (self.cur_dict[k][f]["src"], f)
                     else:
                         update_buffer += "fcontext %s -e %s %s\n" % (self.cur_dict[k][f]["action"], self.cur_dict[k][f]["src"], f)
 

@@ -79,6 +79,11 @@ class FileEquivDialogTests(unittest.TestCase):
         self.add_equivalence("/srv/www", "/var/www")
         self.assertEqual(self.gui.format_update(), "fcontext -a -e /var/www /srv/www\n")
 
+    def test_delete_semanage_command(self):
+        "A deletion names the equivalence, not a file context for the path"
+        self.gui.cur_dict["fcontext-equiv"]["/srv/www"] = {"action": "-d", "src": "/var/www"}
+        self.assertEqual(self.gui.format_update(), "fcontext -d -e /var/www /srv/www\n")
+
     def test_add_list_columns(self):
         "The new row has the column order of file_equiv_initialize()"
         self.add_equivalence("/srv/www", "/var/www")

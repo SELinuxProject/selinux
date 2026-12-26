@@ -352,6 +352,67 @@ class ImportDeletionsTests(unittest.TestCase):
         seen = self.do_import(OPT + "fcontext --delete -f a '/opt(/.*)?'\n", self.specs)
         self.assertEqual(seen, [["/srv(/.*)?"], ["/srv(/.*)?", "/opt(/.*)?"]])
 
+    def fcontext(self, *arguments):
+        # Run "semanage fcontext" with these arguments
+        args = command.createCommandParser().parse_args(("fcontext", "-N") + arguments)
+        with mock.patch.object(sys, "stdout", io.StringIO()), \
+                mock.patch.object(sys, "stderr", io.StringIO()):
+            args.func(args)
+
+    def equivalences(self):
+        return dict(seobject.fcontextRecords().equiv)
+
+    def test_delete_rule_or_equivalence(self):
+        # A path with two file contexts and an equivalence
+        equiv = {"/mnt/srv": "/srv"}
+
+        def start():
+            self.fcontext("-a", "-t", "test_data_t", "/mnt/srv")
+            self.fcontext("-a", "-f", "d", "-t", "test_data_t", "/mnt/srv")
+            self.fcontext("-a", "-e", "/srv", "/mnt/srv")
+            self.assertEqual((self.specs(), self.equivalences()), (["/mnt/srv", "/mnt/srv"], equiv))
+
+        # A file type or a type names a file context: the equivalence is
+        # kept, also where no such file context is left
+        start()
+        self.fcontext("-d", "-f", "d", "-t", "test_data_t", "/mnt/srv")
+        self.assertEqual((self.specs(), self.equivalences()), (["/mnt/srv"], equiv))
+        self.fcontext("-d", "-t", "test_data_t", "/mnt/srv")
+        self.assertEqual((self.specs(), self.equivalences()), ([], equiv))
+        for arguments in (("-f", "d"), ("-f", "a"), ("-t", "test_data_t"), ("-f", "d", "-t", "test_data_t")):
+            with self.subTest(arguments=arguments):
+                with self.assertRaises(ValueError) as cm:
+                    self.fcontext("-d", *arguments, "/mnt/srv")
+                self.assertIn("is not defined", str(cm.exception))
+                self.assertEqual((self.specs(), self.equivalences()), ([], equiv))
+
+        # The equivalent path names the equivalence
+        self.fcontext("-d", "-e", "/srv", "/mnt/srv")
+        self.assertEqual(self.equivalences(), {})
+        with self.assertRaises(ValueError) as cm:
+            self.fcontext("-d", "-e", "/srv", "/mnt/srv")
+        self.assertIn("does not exist", str(cm.exception))
+
+        start()
+        self.fcontext("-d", "-e", "/srv", "/mnt/srv")
+        self.assertEqual((self.specs(), self.equivalences()), (["/mnt/srv", "/mnt/srv"], {}))
+        self.fcontext("-a", "-e", "/srv", "/mnt/srv")
+
+        # Neither: nothing is deleted while there are both
+        with self.assertRaises(ValueError) as cm:
+            self.fcontext("-d", "/mnt/srv")
+        self.assertIn("has an equivalence and a file context", str(cm.exception))
+        self.assertEqual((self.specs(), self.equivalences()), (["/mnt/srv", "/mnt/srv"], equiv))
+
+        # ... and what there is otherwise, as before
+        self.fcontext("-d", "-f", "a", "/mnt/srv")
+        self.fcontext("-d", "/mnt/srv")
+        self.assertEqual((self.specs(), self.equivalences()), (["/mnt/srv"], {}))
+        self.fcontext("-d", "-f", "d", "/mnt/srv")
+        self.fcontext("-a", "-t", "test_data_t", "/mnt/srv")
+        self.fcontext("-d", "/mnt/srv")
+        self.assertEqual((self.specs(), self.equivalences()), ([], {}))
+
     def test_deleteall(self):
         self.assertEqual(self.do_import(SRV, self.specs), [["/srv(/.*)?"]])
         seen = self.do_import(OPT + "fcontext -D\n", self.specs)

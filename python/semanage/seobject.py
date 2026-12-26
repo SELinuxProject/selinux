@@ -2690,8 +2690,34 @@ class fcontextRecords(semanageRecords):
         self.equal_ind = True
         self.commit()
 
+    def __exists_local(self, target, ftype):
+        (rc, k) = semanage_fcontext_key_create(self.sh, target, file_types[ftype])
+        if rc < 0:
+            raise ValueError(_("Could not create a key for %s") % target)
+
+        (rc, exists) = semanage_fcontext_exists_local(self.sh, k)
+        semanage_fcontext_key_free(k)
+        if rc < 0:
+            raise ValueError(_("Could not check if file context for %s is defined") % target)
+
+        return exists
+
     def __delete(self, target, ftype):
-        if target in self.equiv.keys():
+        # ftype is the file type of a file context, or the path that an
+        # equivalence substitutes. Only without either ("") is the record
+        # chosen by what there is for the file specification.
+        if ftype not in file_types:
+            if target not in self.equiv.keys():
+                raise ValueError(_("Equivalence class for %s does not exist") % target)
+            equal = True
+        elif ftype == "" and target in self.equiv.keys():
+            if self.__exists_local(target, ftype):
+                raise ValueError(_("%s has an equivalence and a file context for all files: give the equivalent path (-e) or the file type (-f a) of the one to delete") % target)
+            equal = True
+        else:
+            equal = False
+
+        if equal:
             self.equiv.pop(target)
             self.equal_ind = True
 
