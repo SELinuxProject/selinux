@@ -2137,7 +2137,7 @@ static void cil_pirqcons_to_policy(FILE *out, struct cil_sort *pirqcons,
 		pirqcon = pirqcons->array[i];
 		fprintf(out, "pirqcon %d ", pirqcon->pirq);
 		cil_context_to_policy(out, pirqcon->context, mls);
-		fprintf(out, ";\n");
+		fprintf(out, "\n");
 	}
 }
 
@@ -2150,14 +2150,14 @@ static void cil_iomemcons_to_policy(FILE *out, struct cil_sort *iomemcons,
 	for (i = 0; i < iomemcons->count; i++) {
 		iomemcon = iomemcons->array[i];
 		if (iomemcon->iomem_low == iomemcon->iomem_high) {
-			fprintf(out, "iomemcon %" PRIx64 " ",
+			fprintf(out, "iomemcon 0x%" PRIx64 " ",
 				iomemcon->iomem_low);
 		} else {
-			fprintf(out, "iomemcon %" PRIx64 "-%" PRIx64 " ",
+			fprintf(out, "iomemcon 0x%" PRIx64 "-0x%" PRIx64 " ",
 				iomemcon->iomem_low, iomemcon->iomem_high);
 		}
 		cil_context_to_policy(out, iomemcon->context, mls);
-		fprintf(out, ";\n");
+		fprintf(out, "\n");
 	}
 }
 
@@ -2172,7 +2172,7 @@ static void cil_ioportcons_to_policy(FILE *out, struct cil_sort *ioportcons,
 		fprintf(out, "ioportcon 0x%x-0x%x ", ioportcon->ioport_low,
 			ioportcon->ioport_high);
 		cil_context_to_policy(out, ioportcon->context, mls);
-		fprintf(out, ";\n");
+		fprintf(out, "\n");
 	}
 }
 
@@ -2186,7 +2186,7 @@ static void cil_pcidevicecons_to_policy(FILE *out,
 		pcidevicecon = pcidevicecons->array[i];
 		fprintf(out, "pcidevicecon 0x%x ", pcidevicecon->dev);
 		cil_context_to_policy(out, pcidevicecon->context, mls);
-		fprintf(out, ";\n");
+		fprintf(out, "\n");
 	}
 }
 
@@ -2201,7 +2201,7 @@ static void cil_devicetreecons_to_policy(FILE *out,
 		devicetreecon = devicetreecons->array[i];
 		fprintf(out, "devicetreecon %s ", devicetreecon->path);
 		cil_context_to_policy(out, devicetreecon->context, mls);
-		fprintf(out, ";\n");
+		fprintf(out, "\n");
 	}
 }
 

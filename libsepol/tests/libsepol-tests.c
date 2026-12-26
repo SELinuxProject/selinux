@@ -72,6 +72,7 @@
 #include "test-cil-write-ast-blockinherit.h"
 #include "test-cil-write-ast-defaultrange.h"
 #include "test-cil-write-ast-unsigned.h"
+#include "test-cil-policy-conf-xen.h"
 #include "test-cil-policy-conf-ib.h"
 
 #include <CUnit/Basic.h>
@@ -169,6 +170,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_write_ast_blockinherit);
 	DECLARE_SUITE(cil_write_ast_defaultrange);
 	DECLARE_SUITE(cil_write_ast_unsigned);
+	DECLARE_SUITE(cil_policy_conf_xen);
 	DECLARE_SUITE(cil_policy_conf_ib);
 
 	if (verbose)
