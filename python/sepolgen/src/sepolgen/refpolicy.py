@@ -1131,9 +1131,11 @@ class SupportMacros(Node):
         # Recursive expansion - the assumption is that these
         # are ordered correctly so that no macro is used before
         # it is defined
-        s = set()
+        s = IdSet()
         if perm in self.map:
-            for p in self.by_name(perm):
+            perms = self.by_name(perm)
+            s.compliment = perms.compliment
+            for p in perms:
                 s.update(self.__expand_perm(p))
         else:
             s.add(perm)
@@ -1142,9 +1144,15 @@ class SupportMacros(Node):
     def __gen_map(self):
         self.map = {}
         for x in self:
-            exp_perms = set()
+            # Keep the complement flag ("~ { ... }") of the definition
+            # and of the macros used in it.
+            exp_perms = IdSet()
+            exp_perms.compliment = x.perms.compliment
             for perm in x.perms:
-                exp_perms.update(self.__expand_perm(perm))
+                perms = self.__expand_perm(perm)
+                exp_perms.update(perms)
+                if perms.compliment:
+                    exp_perms.compliment = True
             self.map[x.name] = exp_perms
 
     def by_name(self, name):
@@ -1204,7 +1212,7 @@ class Require(Leaf):
 class ObjPermSet:
     def __init__(self, name):
         self.name = name
-        self.perms = set()
+        self.perms = IdSet()
 
     def to_string(self):
         return "define(`%s', `%s')" % (self.name, self.perms.to_space_str())

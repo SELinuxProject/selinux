@@ -315,7 +315,11 @@ def collect(stmts, parent, val=None):
 def expand(ids, s):
     for id in ids:
         if spt.has_key(id):  # noqa
-            s.update(spt.by_name(id))
+            perms = spt.by_name(id)
+            s.update(perms)
+            # The macro may be defined as a complement
+            if perms.compliment:
+                s.compliment = True
         else:
             s.add(id)
 

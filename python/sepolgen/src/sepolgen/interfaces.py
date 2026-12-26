@@ -264,6 +264,15 @@ class InterfaceVector:
                 #print "allow rule in interface: %s" % interface
                 continue
             avs = access.avrule_to_access_vectors(avrule)
+            # An access vector cannot represent a complemented set
+            # ("~ { ... }"), so the access allowed by this interface
+            # is not known. Keep its parameters but never offer it.
+            if avrule.src_types.compliment or avrule.tgt_types.compliment or \
+               avrule.obj_classes.compliment or avrule.perms.compliment:
+                self.enabled = False
+                for av in avs:
+                    av_extract_params(av, self.params)
+                continue
             for av in avs:
                 self.add_av(av)
 
@@ -343,6 +352,10 @@ class InterfaceSet:
             for param in sorted(iv.params.values(), key=lambda x: x.name):
                 fd.write("%s:%s " % (param.name, refpolicy.field_to_str[param.type]))
             fd.write("]\n")
+            # The access of a disabled interface is incomplete. Without
+            # any access the interface is still listed but never matched.
+            if not iv.enabled:
+                continue
             avl = sorted(iv.access.to_list())
             for av in avl:
                 fd.write(",".join(av))
@@ -469,6 +482,10 @@ class InterfaceSet:
 
             cur_ifv = self.interfaces[cur.name]
             if cur != interface:
+                # The access of a disabled interface is not known and
+                # neither is the access of the interfaces calling it.
+                if not cur_ifv.enabled:
+                    ifv.enabled = False
 
                 for av in cur_ifv.access:
                     self.map_add_av(ifv, av, cur_ifcall)
