@@ -4331,6 +4331,11 @@ int cil_genfscon_to_policydb(policydb_t *pdb, struct cil_sort *genfscons)
 			       name_len);
 			new_ocon->u.name[name_len] = '*';
 			new_ocon->u.name[name_len + 1] = '\0';
+		} else if (cil_genfscon->path_str[0] == '\0') {
+			cil_log(CIL_ERR, "Empty genfscon path for %s\n",
+				cil_genfscon->fs_str);
+			rc = SEPOL_ERR;
+			goto exit;
 		} else {
 			new_ocon->u.name = cil_strdup(cil_genfscon->path_str);
 		}

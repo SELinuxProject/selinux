@@ -61,6 +61,11 @@ static int cil_verify_ocon_name(const char *name, const char *what)
 {
 	const unsigned char *s;
 
+	if (name[0] == '\0') {
+		cil_log(CIL_ERR, "Empty %s name\n", what);
+		return SEPOL_ERR;
+	}
+
 	for (s = (const unsigned char *)name; *s; s++) {
 		if (iscntrl(*s)) {
 			cil_log(CIL_ERR,
@@ -5247,6 +5252,11 @@ int cil_gen_devicetreecon(struct cil_db *db,
 	cil_devicetreecon_init(&devicetreecon);
 
 	devicetreecon->path = parse_current->next->data;
+
+	rc = cil_verify_ocon_name(devicetreecon->path, "devicetreecon path");
+	if (rc != SEPOL_OK) {
+		goto exit;
+	}
 
 	if (parse_current->next->next->cl_head == NULL) {
 		devicetreecon->context_str = parse_current->next->next->data;

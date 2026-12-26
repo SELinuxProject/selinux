@@ -768,6 +768,13 @@ int cil_resolve_nametypetransition(struct cil_tree_node *current,
 		nametypetrans->name = name_datum;
 	}
 
+	if (nametypetrans->name->name[0] == '\0') {
+		cil_tree_log(current, CIL_ERR,
+			     "Empty typetransition object name");
+		rc = SEPOL_ERR;
+		goto exit;
+	}
+
 	rc = cil_resolve_name(current, nametypetrans->result_str, CIL_SYM_TYPES,
 			      db, &result_datum);
 	if (rc != SEPOL_OK) {

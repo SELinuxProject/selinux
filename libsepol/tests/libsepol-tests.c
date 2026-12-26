@@ -79,6 +79,7 @@
 #include "test-cil-permx-classmap.h"
 #include "test-cil-ocon-range.h"
 #include "test-write.h"
+#include "test-cil-emptyname.h"
 
 #include <CUnit/Basic.h>
 #include <CUnit/Console.h>
@@ -182,6 +183,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_permx_classmap);
 	DECLARE_SUITE(cil_ocon_range);
 	DECLARE_SUITE(write);
+	DECLARE_SUITE(cil_emptyname);
 
 	if (verbose)
 		CU_basic_set_mode(CU_BRM_VERBOSE);
