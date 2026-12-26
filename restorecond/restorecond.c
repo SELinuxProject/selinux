@@ -244,8 +244,15 @@ int main(int argc, char **argv)
 	if (uid != 0) {
 		if (run_as_user)
 			return server(master_fd, user_watch_file);
-		if (start() != 0)
+		if (start() != 0) {
+			/*
+			 * No D-Bus service to hand over to: this process is
+			 * the user session instance, as if started with -u,
+			 * so "~" is the home directory of this user only.
+			 */
+			run_as_user = 1;
 			return server(master_fd, user_watch_file);
+		}
 		return 0;
 	}
 
