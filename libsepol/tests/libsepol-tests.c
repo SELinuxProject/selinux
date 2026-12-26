@@ -79,6 +79,7 @@
 #include "test-cil-neverallowx.h"
 #include "test-cil-sidcontext.h"
 #include "test-module-to-cil-xen.h"
+#include "test-cil-cats.h"
 #include "test-cil-validatetrans.h"
 #include "test-cil-filecon-any.h"
 #include "test-bounds-cond.h"
@@ -191,6 +192,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_neverallowx);
 	DECLARE_SUITE(cil_sidcontext);
 	DECLARE_SUITE(module_to_cil_xen);
+	DECLARE_SUITE(cil_cats);
 	DECLARE_SUITE(cil_validatetrans);
 	DECLARE_SUITE(cil_filecon_any);
 	DECLARE_SUITE(bounds_cond);

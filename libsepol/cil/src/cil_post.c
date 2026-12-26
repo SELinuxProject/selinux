@@ -1371,10 +1371,6 @@ static int __evaluate_cat_expression(struct cil_cats *cats, struct cil_db *db)
 		return SEPOL_OK;
 	}
 
-	if (cil_verify_is_list(cats->datum_expr, CIL_CAT)) {
-		return SEPOL_OK;
-	}
-
 	ebitmap_init(&bitmap);
 	rc = __cil_expr_to_bitmap(cats->datum_expr, &bitmap, db->num_cats, db);
 	if (rc != SEPOL_OK) {
