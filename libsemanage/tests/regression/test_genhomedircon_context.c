@@ -62,6 +62,16 @@ static const struct {
 	  "/tmp/" OLD_CONTEXT "\t" NEW_CONTEXT },
 	{ write_user_context, OLD_CONTEXT, "/home/eve",
 	  "/tmp/USER\t" OLD_CONTEXT, "/tmp/" OLD_CONTEXT "\t" NEW_CONTEXT },
+	/* home directory or user name holding the ROLE placeholder */
+	{ write_home_dir_context, "eve", "/home/" ROLE_CONTEXT,
+	  "HOME_DIR/.+\t" ROLE_CONTEXT,
+	  "/home/" ROLE_CONTEXT "/.+\t" NEW_CONTEXT },
+	{ write_home_dir_context, "CAROLE", "/home/CAROLE",
+	  "HOME_DIR/.+\t" OLD_CONTEXT, "/home/CAROLE/.+\t" NEW_CONTEXT },
+	{ write_username_context, "CAROLE", "/home/CAROLE",
+	  "/tmp/%{USERNAME}\t" OLD_CONTEXT, "/tmp/CAROLE\t" NEW_CONTEXT },
+	{ write_user_context, "CAROLE", "/home/CAROLE",
+	  "/tmp/USER\t" OLD_CONTEXT, "/tmp/CAROLE\t" NEW_CONTEXT },
 };
 
 int main(void)
