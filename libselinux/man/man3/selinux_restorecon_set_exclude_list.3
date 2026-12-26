@@ -19,6 +19,13 @@ a pointer containing a
 terminated list of one or more directories that are not to be relabeled in
 .IR exclude_list .
 .sp
+The names are compared as strings with the pathnames that are relabeled.
+With the
+.B SELINUX_RESTORECON_REALPATH
+flag these are canonical pathnames, so a directory is only excluded when it
+is listed by its canonical name, as returned by
+.BR realpath (3).
+.sp
 .BR selinux_restorecon_set_exclude_list ()
 must be called prior to
 .BR selinux_restorecon (3).
