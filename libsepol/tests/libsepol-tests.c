@@ -72,6 +72,7 @@
 #include "test-cil-write-ast-in.h"
 #include "test-cil-write-ast-emptied.h"
 #include "test-cil-in-macro.h"
+#include "test-cil-levels.h"
 
 #include <CUnit/Basic.h>
 #include <CUnit/Console.h>
@@ -168,6 +169,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_write_ast_in);
 	DECLARE_SUITE(cil_write_ast_emptied);
 	DECLARE_SUITE(cil_in_macro);
+	DECLARE_SUITE(cil_levels);
 
 	if (verbose)
 		CU_basic_set_mode(CU_BRM_VERBOSE);
