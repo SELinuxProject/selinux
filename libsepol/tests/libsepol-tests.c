@@ -88,6 +88,7 @@
 #include "test-cil-template.h"
 #include "test-cil-context.h"
 #include "test-cil-cond-typerule.h"
+#include "test-cil-copy-stmts.h"
 #include "test-bounds-cond.h"
 #include "test-cil-write-ast-classorder.h"
 #include "test-cil-write-ast-blockinherit.h"
@@ -207,6 +208,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_template);
 	DECLARE_SUITE(cil_context);
 	DECLARE_SUITE(cil_cond_typerule);
+	DECLARE_SUITE(cil_copy_stmts);
 	DECLARE_SUITE(bounds_cond);
 	DECLARE_SUITE(cil_write_ast_classorder);
 	DECLARE_SUITE(cil_write_ast_blockinherit);

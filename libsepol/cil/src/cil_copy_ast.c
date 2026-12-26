@@ -182,6 +182,22 @@ int cil_copy_blockinherit(__attribute__((unused)) struct cil_db *db, void *data,
 	return SEPOL_OK;
 }
 
+static int cil_copy_in(__attribute__((unused)) struct cil_db *db, void *data,
+		       void **copy, __attribute__((unused)) symtab_t *symtab)
+{
+	struct cil_in *orig = data;
+	struct cil_in *new = NULL;
+
+	cil_in_init(&new);
+
+	new->is_after = orig->is_after;
+	new->block_str = orig->block_str;
+
+	*copy = new;
+
+	return SEPOL_OK;
+}
+
 static int cil_copy_policycap(__attribute__((unused)) struct cil_db *db,
 			      __attribute__((unused)) void *data, void **copy,
 			      __attribute__((unused)) symtab_t *symtab)
@@ -483,6 +499,29 @@ int cil_copy_userprefix(__attribute__((unused)) struct cil_db *db, void *data,
 
 	new->user_str = orig->user_str;
 	new->prefix_str = orig->prefix_str;
+
+	*copy = new;
+
+	return SEPOL_OK;
+}
+
+static int cil_copy_selinuxuser(struct cil_db *db, void *data, void **copy,
+				__attribute__((unused)) symtab_t *symtab)
+{
+	struct cil_selinuxuser *orig = data;
+	struct cil_selinuxuser *new = NULL;
+
+	cil_selinuxuser_init(&new);
+
+	new->name_str = orig->name_str;
+	new->user_str = orig->user_str;
+
+	if (orig->range_str != NULL) {
+		new->range_str = orig->range_str;
+	} else {
+		cil_levelrange_init(&new->range);
+		cil_copy_fill_levelrange(db, orig->range, new->range);
+	}
 
 	*copy = new;
 
@@ -1785,6 +1824,16 @@ static int __cil_copy_node_helper(struct cil_tree_node *orig,
 	case CIL_BLOCKINHERIT:
 		copy_func = &cil_copy_blockinherit;
 		break;
+	case CIL_IN:
+		if (args->orig_dest->flavor == CIL_BLOCKINHERIT &&
+		    ((struct cil_in *)orig->data)->is_after == CIL_FALSE) {
+			/* When inheriting a block, leave out in-statements that
+			 * run before block inheritance. They were applied to
+			 * their target already and have no contents left. */
+			return SEPOL_OK;
+		}
+		copy_func = &cil_copy_in;
+		break;
 	case CIL_POLICYCAP:
 		copy_func = &cil_copy_policycap;
 		break;
@@ -1844,6 +1893,10 @@ static int __cil_copy_node_helper(struct cil_tree_node *orig,
 		break;
 	case CIL_USERPREFIX:
 		copy_func = &cil_copy_userprefix;
+		break;
+	case CIL_SELINUXUSER:
+	case CIL_SELINUXUSERDEFAULT:
+		copy_func = &cil_copy_selinuxuser;
 		break;
 	case CIL_ROLE:
 		copy_func = &cil_copy_role;
