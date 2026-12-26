@@ -56,6 +56,7 @@
 #include "test-cil-write-ast-classorder.h"
 #include "test-cil-write-ast-blockinherit.h"
 #include "test-cil-write-ast-defaultrange.h"
+#include "test-cil-write-ast-unsigned.h"
 
 #include <CUnit/Basic.h>
 #include <CUnit/Console.h>
@@ -136,6 +137,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_write_ast_classorder);
 	DECLARE_SUITE(cil_write_ast_blockinherit);
 	DECLARE_SUITE(cil_write_ast_defaultrange);
+	DECLARE_SUITE(cil_write_ast_unsigned);
 
 	if (verbose)
 		CU_basic_set_mode(CU_BRM_VERBOSE);

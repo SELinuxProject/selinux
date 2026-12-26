@@ -1475,7 +1475,7 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 	case CIL_IBPKEYCON: {
 		struct cil_ibpkeycon *ibpkeycon = node->data;
 		fprintf(out, "(ibpkeycon %s ", ibpkeycon->subnet_prefix_str);
-		fprintf(out, "(%d %d) ", ibpkeycon->pkey_low,
+		fprintf(out, "(%u %u) ", ibpkeycon->pkey_low,
 			ibpkeycon->pkey_high);
 		if (ibpkeycon->context)
 			write_context(out, ibpkeycon->context, CIL_TRUE);
@@ -1498,9 +1498,9 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 		else
 			fprintf(out, "<?PROTOCOL> ");
 		if (portcon->port_low == portcon->port_high)
-			fprintf(out, "%d ", portcon->port_low);
+			fprintf(out, "%u ", portcon->port_low);
 		else
-			fprintf(out, "(%d %d) ", portcon->port_low,
+			fprintf(out, "(%u %u) ", portcon->port_low,
 				portcon->port_high);
 		if (portcon->context)
 			write_context(out, portcon->context, CIL_TRUE);
@@ -1596,7 +1596,7 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 	}
 	case CIL_PIRQCON: {
 		struct cil_pirqcon *pirqcon = node->data;
-		fprintf(out, "(pirqcon %d ", pirqcon->pirq);
+		fprintf(out, "(pirqcon %u ", pirqcon->pirq);
 		if (pirqcon->context)
 			write_context(out, pirqcon->context, CIL_TRUE);
 		else
@@ -1606,7 +1606,7 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 	}
 	case CIL_IOMEMCON: {
 		struct cil_iomemcon *iomemcon = node->data;
-		fprintf(out, "(iomemcon (%" PRId64 " %" PRId64 ") ",
+		fprintf(out, "(iomemcon (%" PRIu64 " %" PRIu64 ") ",
 			iomemcon->iomem_low, iomemcon->iomem_high);
 		if (iomemcon->context)
 			write_context(out, iomemcon->context, CIL_TRUE);
@@ -1619,9 +1619,9 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 		struct cil_ioportcon *ioportcon = node->data;
 		fprintf(out, "(ioportcon ");
 		if (ioportcon->ioport_low == ioportcon->ioport_high)
-			fprintf(out, "%d ", ioportcon->ioport_low);
+			fprintf(out, "%u ", ioportcon->ioport_low);
 		else
-			fprintf(out, "(%d %d) ", ioportcon->ioport_low,
+			fprintf(out, "(%u %u) ", ioportcon->ioport_low,
 				ioportcon->ioport_high);
 
 		if (ioportcon->context)
@@ -1633,7 +1633,7 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 	}
 	case CIL_PCIDEVICECON: {
 		struct cil_pcidevicecon *pcidevicecon = node->data;
-		fprintf(out, "(pcidevicecon %d ", pcidevicecon->dev);
+		fprintf(out, "(pcidevicecon %u ", pcidevicecon->dev);
 		if (pcidevicecon->context)
 			write_context(out, pcidevicecon->context, CIL_TRUE);
 		else
