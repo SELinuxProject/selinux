@@ -1344,100 +1344,59 @@ __cil_ordered_item_insert(struct cil_list *old, struct cil_list_item *curr,
 	return cil_list_insert(old, curr, item->flavor, item->data);
 }
 
-static int __cil_ordered_list_insert(struct cil_list *old,
-				     struct cil_list_item *ocurr,
-				     struct cil_list_item *nstart,
-				     struct cil_list_item *nstop)
+static int __cil_ordered_item_is_ready(struct cil_list *ordered_lists,
+				       struct cil_list *merged, void *data)
 {
-	struct cil_list_item *ncurr = NULL;
+	struct cil_tree_node *node;
+	struct cil_ordered *ordered;
+	struct cil_list_item *curr, *item;
+	void *prev;
 
-	for (ncurr = nstart; ncurr != nstop; ncurr = ncurr->next) {
-		ocurr = __cil_ordered_item_insert(old, ocurr, ncurr);
-		if (ocurr == NULL) {
-			return SEPOL_ERR;
+	cil_list_for_each(curr, ordered_lists) {
+		node = curr->data;
+		ordered = node->data;
+		prev = NULL;
+		cil_list_for_each(item, ordered->datums) {
+			if (item->data == data && prev != NULL &&
+			    !cil_list_contains(merged, prev)) {
+				return CIL_FALSE;
+			}
+			prev = item->data;
 		}
 	}
-	return SEPOL_OK;
+
+	return CIL_TRUE;
 }
 
-static void __cil_ordered_find_next_match(struct cil_list_item **i,
-					  struct cil_list_item **j,
-					  struct cil_list_item **p)
+/* Pick the item to merge next: it comes right after the last merged item in
+ * one of the lists (or is the head of a list while nothing is merged), and no
+ * list has an unmerged item right in front of it. Lists that describe exactly
+ * one order offer exactly one such item at every step; whenever they offer
+ * more than one, the items not picked can never be merged afterwards. */
+static struct cil_list_item *
+__cil_ordered_find_next(struct cil_list *ordered_lists, struct cil_list *merged)
 {
-	struct cil_list_item *pstart = *p;
-	struct cil_list_item *jstart = *j;
+	struct cil_tree_node *node;
+	struct cil_ordered *ordered;
+	struct cil_list_item *curr, *item;
+	void *last = merged->tail ? merged->tail->data : NULL;
+	void *prev;
 
-	while (*i) {
-		*p = pstart;
-		*j = jstart;
-		while (*j) {
-			if ((*i)->data == (*j)->data) {
-				return;
+	cil_list_for_each(curr, ordered_lists) {
+		node = curr->data;
+		ordered = node->data;
+		prev = NULL;
+		cil_list_for_each(item, ordered->datums) {
+			if (prev == last &&
+			    __cil_ordered_item_is_ready(ordered_lists, merged,
+							item->data)) {
+				return item;
 			}
-			*p = *j;
-			*j = (*j)->next;
-		}
-		*i = (*i)->next;
-	}
-}
-
-static int __cil_ordered_lists_merge(struct cil_list *old, struct cil_list *new)
-{
-	struct cil_list_item *ofirst = old->head;
-	struct cil_list_item *ocurr = NULL;
-	struct cil_list_item *oprev = NULL;
-	struct cil_list_item *nfirst = new->head;
-	struct cil_list_item *ncurr = NULL;
-	int rc = SEPOL_ERR;
-
-	if (nfirst == NULL) {
-		return SEPOL_OK;
-	}
-
-	if (ofirst == NULL) {
-		/* First list added */
-		return __cil_ordered_list_insert(old, NULL, nfirst, NULL);
-	}
-
-	ncurr = nfirst;
-	ocurr = ofirst;
-	oprev = NULL;
-	while (ncurr && ocurr) {
-		__cil_ordered_find_next_match(&ncurr, &ocurr, &oprev);
-		if (!ncurr || !ocurr) {
-			break;
-		}
-		if (ncurr != nfirst) {
-			rc = __cil_ordered_list_insert(old, oprev, nfirst,
-						       ncurr);
-			if (rc != SEPOL_OK) {
-				return rc;
-			}
-		}
-		ncurr = ncurr->next;
-		nfirst = ncurr;
-		oprev = ocurr;
-		ocurr = ocurr->next;
-	}
-
-	if (!ncurr) {
-		if (!nfirst) {
-			/* Done */
-			return SEPOL_OK;
-		} else {
-			/* Can't merge yet */
-			return SEPOL_ERR;
+			prev = item->data;
 		}
 	}
 
-	if (ncurr && !ocurr) { /* some remaining */
-		rc = __cil_ordered_list_insert(old, oprev, ncurr, NULL);
-		if (rc != SEPOL_OK) {
-			return rc;
-		}
-	}
-
-	return SEPOL_OK;
+	return NULL;
 }
 
 static int insert_unordered(struct cil_list *merged,
@@ -1490,42 +1449,32 @@ __cil_ordered_lists_merge_all(struct cil_list **ordered_lists,
 	struct cil_tree_node *node;
 	struct cil_ordered *ordered;
 	struct cil_list_item *curr = NULL;
-	int changed = CIL_TRUE;
-	int waiting = 1;
+	struct cil_list_item *item = NULL;
+	int waiting = 0;
 	int rc = SEPOL_ERR;
 
 	cil_list_init(&composite, (*ordered_lists)->flavor);
 
-	while (waiting && changed == CIL_TRUE) {
-		changed = CIL_FALSE;
-		waiting = 0;
-		cil_list_for_each(curr, *ordered_lists) {
-			node = curr->data;
-			ordered = node->data;
-			if (ordered->merged == CIL_FALSE) {
-				rc = __cil_ordered_lists_merge(composite,
-							       ordered->datums);
-				if (rc != SEPOL_OK) {
-					/* Can't merge yet */
-					waiting++;
-				} else {
-					ordered->merged = CIL_TRUE;
-					changed = CIL_TRUE;
-				}
-			}
-		}
-		if (waiting > 0 && changed == CIL_FALSE) {
-			cil_list_for_each(curr, *ordered_lists) {
-				node = curr->data;
-				ordered = node->data;
-				if (ordered->merged == CIL_FALSE) {
-					cil_tree_log(
-						node, CIL_ERR,
-						"Unable to merge ordered list");
-				}
-			}
+	while ((item = __cil_ordered_find_next(*ordered_lists, composite))) {
+		if (!__cil_ordered_item_insert(composite, composite->tail,
+					       item)) {
 			goto exit;
 		}
+	}
+
+	/* A list is merged completely once its last item has been merged */
+	cil_list_for_each(curr, *ordered_lists) {
+		node = curr->data;
+		ordered = node->data;
+		item = ordered->datums->tail;
+		if (item != NULL && !cil_list_contains(composite, item->data)) {
+			cil_tree_log(node, CIL_ERR,
+				     "Unable to merge ordered list");
+			waiting++;
+		}
+	}
+	if (waiting > 0) {
+		goto exit;
 	}
 
 	rc = cil_verify_completed_ordered_list(composite, *ordered_lists);
