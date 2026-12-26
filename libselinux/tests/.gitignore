@@ -65,3 +65,4 @@ test-restorecon-digest
 /test-matchpathcon-fini
 /test-avc-create-reload
 /test-label-parse-oom
+/test-compare-order

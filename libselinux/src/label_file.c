@@ -3502,10 +3502,162 @@ static enum selabel_cmp_result spec_node_cmp(const struct spec_node *node1,
 	return result;
 }
 
+/* Maps the regex specs of one node onto those of its counterpart node */
+struct rspec_pairing {
+	const struct spec_node *sub, *super;
+	const struct rspec_pairing *parent;
+	/* per regex spec of sub: smallest index in super still eligible */
+	uint32_t *peers;
+};
+
+static size_t rspec_count(const struct spec_node *node)
+{
+	size_t num = node->regex_specs_num;
+
+	for (uint32_t i = 0; i < node->children_num; i++)
+		num += rspec_count(&node->children[i]);
+
+	return num;
+}
+
+/*
+ * Count the leading regex specs of an ancestor node that the backward scan of
+ * lookup_check_node() never reaches after rspec matched in a descendant.
+ */
+static uint32_t rspec_overridden_num(const struct spec_node *ancestor,
+				     const struct regex_spec *rspec)
+{
+	uint32_t i;
+
+	for (i = ancestor->regex_specs_num; i > 0; i--) {
+		const struct regex_spec *other = &ancestor->regex_specs[i - 1];
+
+		if (other->inputno < rspec->inputno ||
+		    (other->inputno == rspec->inputno &&
+		     other->lineno < rspec->lineno))
+			break;
+	}
+
+	return i;
+}
+
+/*
+ * Require rspec2 to override the peer of each ancestor spec that rspec1
+ * overrides; peers of specs it must not override are moved up past its reach.
+ */
+static bool rspec_order_match(const struct rspec_pairing *ancestor,
+			      const struct regex_spec *rspec1,
+			      const struct regex_spec *rspec2, bool *advanced)
+{
+	for (; ancestor; ancestor = ancestor->parent) {
+		uint32_t num1 = rspec_overridden_num(ancestor->sub, rspec1);
+		uint32_t num2 = rspec_overridden_num(ancestor->super, rspec2);
+
+		if (num1 > 0 && ancestor->peers[num1 - 1] >= num2)
+			return false;
+
+		if (num1 < ancestor->sub->regex_specs_num &&
+		    ancestor->peers[num1] < num2) {
+			ancestor->peers[num1] = num2;
+			*advanced = true;
+		}
+	}
+
+	return true;
+}
+
+static bool spec_node_pair(const struct spec_node *sub,
+			   const struct spec_node *super,
+			   const struct rspec_pairing *parent, uint32_t **peers,
+			   bool *advanced)
+{
+	const struct rspec_pairing pairing = { sub, super, parent, *peers };
+
+	*peers += sub->regex_specs_num;
+
+	for (uint32_t i = 0, j = 0; i < sub->regex_specs_num; i++, j++) {
+		const struct regex_spec *rspec1 = &sub->regex_specs[i];
+
+		if (j < pairing.peers[i])
+			j = pairing.peers[i];
+
+		for (; j < super->regex_specs_num; j++) {
+			const struct regex_spec *rspec2 =
+				&super->regex_specs[j];
+
+			if (rspec1->file_kind == rspec2->file_kind &&
+			    strcmp(rspec1->regex_str, rspec2->regex_str) == 0 &&
+			    rspec_order_match(parent, rspec1, rspec2, advanced))
+				break;
+		}
+
+		if (j >= super->regex_specs_num) {
+			selinux_log(
+				SELINUX_INFO,
+				"selabel_cmp: mismatch regex order in stem %s entry %u: (%s, %s, %s)\n",
+				fmt_stem(sub->stem), i, rspec1->regex_str,
+				file_kind_to_string(rspec1->file_kind),
+				rspec1->lr.ctx_raw);
+			return false;
+		}
+
+		pairing.peers[i] = j;
+	}
+
+	for (uint32_t i = 0, j = 0; i < sub->children_num; i++, j++) {
+		const struct spec_node *child = &sub->children[i];
+
+		/* spec_node_cmp() has found every child of sub in super */
+		while (strcmp(child->stem, super->children[j].stem) != 0)
+			j++;
+
+		if (!spec_node_pair(child, &super->children[j], &pairing, peers,
+				    advanced))
+			return false;
+	}
+
+	return true;
+}
+
+/*
+ * lookup_check_node() picks between the regex matches of a node and of its
+ * ancestors by input position. Verify that every regex spec of the tree sub
+ * has a single peer in the tree super which keeps that precedence. A repeated
+ * entry may prove to be the wrong peer of an ancestor spec only once a
+ * descendant is visited, hence repeat the walk until no peer moves anymore.
+ */
+static bool spec_tree_order_contained(const struct spec_node *sub,
+				      const struct spec_node *super)
+{
+	size_t num = rspec_count(sub);
+	uint32_t *peers;
+	bool contained, advanced;
+
+	if (num == 0)
+		return true;
+
+	peers = calloc(num, sizeof(*peers));
+	if (!peers) {
+		selinux_log(SELINUX_ERROR, "selabel_cmp: Out of memory\n");
+		return false;
+	}
+
+	do {
+		uint32_t *next = peers;
+
+		advanced = false;
+		contained = spec_node_pair(sub, super, NULL, &next, &advanced);
+	} while (contained && advanced);
+
+	free(peers);
+	return contained;
+}
+
 FUZZ_EXTERN enum selabel_cmp_result cmp(const struct selabel_handle *h1,
 					const struct selabel_handle *h2)
 {
 	const struct saved_data *data1, *data2;
+	enum selabel_cmp_result result;
 
 	/* Ensured by selabel_cmp() */
 	assert(h1->backend == SELABEL_CTX_FILE &&
@@ -3519,7 +3671,16 @@ FUZZ_EXTERN enum selabel_cmp_result cmp(const struct selabel_handle *h1,
 	if (data2->num_specs == 0)
 		return SELABEL_SUPERSET;
 
-	return spec_node_cmp(data1->root, data2->root);
+	result = spec_node_cmp(data1->root, data2->root);
+	if (result == SELABEL_INCOMPARABLE)
+		return result;
+
+	if (result == SELABEL_SUPERSET ?
+		    !spec_tree_order_contained(data2->root, data1->root) :
+		    !spec_tree_order_contained(data1->root, data2->root))
+		return SELABEL_INCOMPARABLE;
+
+	return result;
 }
 
 int selabel_file_init(struct selabel_handle *rec,
