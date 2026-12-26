@@ -256,6 +256,10 @@ static int link_file_contexts(sepol_module_package_t *base,
 			return -1;
 	}
 
+	/* Nothing to append; realloc() with a size of 0 may free the buffer. */
+	if (fc_len == 0)
+		return 0;
+
 	if ((s = (char *)realloc(base->file_contexts, fc_len)) == NULL) {
 		return -1;
 	}
@@ -297,6 +301,10 @@ static int link_netfilter_contexts(sepol_module_package_t *base,
 		    __builtin_add_overflow(base_nc_len, 1, &base_nc_len))
 			return -1;
 	}
+
+	/* Nothing to append; realloc() with a size of 0 may free the buffer. */
+	if (base_nc_len == 0)
+		return 0;
 
 	if ((base_context = (char *)realloc(base->netfilter_contexts,
 					    base_nc_len)) == NULL) {

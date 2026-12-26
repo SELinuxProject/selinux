@@ -95,6 +95,7 @@
 #include "test-cil-copy-stmts.h"
 #include "test-cil-target.h"
 #include "test-bounds-cond.h"
+#include "test-link-packages-empty.h"
 #include "test-cil-write-ast-classorder.h"
 #include "test-cil-write-ast-blockinherit.h"
 #include "test-cil-write-ast-defaultrange.h"
@@ -220,6 +221,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_copy_stmts);
 	DECLARE_SUITE(cil_target);
 	DECLARE_SUITE(bounds_cond);
+	DECLARE_SUITE(link_packages_empty);
 	DECLARE_SUITE(cil_write_ast_classorder);
 	DECLARE_SUITE(cil_write_ast_blockinherit);
 	DECLARE_SUITE(cil_write_ast_defaultrange);
