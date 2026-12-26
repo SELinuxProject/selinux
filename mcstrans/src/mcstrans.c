@@ -1112,6 +1112,45 @@ static int buf_append_literal(char **buf, size_t *cap, size_t *len,
 	return 0;
 }
 
+/*
+ * Append an affix list as an alternation, longest text first: PCRE settles
+ * for the first alternative that matches, so "REL" ahead of "REL TO" would
+ * always win.  Only a copy is sorted, the head of the list is what is shown.
+ */
+static int buf_append_affixes(char **buf, size_t *cap, size_t *len,
+			      const affix_t *affixes)
+{
+	const affix_t *a;
+	char **sortable;
+	size_t n_el, i;
+	int rc = 0;
+
+	for (n_el = 0, a = affixes; a; a = a->next)
+		n_el++;
+
+	sortable = calloc(n_el, sizeof(char *));
+	if (!sortable) {
+		log_error("allocation error %s", strerror(errno));
+		return -1;
+	}
+
+	for (i = 0, a = affixes; a; a = a->next)
+		sortable[i++] = a->text;
+
+	qsort(sortable, n_el, sizeof(char *), string_size);
+
+	for (i = 0; i < n_el; i++) {
+		if ((i && buf_append(buf, cap, len, "|")) ||
+		    buf_append_literal(buf, cap, len, sortable[i])) {
+			rc = -1;
+			break;
+		}
+	}
+
+	free(sortable);
+	return rc;
+}
+
 static void build_regexp(pcre2_code **r, char *buffer)
 {
 	int error;
@@ -1135,7 +1174,6 @@ static int build_regexps(domain_t *domain)
 	size_t cap = 0, len = 0;
 	base_classification_t *bc;
 	word_group_t *g;
-	affix_t *a;
 	word_t *w;
 	size_t n_el, i;
 
@@ -1191,11 +1229,9 @@ static int build_regexps(domain_t *domain)
 	for (g = domain->groups; g; g = g->next) {
 		if (g->prefixes) {
 			APPEND("(?:");
-			for (a = g->prefixes; a; a = a->next) {
-				APPEND_LIT(a->text);
-				if (a->next)
-					APPEND("|");
-			}
+			if (buf_append_affixes(&buffer, &cap, &len,
+					       g->prefixes))
+				goto err;
 			APPEND(")");
 			APPEND("[ 	]+");
 			log_debug(">>> %s %s prefix regexp=%s\n", domain->name,
@@ -1257,11 +1293,9 @@ static int build_regexps(domain_t *domain)
 		if (g->suffixes) {
 			APPEND("[ 	]+");
 			APPEND("(?:");
-			for (a = g->suffixes; a; a = a->next) {
-				APPEND_LIT(a->text);
-				if (a->next)
-					APPEND("|");
-			}
+			if (buf_append_affixes(&buffer, &cap, &len,
+					       g->suffixes))
+				goto err;
 			APPEND(")");
 			log_debug(">>> %s %s suffix regexp=%s\n", domain->name,
 				  g->name, buffer);

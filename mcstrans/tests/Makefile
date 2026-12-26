@@ -22,6 +22,7 @@ test: test-color-range-error test-include test-read-back test-client-table test-
 	./test-send-response
 	./test-exit-status
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-s0-modifiers
+	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-affix-order
 
 test-color-range-error: test_color_range_error.c ../src/mcscolor.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(COLOR_WRAPS)) -lselinux
@@ -35,6 +36,11 @@ test-read-back: test_read_back.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOL
 SUFFIX_REGEXP_WRAPS = is_selinux_mls_enabled selinux_translations_path pcre2_compile_8 pcre2_match_8
 test-suffix-regexp: test_suffix_regexp.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOLA)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(PCRE_CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SUFFIX_REGEXP_WRAPS)) -lselinux $(PCRE_LDLIBS) $(LDLIBS_LIBSEPOLA)
+
+# reads affix_order.conf of this directory
+test: test-affix-order
+test-affix-order: test_affix_order.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOLA)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(PCRE_CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(S0_MODIFIERS_WRAPS)) -lselinux $(PCRE_LDLIBS) $(LDLIBS_LIBSEPOLA)
 
 S0_MODIFIERS_WRAPS = is_selinux_mls_enabled selinux_translations_path
 test: test-s0-modifiers
@@ -58,3 +64,4 @@ clean:
 	rm -f test-color-range-error test-include test-read-back test-client-table test-suffix-regexp test-send-response
 	rm -f test-exit-status
 	rm -f test-s0-modifiers
+	rm -f test-affix-order
