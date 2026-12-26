@@ -32,6 +32,22 @@
         %append_output(SWIG_FromCharPtr(*$1));
 }
 
+/* semanage_node_get_addr_bytes() and semanage_node_get_mask_bytes() hand back
+   a raw address (no terminating NUL) and its length: use that length */
+%typemap(in, numinputs=0) (char **addr, size_t *addr_sz)
+        (char *temp_addr=NULL, size_t temp_sz=0) {
+        $1 = &temp_addr;
+        $2 = &temp_sz;
+}
+
+%typemap(argout) (char **addr, size_t *addr_sz) {
+        %append_output(SWIG_FromCharPtrAndSize(*$1, *$2));
+        %append_output(SIZET2NUM(*$2));
+        free(*$1);
+}
+
+%apply (char **addr, size_t *addr_sz) { (char **mask, size_t *mask_sz) };
+
 %typemap(in, numinputs=0) char ***(char **temp=NULL) {
         $1 = &temp;
 }

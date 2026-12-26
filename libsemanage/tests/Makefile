@@ -267,6 +267,11 @@ test-python-module-strings:
 test-python-compare:
 	$(PYTHON) regression/test_compare.py
 
+# Needs the same, and the Ruby development headers when a ruby is present.
+.PHONY: test-swig-node-bytes
+test-swig-node-bytes:
+	$(PYTHON) regression/test_node_bytes.py
+
 test: test-parse-optional-str
 test-parse-optional-str: regression/test_parse_optional_str.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
