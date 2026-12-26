@@ -319,6 +319,15 @@ class PolicyGenerator:
             if self.xperms and av.xperms:
                 self.__add_ext_av_rules(av, xperm_ops, comment)
 
+        # An interface call allows every extended permission of the
+        # access that it replaced, so the extended permission rules
+        # are needed for the access that matched an interface as well.
+        if self.xperms and raw_allow is not av_set:
+            raw = set(id(av) for av in raw_allow)
+            for av in av_set:
+                if av.xperms and id(av) not in raw:
+                    self.__add_ext_av_rules(av)
+
     def add_role_types(self, role_type_set):
         for role_type in role_type_set:
             self.module.children.append(role_type)

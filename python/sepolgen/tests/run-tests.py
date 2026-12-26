@@ -12,6 +12,7 @@ from test_refpolicy import *
 from test_refparser import *
 from test_policygen import *
 from test_policygen_hint import *
+from test_policygen_xperms import *
 from test_matching import *
 from test_interfaces import *
 from test_attributes import *
