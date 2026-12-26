@@ -13,11 +13,12 @@ ifeq ($(LIBSEPOLA),)
 endif
 
 .PHONY: test clean
-test: test-color-range-error test-include test-read-back test-client-table
+test: test-color-range-error test-include test-read-back test-client-table test-suffix-regexp
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-color-range-error
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-include
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-read-back
 	./test-client-table
+	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-suffix-regexp
 
 test-color-range-error: test_color_range_error.c ../src/mcscolor.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(COLOR_WRAPS)) -lselinux
@@ -28,9 +29,13 @@ test-include: test_include.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOLA)
 test-read-back: test_read_back.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOLA)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(PCRE_CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=is_selinux_mls_enabled -lselinux $(PCRE_LDLIBS) $(LDLIBS_LIBSEPOLA)
 
+SUFFIX_REGEXP_WRAPS = is_selinux_mls_enabled selinux_translations_path pcre2_compile_8 pcre2_match_8
+test-suffix-regexp: test_suffix_regexp.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOLA)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(PCRE_CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SUFFIX_REGEXP_WRAPS)) -lselinux $(PCRE_LDLIBS) $(LDLIBS_LIBSEPOLA)
+
 # mcstransd.c is compiled as a part of test_client_table.c
 test-client-table: test_client_table.c ../src/mcstransd.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< -lcap
 
 clean:
-	rm -f test-color-range-error test-include test-read-back test-client-table
+	rm -f test-color-range-error test-include test-read-back test-client-table test-suffix-regexp

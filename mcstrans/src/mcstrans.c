@@ -1239,8 +1239,15 @@ static int build_regexps(domain_t *domain)
 		}
 
 		APPEND(")+");
+		/*
+		 * The run of words has to end at the suffix.  If it does
+		 * not, (*SKIP) makes the search resume behind the run
+		 * instead of backtracking into it and starting again from
+		 * each offset inside it, which is quadratic in the length
+		 * of the text a client sends.
+		 */
 		if (g->suffixes)
-			APPEND("$");
+			APPEND("(?:$|(*SKIP)(*FAIL))");
 
 		log_debug(">>> %s %s modifier regexp=%s\n", domain->name,
 			  g->name, buffer);
