@@ -88,7 +88,7 @@ int main(int argc, char **argv)
 					optarg, strerror(errno));
 				break;
 			}
-			add_exclude(optarg);
+			exclude_directory("restorecon_xattr", optarg);
 			break;
 		case 'f':
 			fc_file = optarg;

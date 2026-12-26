@@ -96,6 +96,12 @@ directory digest entries, and is shown for reference only).
 .I directory
 .br
 directory to exclude (repeat option for more than one directory).
+If the name leads through symbolic links, the directory that it leads to is
+excluded, under the rules that
+.BR setfiles (8)
+has for its
+.B \-e
+option.
 .TP
 .B \-f
 .I specfile
