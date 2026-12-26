@@ -1075,8 +1075,7 @@ static int write_category_rules_to_cil(FILE *out, struct policydb *pdb)
 		sepol_printf(out, "(category %s)\n", name);
 	}
 
-	/* categoryorder */
-	sepol_printf(out, "(categoryorder (");
+	/* categoryorder: CIL does not take an order of no categories */
 	prev = NULL;
 	for (i = 0; i < pdb->p_cats.nprim; i++) {
 		name = pdb->p_cat_val_to_name[i];
@@ -1084,13 +1083,14 @@ static int write_category_rules_to_cil(FILE *out, struct policydb *pdb)
 			continue;
 		if (prev) {
 			sepol_printf(out, "%s ", prev);
+		} else {
+			sepol_printf(out, "(categoryorder (");
 		}
 		prev = name;
 	}
 	if (prev) {
-		sepol_printf(out, "%s", prev);
+		sepol_printf(out, "%s))\n", prev);
 	}
-	sepol_printf(out, "))\n");
 
 	rc = hashtab_map(pdb->p_cats.table, map_count_category_aliases, &num);
 	if (rc != 0) {
