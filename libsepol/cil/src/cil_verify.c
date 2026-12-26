@@ -1222,6 +1222,39 @@ static int __cil_verify_context(struct cil_db *db, struct cil_context *ctx)
 		}
 	}
 
+	/*
+	 * The categories have to be within the user's range as well: the low
+	 * level needs every category of the user's low level and the high
+	 * level may only have categories of the user's high level. As in
+	 * mls_context_isvalid(), this does not apply to object_r.
+	 */
+	if (role->datum.fqn != CIL_KEY_OBJECT_R && user_low->cats != NULL) {
+		cil_list_for_each(curr, user_low->cats->datum_expr) {
+			if (ctx_low->cats == NULL ||
+			    !__cil_is_cat_in_cats(curr->data, ctx_low->cats)) {
+				cil_log(CIL_ERR,
+					"Range %s is invalid for user %s\n",
+					range_name, ctx->user_str);
+				rc = SEPOL_ERR;
+				goto exit;
+			}
+		}
+	}
+
+	if (role->datum.fqn != CIL_KEY_OBJECT_R && ctx_high->cats != NULL) {
+		cil_list_for_each(curr, ctx_high->cats->datum_expr) {
+			if (user_high->cats == NULL ||
+			    !__cil_is_cat_in_cats(curr->data,
+						  user_high->cats)) {
+				cil_log(CIL_ERR,
+					"Range %s is invalid for user %s\n",
+					range_name, ctx->user_str);
+				rc = SEPOL_ERR;
+				goto exit;
+			}
+		}
+	}
+
 	return SEPOL_OK;
 exit:
 	cil_log(CIL_ERR, "Invalid context\n");
