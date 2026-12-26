@@ -164,12 +164,12 @@ static void extended_permissions_violated(avtab_extended_perms_t *result,
 	}
 }
 
-static bool match_node_key(const struct avtab_node *node,
-			   const avtab_key_t *key)
+static bool match_node_key(const struct avtab_node *node, uint16_t tclass,
+			   const ebitmap_t *sattr, const ebitmap_t *tattr)
 {
-	return node->key.source_type == key->source_type &&
-	       node->key.target_type == key->target_type &&
-	       node->key.target_class == key->target_class;
+	return node->key.target_class == tclass &&
+	       ebitmap_get_bit(sattr, node->key.source_type - 1) &&
+	       ebitmap_get_bit(tattr, node->key.target_type - 1);
 }
 
 /* Same scenarios of interest as check_assertion_extended_permissions */
@@ -235,147 +235,128 @@ static int report_assertion_extended_permissions(
 					errors++;
 				}
 			}
+		}
+	}
 
-			for (const cond_list_t *cl = p->cond_list; cl;
-			     cl = cl->next) {
-				bool found_true_base = false,
-				     found_true_xperm = false;
-				bool found_false_base = false,
-				     found_false_xperm = false;
+	/* one conditional may spread its rules over several attribute pairs */
+	for (const cond_list_t *cl = p->cond_list; cl; cl = cl->next) {
+		bool found_true_base = false, found_true_xperm = false;
+		bool found_false_base = false, found_false_xperm = false;
 
-				for (const cond_av_list_t *cal = cl->true_list;
-				     cal; cal = cal->next) {
-					node = cal->node; /* node->next is not from the same condition */
-					if (!node)
-						continue;
+		for (const cond_av_list_t *cal = cl->true_list; cal;
+		     cal = cal->next) {
+			node = cal->node; /* node->next is not from the same condition */
+			if (!node)
+				continue;
 
-					if (!match_node_key(node, &tmp_key))
-						continue;
+			if (!match_node_key(node, k->target_class, sattr,
+					    tattr))
+				continue;
 
-					if (match_any_class_permissions(
-						    narule->perms,
-						    node->key.target_class,
-						    node->datum.data)) {
-						found_true_base = true;
-						continue;
-					}
+			if (match_any_class_permissions(narule->perms,
+							node->key.target_class,
+							node->datum.data)) {
+				found_true_base = true;
+				continue;
+			}
 
-					if (!(node->key.specified &
-					      AVTAB_XPERMS_ALLOWED))
-						continue;
+			if (!(node->key.specified & AVTAB_XPERMS_ALLOWED))
+				continue;
 
-					xperms = node->datum.xperms;
-					if ((xperms->specified !=
-					     AVTAB_XPERMS_IOCTLFUNCTION) &&
-					    (xperms->specified !=
-					     AVTAB_XPERMS_IOCTLDRIVER) &&
-					    (xperms->specified !=
-					     AVTAB_XPERMS_NLMSG))
-						continue;
-					found_true_xperm = true;
-					/* failure on the extended permission check_extended_permissions */
-					if (check_extended_permissions(
-						    narule->xperms, xperms)) {
-						char *permstring;
+			xperms = node->datum.xperms;
+			if ((xperms->specified != AVTAB_XPERMS_IOCTLFUNCTION) &&
+			    (xperms->specified != AVTAB_XPERMS_IOCTLDRIVER) &&
+			    (xperms->specified != AVTAB_XPERMS_NLMSG))
+				continue;
+			found_true_xperm = true;
+			/* failure on the extended permission check_extended_permissions */
+			if (check_extended_permissions(narule->xperms,
+						       xperms)) {
+				char *permstring;
 
-						extended_permissions_violated(
-							&error, narule->xperms,
-							xperms);
-						permstring =
-							sepol_extended_perms_to_string(
-								&error);
+				extended_permissions_violated(
+					&error, narule->xperms, xperms);
+				permstring =
+					sepol_extended_perms_to_string(&error);
 
-						ERR(handle,
-						    "neverallowxperm on line %lu of %s (or line %lu of %s) violated by\n"
-						    "  allowxperm %s %s:%s %s;",
-						    narule->source_line,
-						    narule->source_filename,
-						    narule->line,
-						    policy_name(p),
-						    p->p_type_val_to_name[i],
-						    p->p_type_val_to_name[j],
-						    p->p_class_val_to_name
-							    [curperm->tclass -
-							     1],
-						    permstring ?:
-							    "<format-failure>");
+				ERR(handle,
+				    "neverallowxperm on line %lu of %s (or line %lu of %s) violated by\n"
+				    "  allowxperm %s %s:%s %s;",
+				    narule->source_line,
+				    narule->source_filename, narule->line,
+				    policy_name(p),
+				    p->p_type_val_to_name[node->key.source_type -
+							  1],
+				    p->p_type_val_to_name[node->key.target_type -
+							  1],
+				    p->p_class_val_to_name[curperm->tclass - 1],
+				    permstring ?: "<format-failure>");
 
-						free(permstring);
-						errors++;
-					}
-				}
-
-				for (const cond_av_list_t *cal = cl->false_list;
-				     cal; cal = cal->next) {
-					node = cal->node; /* node->next is not from the same condition */
-					if (!node)
-						continue;
-
-					if (!match_node_key(node, &tmp_key))
-						continue;
-
-					if (match_any_class_permissions(
-						    narule->perms,
-						    node->key.target_class,
-						    node->datum.data)) {
-						found_false_base = true;
-						continue;
-					}
-
-					if (!(node->key.specified &
-					      AVTAB_XPERMS_ALLOWED))
-						continue;
-
-					xperms = node->datum.xperms;
-					if ((xperms->specified !=
-					     AVTAB_XPERMS_IOCTLFUNCTION) &&
-					    (xperms->specified !=
-					     AVTAB_XPERMS_IOCTLDRIVER) &&
-					    (xperms->specified !=
-					     AVTAB_XPERMS_NLMSG))
-						continue;
-					found_false_xperm = true;
-					/* failure on the extended permission check_extended_permissions */
-					if (check_extended_permissions(
-						    narule->xperms, xperms)) {
-						char *permstring;
-
-						extended_permissions_violated(
-							&error, narule->xperms,
-							xperms);
-						permstring =
-							sepol_extended_perms_to_string(
-								&error);
-
-						ERR(handle,
-						    "neverallowxperm on line %lu of %s (or line %lu of %s) violated by\n"
-						    "  allowxperm %s %s:%s %s;",
-						    narule->source_line,
-						    narule->source_filename,
-						    narule->line,
-						    policy_name(p),
-						    p->p_type_val_to_name[i],
-						    p->p_type_val_to_name[j],
-						    p->p_class_val_to_name
-							    [curperm->tclass -
-							     1],
-						    permstring ?:
-							    "<format-failure>");
-
-						free(permstring);
-						errors++;
-					}
-				}
-
-				if (found_true_xperm && found_false_xperm)
-					found_xperm = true;
-				else if (conditional && ((found_true_base &&
-							  !found_true_xperm) ||
-							 (found_false_base &&
-							  !found_false_xperm)))
-					found_cond_conflict = true;
+				free(permstring);
+				errors++;
 			}
 		}
+
+		for (const cond_av_list_t *cal = cl->false_list; cal;
+		     cal = cal->next) {
+			node = cal->node; /* node->next is not from the same condition */
+			if (!node)
+				continue;
+
+			if (!match_node_key(node, k->target_class, sattr,
+					    tattr))
+				continue;
+
+			if (match_any_class_permissions(narule->perms,
+							node->key.target_class,
+							node->datum.data)) {
+				found_false_base = true;
+				continue;
+			}
+
+			if (!(node->key.specified & AVTAB_XPERMS_ALLOWED))
+				continue;
+
+			xperms = node->datum.xperms;
+			if ((xperms->specified != AVTAB_XPERMS_IOCTLFUNCTION) &&
+			    (xperms->specified != AVTAB_XPERMS_IOCTLDRIVER) &&
+			    (xperms->specified != AVTAB_XPERMS_NLMSG))
+				continue;
+			found_false_xperm = true;
+			/* failure on the extended permission check_extended_permissions */
+			if (check_extended_permissions(narule->xperms,
+						       xperms)) {
+				char *permstring;
+
+				extended_permissions_violated(
+					&error, narule->xperms, xperms);
+				permstring =
+					sepol_extended_perms_to_string(&error);
+
+				ERR(handle,
+				    "neverallowxperm on line %lu of %s (or line %lu of %s) violated by\n"
+				    "  allowxperm %s %s:%s %s;",
+				    narule->source_line,
+				    narule->source_filename, narule->line,
+				    policy_name(p),
+				    p->p_type_val_to_name[node->key.source_type -
+							  1],
+				    p->p_type_val_to_name[node->key.target_type -
+							  1],
+				    p->p_class_val_to_name[curperm->tclass - 1],
+				    permstring ?: "<format-failure>");
+
+				free(permstring);
+				errors++;
+			}
+		}
+
+		if (found_true_xperm && found_false_xperm)
+			found_xperm = true;
+		else if (conditional &&
+			 ((found_true_base && !found_true_xperm) ||
+			  (found_false_base && !found_false_xperm)))
+			found_cond_conflict = true;
 	}
 
 	if ((!found_xperm && !conditional) || found_cond_conflict) {
@@ -577,99 +558,86 @@ static bool check_assertion_extended_permissions_avtab(
 					    neverallow_xperms, xperms))
 					return true;
 			}
-
-			for (const cond_list_t *cl = p->cond_list; cl;
-			     cl = cl->next) {
-				bool found_true_base = false,
-				     found_true_xperm = false;
-				bool found_false_base = false,
-				     found_false_xperm = false;
-
-				for (const cond_av_list_t *cal = cl->true_list;
-				     cal; cal = cal->next) {
-					node = cal->node; /* node->next is not from the same condition */
-					if (!node)
-						continue;
-
-					if (!match_node_key(node, &tmp_key))
-						continue;
-
-					if ((node->key.specified &
-					     AVTAB_ALLOWED) &&
-					    match_any_class_permissions(
-						    narule->perms,
-						    node->key.target_class,
-						    node->datum.data)) {
-						found_true_base = true;
-						continue;
-					}
-
-					if (!(node->key.specified &
-					      AVTAB_XPERMS_ALLOWED))
-						continue;
-
-					xperms = node->datum.xperms;
-
-					if ((xperms->specified !=
-					     AVTAB_XPERMS_IOCTLFUNCTION) &&
-					    (xperms->specified !=
-					     AVTAB_XPERMS_IOCTLDRIVER) &&
-					    (xperms->specified !=
-					     AVTAB_XPERMS_NLMSG))
-						continue;
-					found_true_xperm = true;
-					if (check_extended_permissions(
-						    neverallow_xperms, xperms))
-						return true;
-				}
-
-				for (const cond_av_list_t *cal = cl->false_list;
-				     cal; cal = cal->next) {
-					node = cal->node; /* node->next is not from the same condition */
-					if (!node)
-						continue;
-
-					if (!match_node_key(node, &tmp_key))
-						continue;
-
-					if ((node->key.specified &
-					     AVTAB_ALLOWED) &&
-					    match_any_class_permissions(
-						    narule->perms,
-						    node->key.target_class,
-						    node->datum.data)) {
-						found_false_base = true;
-						continue;
-					}
-
-					if (!(node->key.specified &
-					      AVTAB_XPERMS_ALLOWED))
-						continue;
-
-					xperms = node->datum.xperms;
-
-					if ((xperms->specified !=
-					     AVTAB_XPERMS_IOCTLFUNCTION) &&
-					    (xperms->specified !=
-					     AVTAB_XPERMS_IOCTLDRIVER) &&
-					    (xperms->specified !=
-					     AVTAB_XPERMS_NLMSG))
-						continue;
-					found_false_xperm = true;
-					if (check_extended_permissions(
-						    neverallow_xperms, xperms))
-						return true;
-				}
-
-				if (found_true_xperm && found_false_xperm)
-					found_xperm = true;
-				else if (conditional && ((found_true_base &&
-							  !found_true_xperm) ||
-							 (found_false_base &&
-							  !found_false_xperm)))
-					found_cond_conflict = true;
-			}
 		}
+	}
+
+	/* one conditional may spread its rules over several attribute pairs */
+	for (const cond_list_t *cl = p->cond_list; cl; cl = cl->next) {
+		bool found_true_base = false, found_true_xperm = false;
+		bool found_false_base = false, found_false_xperm = false;
+
+		for (const cond_av_list_t *cal = cl->true_list; cal;
+		     cal = cal->next) {
+			node = cal->node; /* node->next is not from the same condition */
+			if (!node)
+				continue;
+
+			if (!match_node_key(node, k->target_class, sattr,
+					    tattr))
+				continue;
+
+			if ((node->key.specified & AVTAB_ALLOWED) &&
+			    match_any_class_permissions(narule->perms,
+							node->key.target_class,
+							node->datum.data)) {
+				found_true_base = true;
+				continue;
+			}
+
+			if (!(node->key.specified & AVTAB_XPERMS_ALLOWED))
+				continue;
+
+			xperms = node->datum.xperms;
+
+			if ((xperms->specified != AVTAB_XPERMS_IOCTLFUNCTION) &&
+			    (xperms->specified != AVTAB_XPERMS_IOCTLDRIVER) &&
+			    (xperms->specified != AVTAB_XPERMS_NLMSG))
+				continue;
+			found_true_xperm = true;
+			if (check_extended_permissions(neverallow_xperms,
+						       xperms))
+				return true;
+		}
+
+		for (const cond_av_list_t *cal = cl->false_list; cal;
+		     cal = cal->next) {
+			node = cal->node; /* node->next is not from the same condition */
+			if (!node)
+				continue;
+
+			if (!match_node_key(node, k->target_class, sattr,
+					    tattr))
+				continue;
+
+			if ((node->key.specified & AVTAB_ALLOWED) &&
+			    match_any_class_permissions(narule->perms,
+							node->key.target_class,
+							node->datum.data)) {
+				found_false_base = true;
+				continue;
+			}
+
+			if (!(node->key.specified & AVTAB_XPERMS_ALLOWED))
+				continue;
+
+			xperms = node->datum.xperms;
+
+			if ((xperms->specified != AVTAB_XPERMS_IOCTLFUNCTION) &&
+			    (xperms->specified != AVTAB_XPERMS_IOCTLDRIVER) &&
+			    (xperms->specified != AVTAB_XPERMS_NLMSG))
+				continue;
+			found_false_xperm = true;
+			if (check_extended_permissions(neverallow_xperms,
+						       xperms))
+				return true;
+		}
+
+		if (found_true_xperm && found_false_xperm)
+			found_xperm = true;
+		else if (conditional &&
+			 ((found_true_base && !found_true_xperm) ||
+			  (found_false_base && !found_false_xperm)))
+			found_cond_conflict = true;
 	}
 
 	return (!conditional && !found_xperm) || found_cond_conflict;

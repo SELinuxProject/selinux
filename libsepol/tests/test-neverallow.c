@@ -4,6 +4,7 @@
 
 #include "helpers.h"
 #include "test-common.h"
+#include "test-neverallow-cond-attr.h"
 
 #include <sepol/debug.h>
 #include <sepol/policydb/link.h>
@@ -495,6 +496,12 @@ int neverallow_add_tests(CU_pSuite suite)
 
 	if (NULL ==
 	    CU_add_test(suite, "neverallow_cond", test_neverallow_cond)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+
+	if (NULL == CU_add_test(suite, "neverallow_cond_attr",
+				test_neverallow_cond_attr)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}
