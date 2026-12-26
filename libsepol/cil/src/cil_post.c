@@ -757,10 +757,24 @@ static int cil_post_devicetreecon_context_compare(const void *a, const void *b)
 			       b_devicetreecon->context);
 }
 
+/*
+ * A filesystem can only have one labeling behavior, so fsuse rules are
+ * checked for conflicts by filesystem name alone.
+ */
+static int cil_post_fsuse_name_compare(const void *a, const void *b)
+{
+	struct cil_fsuse *a_fsuse = *(struct cil_fsuse **)a;
+	struct cil_fsuse *b_fsuse = *(struct cil_fsuse **)b;
+	return strcmp(a_fsuse->fs_str, b_fsuse->fs_str);
+}
+
 static int cil_post_fsuse_context_compare(const void *a, const void *b)
 {
 	struct cil_fsuse *a_fsuse = *(struct cil_fsuse **)a;
 	struct cil_fsuse *b_fsuse = *(struct cil_fsuse **)b;
+	if (a_fsuse->type != b_fsuse->type) {
+		return 1;
+	}
 	return context_compare(a_fsuse->context, b_fsuse->context);
 }
 
@@ -2860,12 +2874,18 @@ static int cil_post_db(struct cil_db *db)
 		goto exit;
 	}
 
-	rc = __cil_post_process_context_rules(db->fsuse, cil_post_fsuse_compare,
+	rc = __cil_post_process_context_rules(db->fsuse,
+					      cil_post_fsuse_name_compare,
 					      cil_post_fsuse_context_compare,
 					      db, CIL_FSUSE, CIL_KEY_FSUSE);
 	if (rc != SEPOL_OK) {
 		cil_log(CIL_ERR, "Problems processing fsuse rules\n");
 		goto exit;
+	}
+	/* Conflicts are found by name, but the rules are ordered by behavior */
+	if (db->fsuse->count > 1) {
+		qsort(db->fsuse->array, db->fsuse->count,
+		      sizeof(*db->fsuse->array), cil_post_fsuse_compare);
 	}
 
 	rc = __cil_post_process_context_rules(db->filecon,

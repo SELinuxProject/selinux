@@ -24,6 +24,7 @@
 #include "test-linker.h"
 #include "test-linker-bounds.h"
 #include "test-filename-trans.h"
+#include "test-cil-fsuse.h"
 #include "test-expander.h"
 #include "test-expander-xperms.h"
 #include "test-deps.h"
@@ -99,6 +100,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(linker);
 	DECLARE_SUITE(linker_bounds);
 	DECLARE_SUITE(filename_trans);
+	DECLARE_SUITE(cil_fsuse);
 	DECLARE_SUITE(expander);
 	DECLARE_SUITE(expander_xperms);
 	DECLARE_SUITE(deps);
