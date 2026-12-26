@@ -74,6 +74,9 @@ context_t context_new(const char *str)
 			goto err;
 		tok = *p ? p + 1 : p;
 	}
+	/* Nothing follows the second colon, e.g. user:role: has no type */
+	if (i < 3)
+		goto err;
 	return result;
 err:
 	if (errno == 0)
