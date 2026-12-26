@@ -186,7 +186,13 @@ status lock held and must not call
 .BR selinux_status_updated (3),
 .BR selinux_status_getenforce (3)
 or
-.BR selinux_status_policyload (3).
+.BR selinux_status_policyload (3),
+nor the userspace AVC functions that check for status updates themselves:
+.BR avc_has_perm (3),
+.BR avc_has_perm_noaudit (3),
+.BR avc_compute_create (3)
+and
+.BR avc_compute_member (3).
 
 .SH "AUTHOR"
 Eamon Walsh <ewalsh@tycho.nsa.gov>

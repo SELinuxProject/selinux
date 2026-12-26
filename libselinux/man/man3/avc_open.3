@@ -66,12 +66,14 @@ calls
 .BR selinux_status_open (3)
 to initialize the selinux status state.
 
-.BR avc_has_perm (3)
+.BR avc_has_perm (3),
+.BR avc_compute_create (3),
+.BR avc_compute_member (3)
 and
 .BR selinux_check_access (3)
-both check for status updates through calls to
+check for status updates through calls to
 .BR selinux_status_updated (3)
-at the start of each permission query and take the appropriate action.
+at the start of each query and take the appropriate action.
 
 Two status types are currently implemented.
 .B setenforce
