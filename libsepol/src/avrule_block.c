@@ -26,6 +26,7 @@
 
 #include <assert.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* It is anticipated that there be less declarations within an avrule
  * block than the global policy.  Thus the symbol table sizes are
@@ -189,12 +190,25 @@ int is_id_enabled(const char *id, const policydb_t *p, int symbol_table)
 				return 1;
 		}
 	} else if (symbol_table == SYM_ROLES || symbol_table == SYM_USERS) {
+		const symtab_datum_t *datum =
+			hashtab_search(p->symtab[symbol_table].table, id);
 		uint32_t i;
+
+		if (!datum)
+			return 0;
+		/* roles_init() declares object_r without recording it in the
+		 * declared bitmap of any block. */
+		if (symbol_table == SYM_ROLES && strcmp(id, OBJECT_R) == 0)
+			return 1;
+		/* Roles and users can be declared more than once, and the
+		 * scope list can also contain requirements. Only an enabled
+		 * declaration can make the role or user available. */
 		for (i = 0; i < len; i++) {
 			decl = p->decl_val_to_struct[scope->decl_ids[i] - 1];
-			if (decl != NULL && decl->enabled) {
+			if (decl && decl->enabled &&
+			    ebitmap_get_bit(&decl->declared.scope[symbol_table],
+					    datum->value - 1))
 				return 1;
-			}
 		}
 	} else {
 		decl = p->decl_val_to_struct[scope->decl_ids[len - 1] - 1];
