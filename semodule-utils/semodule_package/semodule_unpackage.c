@@ -96,7 +96,7 @@ int main(int argc, char **argv)
 	out = NULL;
 
 	len = sepol_module_package_get_file_contexts_len(pkg);
-	if (fcfile && len) {
+	if (fcfile) {
 		fp = fopen(fcfile, "w");
 		if (!fp) {
 			fprintf(stderr, "%s:  Could not open file %s:  %s\n",
@@ -104,7 +104,7 @@ int main(int argc, char **argv)
 			goto failure;
 		}
 		fcdata = sepol_module_package_get_file_contexts(pkg);
-		if (fwrite(fcdata, 1, len, fp) != len) {
+		if (len && fwrite(fcdata, 1, len, fp) != len) {
 			fprintf(stderr, "%s:  Could not write file %s:  %s\n",
 				argv[0], fcfile, strerror(errno));
 			goto failure;
