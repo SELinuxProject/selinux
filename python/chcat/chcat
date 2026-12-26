@@ -128,6 +128,7 @@ def chcat_add(orig, newcat, objects, login_ind):
         clist = translate(con)
         if sensitivity != clist[0]:
             print(_("Can not modify sensitivity levels using '+' on %s") % f)
+            continue
 
         # newcat[1:] are all the categories that the name stands for
         cats = clist[1:]
