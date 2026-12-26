@@ -33,4 +33,5 @@ test-genhomedircon-default-root
 /test-genhomedircon-context
 /test-copy-file-tmp
 /test-hll-filter
+test-active-modules-error
 test-genhomedircon-conflict

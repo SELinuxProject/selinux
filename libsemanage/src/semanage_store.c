@@ -1515,6 +1515,8 @@ cleanup:
 			semanage_module_info_destroy(sh, &(*modinfo)[i]);
 		}
 		free(*modinfo);
+		*modinfo = NULL;
+		*num_modules = 0;
 	}
 
 	return status;
