@@ -80,6 +80,7 @@
 #include "test-cil-ocon-range.h"
 #include "test-write.h"
 #include "test-cil-emptyname.h"
+#include "test-cil-neverallowx.h"
 
 #include <CUnit/Basic.h>
 #include <CUnit/Console.h>
@@ -184,6 +185,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_ocon_range);
 	DECLARE_SUITE(write);
 	DECLARE_SUITE(cil_emptyname);
+	DECLARE_SUITE(cil_neverallowx);
 
 	if (verbose)
 		CU_basic_set_mode(CU_BRM_VERBOSE);

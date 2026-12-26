@@ -5419,12 +5419,13 @@ __cil_permx_to_sepol_class_perms(policydb_t *pdb, struct cil_permissionx *permx,
 	struct cil_list_item *c;
 	class_datum_t *sepol_obj = NULL;
 	class_perm_node_t *cpn;
-	uint32_t data = 0;
 	char *perm_str = NULL;
 
 	class_list = cil_expand_class(permx->obj);
 
 	cil_list_for_each(c, class_list) {
+		uint32_t data = 0;
+
 		rc = __cil_get_sepol_class_datum(pdb, DATUM(c->data),
 						 &sepol_obj);
 		if (rc != SEPOL_OK) {
