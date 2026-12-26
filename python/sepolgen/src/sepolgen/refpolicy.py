@@ -208,8 +208,14 @@ def walktree(node, depthfirst=True, showdepth=False, type=None):
             items = []
             i = len(cur.children) - 1
             while i >= 0:
-                if type is None or isinstance(cur.children[i], type):
-                    items.append((cur.children[i], depth + 1))
+                child = cur.children[i]
+                # The children of conditional blocks (optional_policy,
+                # tunable_policy, ifdef, ...) are stored together with
+                # the branch that they are in: (branch, child).
+                if isinstance(child, tuple):
+                    child = child[1]
+                if type is None or isinstance(child, type):
+                    items.append((child, depth + 1))
                 i -= 1
 
             stack.extend(items)

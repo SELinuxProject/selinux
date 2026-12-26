@@ -325,10 +325,12 @@ def p_statements(p):
                   | statements statement
                   | empty
     '''
-    if len(p) == 2 and p[1]:
-        m.children.append(p[1])
-    elif len(p) > 2 and p[2]:
-        m.children.append(p[2])
+    # policy is already a list of statements (or None)
+    s = p[len(p) - 1]
+    if isinstance(s, list):
+        m.children.extend(s)
+    elif s:
+        m.children.append(s)
 
 def p_statement(p):
     '''statement : interface
@@ -454,10 +456,28 @@ def p_ifelse(p):
     collect(p[6], x, val=False)
     p[0] = [x]
 
+# Any statement is allowed in an ifdef, but unlike the top-level statements
+# these are not added to the module: they are returned for the ifdef.
+def p_ifdef_stmts(p):
+    '''ifdef_stmts : statement
+                   | ifdef_stmts statement
+                   | empty
+    '''
+    if len(p) == 2:
+        p[0] = []
+    else:
+        p[0] = p[1]
+    # policy is already a list of statements (or None)
+    s = p[len(p) - 1]
+    if isinstance(s, list):
+        p[0].extend(s)
+    elif s:
+        p[0].append(s)
+
 def p_ifdef(p):
-    '''ifdef : IFDEF OPAREN TICK IDENTIFIER SQUOTE COMMA TICK statements SQUOTE CPAREN optional_semi
-             | IFNDEF OPAREN TICK IDENTIFIER SQUOTE COMMA TICK statements SQUOTE CPAREN optional_semi
-             | IFDEF OPAREN TICK IDENTIFIER SQUOTE COMMA TICK statements SQUOTE COMMA TICK statements SQUOTE CPAREN optional_semi
+    '''ifdef : IFDEF OPAREN TICK IDENTIFIER SQUOTE COMMA TICK ifdef_stmts SQUOTE CPAREN optional_semi
+             | IFNDEF OPAREN TICK IDENTIFIER SQUOTE COMMA TICK ifdef_stmts SQUOTE CPAREN optional_semi
+             | IFDEF OPAREN TICK IDENTIFIER SQUOTE COMMA TICK ifdef_stmts SQUOTE COMMA TICK ifdef_stmts SQUOTE CPAREN optional_semi
     '''
     x = refpolicy.IfDef(p[4])
     if p[1] == 'ifdef':
