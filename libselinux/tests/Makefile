@@ -92,11 +92,13 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-config-mode
 	./test-label-init-failure
 	./test-context-new
+	./test-boolean-sub
 
 clean:
 	rm -f test-config-mode
 	rm -f test-label-init-failure
 	rm -f test-context-new
+	rm -f test-boolean-sub
 	rm -f test-netlink-overrun
 	rm -f test-substitution-oom
 	rm -f test-selinuxmnt-oom
@@ -327,6 +329,10 @@ test-label-init-failure: test_label_init_failure.c android-label.o android-backe
 test: test-context-new
 test-context-new: test_context_new.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ERROR_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-boolean-sub
+test-boolean-sub: test_boolean_sub.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-config-mode
 test-config-mode: test_config_mode.c ../src/selinux_config.c ../src/libselinux.a

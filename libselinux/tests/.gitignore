@@ -61,3 +61,4 @@ test-restorecon-digest
 /test-config-mode
 /test-label-init-failure
 /test-context-new
+/test-boolean-sub

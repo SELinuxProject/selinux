@@ -121,7 +121,8 @@ char *selinux_boolean_sub(const char *name)
 		ptr = src;
 		while (*ptr && !isspace((unsigned char)*ptr))
 			ptr++;
-		*ptr++ = '\0';
+		if (*ptr)
+			*ptr++ = '\0';
 		if (strcmp(src, name) != 0)
 			continue;
 
