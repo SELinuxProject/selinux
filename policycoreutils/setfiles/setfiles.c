@@ -570,7 +570,7 @@ int main(int argc, char **argv)
 	}
 
 	if (r_opts.mass_relabel && !r_opts.nochange)
-		audit_mass_relabel(errors);
+		audit_mass_relabel(errors || skipped_errors);
 
 	if (warn_no_match)
 		selabel_stats(r_opts.hnd);

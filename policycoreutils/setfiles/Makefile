@@ -42,10 +42,26 @@ XATTR_TEST_WRAPS = main is_selinux_enabled selabel_open selabel_close \
 tests/test-xattr-exclude: tests/test_xattr_exclude.c restorecon_xattr.c restore.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(XATTR_TEST_WRAPS)) $(LDLIBS)
 
+AUDIT_TEST_WRAPS = main is_selinux_enabled selabel_open selabel_close \
+	selinux_restorecon_set_sehandle selinux_restorecon_parallel \
+	selinux_restorecon_get_skipped_errors \
+	audit_open audit_close audit_log_user_message
+
+tests/test-setfiles-audit: tests/test_setfiles_audit.c setfiles.c restore.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(AUDIT_TEST_WRAPS)) $(LDLIBS)
+
 test: tests/test-restorecon-count tests/test-glob-dots tests/test-xattr-exclude
 	./tests/test-restorecon-count
 	./tests/test-glob-dots
 	./tests/test-xattr-exclude
+
+# The audit record is only sent in a build with libaudit.
+ifeq ($(AUDITH), y)
+test: test-setfiles-audit
+.PHONY: test-setfiles-audit
+test-setfiles-audit: tests/test-setfiles-audit
+	./tests/test-setfiles-audit
+endif
 
 install: all
 	[ -d $(DESTDIR)$(MANDIR)/man8 ] || mkdir -p $(DESTDIR)$(MANDIR)/man8
@@ -64,7 +80,7 @@ install: all
 	done
 
 clean:
-	rm -f setfiles restorecon restorecon_xattr *.o tests/test-restorecon-count tests/test-glob-dots tests/test-xattr-exclude
+	rm -f setfiles restorecon restorecon_xattr *.o tests/test-restorecon-count tests/test-glob-dots tests/test-xattr-exclude tests/test-setfiles-audit
 
 relabel: install
 	$(DESTDIR)$(SBINDIR)/restorecon $(DESTDIR)$(SBINDIR)/setfiles $(DESTDIR)$(SBINDIR)/restorecon_xattr
