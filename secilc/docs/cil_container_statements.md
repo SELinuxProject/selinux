@@ -288,6 +288,8 @@ Not allowed in [`macro`](cil_call_macro_statements.md#macro), [`booleanif`](cil_
 
 [`tunable`](cil_conditional_statements.md#tunable) and [`in`](cil_container_statements.md#in) statements are not allowed in [`in`](cil_container_statements.md#in) blocks.
 
+[`tunableif`](cil_conditional_statements.md#tunableif) statements in an [`in`](cil_container_statements.md#in) block are resolved when the [`in`](cil_container_statements.md#in) block is inserted into its container. Their tunables are looked up in the namespace of the container, like all the other names in an [`in`](cil_container_statements.md#in) block.
+
 **Statement definition:**
 
 ```secil

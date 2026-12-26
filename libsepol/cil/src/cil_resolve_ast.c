@@ -2712,8 +2712,13 @@ exit:
 	return rc;
 }
 
-static int cil_resolve_in_list(struct cil_list *in_list, struct cil_db *db)
+static int cil_resolve_in_tunifs(struct cil_tree_node *in_node,
+				 struct cil_args_resolve *args);
+
+static int cil_resolve_in_list(struct cil_list *in_list,
+			       struct cil_args_resolve *args)
 {
+	struct cil_db *db = args->db;
 	struct cil_list_item *curr = NULL;
 	struct cil_tree_node *node = NULL;
 	struct cil_tree_node *last_failed_node = NULL;
@@ -2741,6 +2746,14 @@ static int cil_resolve_in_list(struct cil_list *in_list, struct cil_db *db)
 				unresolved++;
 				last_failed_node = node;
 			} else {
+				/* The container is needed to resolve the names
+				 * in the tunableifs of the in-statement */
+				in->block = (struct cil_block *)block_datum;
+				rc = cil_resolve_in_tunifs(node, args);
+				if (rc != SEPOL_OK) {
+					goto exit;
+				}
+
 				rc = cil_resolve_in(node, db);
 				if (rc != SEPOL_OK) {
 					goto exit;
@@ -4466,6 +4479,14 @@ static int __cil_resolve_ast_node_helper(struct cil_tree_node *node,
 		goto exit;
 	}
 
+	if (node->flavor == CIL_IN && pass == CIL_PASS_TIF) {
+		/* The tunableifs in an in-statement are resolved in the
+		 * namespace of its container by cil_resolve_in_tunifs() */
+		*finished = CIL_TREE_SKIP_HEAD;
+		rc = SEPOL_OK;
+		goto exit;
+	}
+
 	rc = __cil_resolve_ast_node(node, args);
 	if (rc == SEPOL_ENOENT) {
 		if (optional == NULL) {
@@ -4576,6 +4597,43 @@ exit:
 	return rc;
 }
 
+/* Resolve the tunableifs in an in-statement. This is what CIL_PASS_TIF does
+ * for the rest of the AST, but here it has to wait until the container is
+ * known, so that the tunables are looked up in the namespace of the container
+ * like all the other names in the statements being inserted.
+ */
+static int cil_resolve_in_tunifs(struct cil_tree_node *in_node,
+				 struct cil_args_resolve *args)
+{
+	enum cil_pass pass = args->pass;
+	struct cil_tree_node *block = args->block;
+	struct cil_list_item *item;
+	int rc = SEPOL_ERR;
+
+	args->pass = CIL_PASS_TIF;
+	rc = cil_tree_walk(in_node, __cil_resolve_ast_node_helper,
+			   __cil_resolve_ast_first_child_helper,
+			   __cil_resolve_ast_last_child_helper, args);
+	args->pass = pass;
+	args->block = block;
+	if (rc != SEPOL_OK) {
+		return rc;
+	}
+
+	if (*(args->changed)) {
+		/* Empty the disabled optionals before they are copied. Nothing
+		 * has to be reset, because this is before CIL_PASS_CALL1. */
+		cil_list_for_each(item, args->to_destroy) {
+			cil_tree_children_destroy(item->data);
+		}
+		cil_list_destroy(&args->to_destroy, CIL_FALSE);
+		cil_list_init(&args->to_destroy, CIL_NODE);
+		*(args->changed) = CIL_FALSE;
+	}
+
+	return SEPOL_OK;
+}
+
 int cil_resolve_ast(struct cil_db *db, struct cil_tree_node *current)
 {
 	int rc = SEPOL_ERR;
@@ -4642,13 +4700,15 @@ int cil_resolve_ast(struct cil_db *db, struct cil_tree_node *current)
 		}
 
 		if (pass == CIL_PASS_IN_BEFORE) {
-			rc = cil_resolve_in_list(extra_args.in_list_before, db);
+			rc = cil_resolve_in_list(extra_args.in_list_before,
+						 &extra_args);
 			if (rc != SEPOL_OK) {
 				goto exit;
 			}
 			cil_list_destroy(&extra_args.in_list_before, CIL_FALSE);
 		} else if (pass == CIL_PASS_IN_AFTER) {
-			rc = cil_resolve_in_list(extra_args.in_list_after, db);
+			rc = cil_resolve_in_list(extra_args.in_list_after,
+						 &extra_args);
 			if (rc != SEPOL_OK) {
 				goto exit;
 			}
@@ -4911,8 +4971,15 @@ static int __cil_resolve_name_with_parents(struct cil_tree_node *node,
 				}
 			}
 		} break;
-		case CIL_IN:
+		case CIL_IN: {
 			/* In block symtabs only exist before resolving the AST */
+			struct cil_in *in = node->data;
+			if (in->block != NULL) {
+				/* Continue search in the container */
+				node = NODE(in->block);
+				continue;
+			}
+		} break;
 		case CIL_CONDBLOCK:
 			/* Cond block symtabs only exist before resolving the AST */
 		default:

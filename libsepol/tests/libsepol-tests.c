@@ -29,6 +29,7 @@
 #include "test-cil-fsuse.h"
 #include "test-cil-filecon.h"
 #include "test-cil-userlevel.h"
+#include "test-cil-resolve.h"
 #include "test-cil-ibpkeycon.h"
 #include "test-expander.h"
 #include "test-expander-xperms.h"
@@ -112,6 +113,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cil_fsuse);
 	DECLARE_SUITE(cil_filecon);
 	DECLARE_SUITE(cil_userlevel);
+	DECLARE_SUITE(cil_resolve);
 	DECLARE_SUITE(cil_ibpkeycon);
 	DECLARE_SUITE(expander);
 	DECLARE_SUITE(expander_xperms);
