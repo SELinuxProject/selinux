@@ -254,10 +254,8 @@ static char *constraint_expr_to_str(struct policydb *pdb,
 			} else {
 				char *names = NULL;
 				if (curr->attr & CEXPR_TYPE) {
-					struct type_set *ts = curr->type_names;
-					names = ebitmap_to_str(
-						&ts->types,
-						pdb->p_type_val_to_name, 1);
+					names = constraint_expr_types_to_str(
+						pdb, curr);
 				} else if (curr->attr & CEXPR_USER) {
 					names = ebitmap_to_str(
 						&curr->names,

@@ -19,6 +19,7 @@
  */
 
 #include "test-cond.h"
+#include "test-constraint-names.h"
 #include "test-constraint-to-cil.h"
 #include "test-cond-normalize.h"
 #include "test-ebitmap.h"
@@ -98,6 +99,7 @@ static bool do_tests(int interactive, int verbose)
 
 	DECLARE_SUITE(ebitmap);
 	DECLARE_SUITE(cond);
+	DECLARE_SUITE(constraint_names);
 	DECLARE_SUITE(constraint_to_cil);
 	DECLARE_SUITE(cond_normalize);
 	DECLARE_SUITE(linker);

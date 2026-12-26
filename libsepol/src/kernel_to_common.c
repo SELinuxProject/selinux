@@ -368,6 +368,44 @@ exit:
 	return str;
 }
 
+/*
+ * A constraint expression stores its types twice: names holds the types
+ * that are enforced, type_names the types and attributes as they were named
+ * in the policy source. An attribute named there does not need to have kept
+ * its types in the kernel policy (e.g. "expandattribute ... true"), so only
+ * write type_names if it still denotes the enforced types.
+ */
+char *constraint_expr_types_to_str(const struct policydb *pdb,
+				   const struct constraint_expr *expr)
+{
+	const struct ebitmap *map = &expr->type_names->types;
+	struct ebitmap_node *node;
+	struct ebitmap types;
+	uint32_t i;
+	int rc = 0;
+
+	ebitmap_init(&types);
+
+	ebitmap_for_each_positive_bit(map, node, i) {
+		if (i >= pdb->p_types.nprim) {
+			rc = -1;
+			break;
+		}
+		rc = ebitmap_union(&types, &pdb->attr_type_map[i]);
+		if (rc != 0) {
+			break;
+		}
+	}
+
+	if (rc != 0 || !ebitmap_cmp(&types, &expr->names)) {
+		map = &expr->names;
+	}
+
+	ebitmap_destroy(&types);
+
+	return ebitmap_to_str(map, pdb->p_type_val_to_name, 1);
+}
+
 int strs_stack_init(struct strs **stack)
 {
 	return strs_init(stack, STACK_SIZE);
