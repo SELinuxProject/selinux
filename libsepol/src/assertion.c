@@ -359,7 +359,7 @@ static int report_assertion_extended_permissions(
 			found_cond_conflict = true;
 	}
 
-	if ((!found_xperm && !conditional) || found_cond_conflict) {
+	if (!found_xperm && (!conditional || found_cond_conflict)) {
 		/* failure on the regular permissions */
 		char *permstr = sepol_av_to_string(p, curperm->tclass, perms);
 
@@ -640,7 +640,11 @@ static bool check_assertion_extended_permissions_avtab(
 			found_cond_conflict = true;
 	}
 
-	return (!conditional && !found_xperm) || found_cond_conflict;
+	/*
+	 * Extended permission rules that apply in every boolean state also
+	 * restrict a base permission that is granted in a conditional branch.
+	 */
+	return !found_xperm && (!conditional || found_cond_conflict);
 }
 
 /*

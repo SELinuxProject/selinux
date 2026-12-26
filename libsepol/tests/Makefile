@@ -59,6 +59,7 @@ $(EXE): $(objs) $(parserobjs) $(LIBSEPOL)
 clean: 
 	rm -f $(objs) $(EXE) regression/test_conditional_count
 	rm -f regression/test_conditional_order
+	rm -f regression/test_neverallowxperm_cond
 	rm -f regression/test_cil_context_cats
 	rm -f regression/test_cil_empty_allowx
 	rm -f regression/test_netifcon_order
@@ -81,6 +82,13 @@ regression/test_conditional_count: regression/test_conditional_count.c $(LIBSEPO
 
 test-conditional-count: regression/test_conditional_count
 	./regression/test_conditional_count
+
+regression/test_neverallowxperm_cond: regression/test_neverallowxperm_cond.c $(LIBSEPOL)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LIBSEPOL)
+
+test: test-neverallowxperm-cond
+test-neverallowxperm-cond: regression/test_neverallowxperm_cond
+	./regression/test_neverallowxperm_cond
 
 regression/test_conditional_order: regression/test_conditional_order.c $(LIBSEPOL)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LIBSEPOL)
@@ -106,4 +114,4 @@ regression/test_netifcon_order: regression/test_netifcon_order.c $(LIBSEPOL)
 test-netifcon-order: regression/test_netifcon_order
 	./regression/test_netifcon_order
 
-.PHONY: all policies clean test test-conditional-count test-conditional-order test-cil-context-cats test-cil-empty-allowx test-netifcon-order
+.PHONY: all policies clean test test-conditional-count test-neverallowxperm-cond test-conditional-order test-cil-context-cats test-cil-empty-allowx test-netifcon-order

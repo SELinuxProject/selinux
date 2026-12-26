@@ -4,3 +4,4 @@ libsepol-tests
 /regression/test_cil_context_cats
 /regression/test_cil_empty_allowx
 /regression/test_netifcon_order
+/regression/test_neverallowxperm_cond
