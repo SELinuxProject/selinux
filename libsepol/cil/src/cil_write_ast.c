@@ -1683,6 +1683,7 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 struct cil_write_ast_args {
 	FILE *out;
 	int depth;
+	int resolved; /* the AST has been resolved */
 };
 
 /*
@@ -1759,6 +1760,30 @@ static int __write_parse_ast_last_child_helper(struct cil_tree_node *node,
  * Helper functions for writing the CIL AST for the build and resolve phases
  */
 
+/*
+ * A resolved tunableif or in-statement has had its contents copied elsewhere
+ * and is left childless. Neither it, nor a booleanif, nor a true or false
+ * block, is valid CIL when it holds nothing but such leftovers. Before the
+ * AST is resolved, an in-statement without contents is what the policy has.
+ */
+static int __cil_node_is_emptied(const struct cil_tree_node *node)
+{
+	const struct cil_tree_node *child;
+
+	if (node->flavor != CIL_TUNABLEIF && node->flavor != CIL_IN &&
+	    node->flavor != CIL_BOOLEANIF && node->flavor != CIL_CONDBLOCK) {
+		return CIL_FALSE;
+	}
+
+	for (child = node->cl_head; child; child = child->next) {
+		if (!__cil_node_is_emptied(child)) {
+			return CIL_FALSE;
+		}
+	}
+
+	return CIL_TRUE;
+}
+
 static int __write_cil_ast_node_helper(struct cil_tree_node *node,
 				       uint32_t *finished, void *extra_args)
 {
@@ -1770,6 +1795,11 @@ static int __write_cil_ast_node_helper(struct cil_tree_node *node,
 		if (node->cl_head == NULL) {
 			fprintf(args->out, ";;* lme\n");
 		}
+		return SEPOL_OK;
+	}
+
+	if (args->resolved && __cil_node_is_emptied(node)) {
+		*finished = CIL_TREE_SKIP_HEAD;
 		return SEPOL_OK;
 	}
 
@@ -1826,6 +1856,7 @@ int cil_write_ast(FILE *out, enum cil_write_ast_phase phase,
 
 	extra_args.out = out;
 	extra_args.depth = 0;
+	extra_args.resolved = phase >= CIL_WRITE_AST_PHASE_RESOLVE;
 
 	if (phase == CIL_WRITE_AST_PHASE_PARSE) {
 		rc = cil_tree_walk(node, __write_parse_ast_node_helper,

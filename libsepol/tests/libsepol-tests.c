@@ -70,6 +70,7 @@
 #include "test-policy-conf-dotted-names.h"
 #include "test-users.h"
 #include "test-cil-write-ast-in.h"
+#include "test-cil-write-ast-emptied.h"
 
 #include <CUnit/Basic.h>
 #include <CUnit/Console.h>
@@ -164,6 +165,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(policy_conf_dotted_names);
 	DECLARE_SUITE(users);
 	DECLARE_SUITE(cil_write_ast_in);
+	DECLARE_SUITE(cil_write_ast_emptied);
 
 	if (verbose)
 		CU_basic_set_mode(CU_BRM_VERBOSE);
