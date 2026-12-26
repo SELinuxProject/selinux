@@ -16,6 +16,13 @@ sepolicy-transition \- Examine the SELinux Policy and generate a process transit
 If a target domain is given, sepolicy transition will examine policy for all transition paths from the source domain to the target domain, and will list the
 paths.
 
+The report is made from the type_transition, type_change and type_member rules for the class process, that is, from the domains that the policy
+chooses for a new process.  It does not look at what the policy allows: a transition that a program asks for itself, with
+.BR setexeccon (3)
+or
+.BR setcon (3),
+is not listed, and a rule is listed whether or not the permissions that the transition needs are allowed.
+
 .SH "OPTIONS"
 .TP
 .I                \-h, \-\-help
