@@ -1,8 +1,11 @@
 import contextlib
 import importlib.machinery
 import io
+import os
 import os.path
+import shutil
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -20,13 +23,20 @@ def trans_to_raw_context(context):
     return [0, ":".join(fields)]
 
 
-def load_chcat(labels):
+# the value of Linux on all but a few architectures
+O_PATH = getattr(os, "O_PATH", 0o10000000)
+
+
+def load_chcat(labels, getfilecon=None):
     """Load the chcat script as a module, with stand-ins for the selinux and
     seobject modules so that neither an SELinux kernel nor a policy is needed.
-    labels maps each file name to its level."""
+    labels maps each file name to its level; the files are not opened then.
+    With getfilecon, that function gives the context of a file that is."""
     selinux = types.ModuleType("selinux")
-    selinux.getfilecon = lambda path: [0, "system_u:object_r:user_home_t:" + labels[path]]
+    selinux.getfilecon = getfilecon or (lambda path: [0, "system_u:object_r:user_home_t:" + labels[path]])
     selinux.selinux_trans_to_raw_context = trans_to_raw_context
+    # what the binding has for a Python without os.O_PATH, as PyPy
+    selinux._O_PATH = O_PATH
 
     loader = importlib.machinery.SourceFileLoader("chcat", CHCAT)
     chcat = types.ModuleType(loader.name)
@@ -34,6 +44,8 @@ def load_chcat(labels):
     with mock.patch.dict(sys.modules, {"selinux": selinux, "seobject": types.ModuleType("seobject")}), \
             mock.patch.object(sys, "dont_write_bytecode", True):
         loader.exec_module(chcat)
+    if getfilecon is None:
+        chcat.open_path = lambda f: (os.open(os.devnull, os.O_RDONLY), f)
     return chcat
 
 
@@ -317,6 +329,146 @@ class ChcatRangeTests(unittest.TestCase):
         with mock.patch.object(chcat.subprocess, "check_call") as check_call:
             self.assertEqual(chcat.chcat_replace(chcat.translate(["c0.c1023"]), ["file"], 0), 0)
         self.assertEqual(check_call.call_args[0][0], ["chcon", "-l", "s0:c0.c1023", "--", "file"])
+
+
+# Stand-in for "chcon -l LEVEL -- FILE", for files that hold their level as
+# their content.  Before it touches FILE it renames a symbolic link over the
+# name that chcat was given, which the owner of the directory can do between
+# chcat reading the level and chcon setting it.
+CHCON = """#!%s
+import os
+import sys
+
+level, path = sys.argv[2], sys.argv[-1]
+os.rename(%r, %r)
+with open(path, "w") as f:
+    f.write(level)
+"""
+
+
+def read_level(path):
+    with open(path) as f:
+        return f.read()
+
+
+class ChcatFileReplacedTests(unittest.TestCase):
+
+    def setUp(self):
+        self.directory = tempfile.mkdtemp(suffix="chcat_test")
+        self.addCleanup(shutil.rmtree, self.directory)
+
+        # the file chcat is asked to change, under a second name as well so
+        # that it can still be looked at once the first name is a link
+        self.target = os.path.join(self.directory, "target")
+        self.target_kept = os.path.join(self.directory, "target_kept")
+        # the file of somebody else, which the link points to
+        self.other = os.path.join(self.directory, "other")
+        link = os.path.join(self.directory, "link")
+        for path in (self.target, self.other):
+            open(path, "w").close()
+        os.link(self.target, self.target_kept)
+        os.symlink(self.other, link)
+
+        bindir = os.path.join(self.directory, "bin")
+        os.mkdir(bindir)
+        chcon = os.path.join(bindir, "chcon")
+        with open(chcon, "w") as script:
+            script.write(CHCON % (sys.executable, link, self.target))
+        os.chmod(chcon, 0o755)
+        path = mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ.get("PATH", "")})
+        path.start()
+        self.addCleanup(path.stop)
+
+        self.chcat = load_chcat(None, lambda path: [0, "system_u:object_r:tmp_t:" + read_level(path)])
+        if not os.path.exists("/proc/self/fd/0"):
+            self.skipTest("/proc is not mounted")
+
+    def set_levels(self, target, other):
+        for path, level in ((self.target, target), (self.other, other)):
+            with open(path, "w") as f:
+                f.write(level)
+
+    def run_chcat(self, function, category):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            errors = getattr(self.chcat, function)(category, self.chcat.translate([category]), [self.target], 0)
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(errors, 0)
+        self.assertTrue(os.path.islink(self.target), "the chcon stand-in did not replace the file")
+
+    def test_add_sets_level_on_file_it_was_read_from(self):
+        "Verify that +CATEGORY leaves a file alone that replaces the argument after its level was read"
+        self.set_levels("s0", "s0:c1,c2")
+        self.run_chcat("chcat_add", "c5")
+        self.assertEqual(read_level(self.other), "s0:c1,c2")
+        self.assertEqual(read_level(self.target_kept), "s0:c5")
+
+    def test_remove_sets_level_on_file_it_was_read_from(self):
+        "Verify that -CATEGORY leaves a file alone that replaces the argument after its level was read"
+        self.set_levels("s0:c5", "s0:c1,c2")
+        self.run_chcat("chcat_remove", "c5")
+        self.assertEqual(read_level(self.other), "s0:c1,c2")
+        self.assertEqual(read_level(self.target_kept), "s0")
+
+    def test_descriptor_is_closed(self):
+        "Verify that no descriptor is left open for a file, changed or not"
+        self.set_levels("s0:c5", "s0")
+        before = sorted(os.listdir("/proc/self/fd"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.chcat.chcat_add("c5", self.chcat.translate(["c5"]), [self.target], 0)
+            self.chcat.chcat_remove("c7", self.chcat.translate(["c7"]), [self.target], 0)
+            self.chcat.chcat_remove("c5", self.chcat.translate(["c5"]), [self.target], 0)
+        self.assertEqual(sorted(os.listdir("/proc/self/fd")), before)
+
+    def test_other_process_id(self):
+        "Verify that the file is named by what /proc has for the process, not by its process id"
+        self.set_levels("s0", "s0:c1,c2")
+        with mock.patch.object(self.chcat.os, "getpid", return_value=1):
+            self.run_chcat("chcat_add", "c5")
+        self.assertEqual(read_level(self.other), "s0:c1,c2")
+        self.assertEqual(read_level(self.target_kept), "s0:c5")
+
+    def test_without_proc(self):
+        "Verify that no file is changed by its name when /proc can not name the open one"
+        self.set_levels("s0", "s0")
+        before = sorted(os.listdir("/proc/self/fd"))
+        calls = []
+        # no /proc, one that has another process under the name, and an
+        # entry that leads to another file
+        for name, value in (("readlink", mock.Mock(side_effect=FileNotFoundError(2, "No such file or directory"))),
+                            ("readlink", mock.Mock(return_value="0")),
+                            ("fstat", mock.Mock(return_value=os.stat(self.other)))):
+            with mock.patch.object(self.chcat.os, name, value), \
+                    mock.patch.object(self.chcat.subprocess, "check_call",
+                                      side_effect=lambda cmd, **kwargs: calls.append(cmd)), \
+                    self.assertRaises(OSError) as e:
+                self.chcat.chcat_add("c5", self.chcat.translate(["c5"]), [self.target], 0)
+            self.assertIn("/proc does not name the open file", str(e.exception))
+            self.assertEqual(e.exception.filename, self.target)
+        self.assertEqual(calls, [])
+        self.assertEqual(read_level(self.target), "s0")
+        self.assertEqual(sorted(os.listdir("/proc/self/fd")), before)
+
+    def test_without_os_o_path(self):
+        "Verify that the same holds with a Python that has no os.O_PATH"
+        if hasattr(os, "O_PATH"):
+            self.addCleanup(setattr, os, "O_PATH", os.O_PATH)
+            del os.O_PATH
+        self.chcat = load_chcat(None, lambda path: [0, "system_u:object_r:tmp_t:" + read_level(path)])
+        self.assertEqual(self.chcat.O_PATH, O_PATH)
+        self.test_add_sets_level_on_file_it_was_read_from()
+
+    def test_chcon_fails(self):
+        "Verify that the file is named when chcon fails on its descriptor"
+        self.set_levels("s0", "s0")
+        error = self.chcat.subprocess.CalledProcessError(1, "chcon")
+        out = io.StringIO()
+        with mock.patch.object(self.chcat.subprocess, "check_call", side_effect=error), \
+                contextlib.redirect_stdout(out):
+            errors = self.chcat.chcat_add("c5", self.chcat.translate(["c5"]), [self.target], 0)
+        self.assertEqual(errors, 1)
+        self.assertEqual(out.getvalue(), "Can not modify the level of %s\n" % self.target)
 
 
 if __name__ == "__main__":

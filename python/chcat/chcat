@@ -22,6 +22,7 @@
 #                                        02111-1307  USA
 #
 #
+import errno
 import subprocess
 import sys
 import os
@@ -113,6 +114,43 @@ def chcat_user_add(newcat, users):
     return errors
 
 
+# PyPy has no os.O_PATH.
+O_PATH = getattr(os, "O_PATH", None)
+if O_PATH is None:
+    O_PATH = selinux._O_PATH
+
+
+def open_path(f):
+    """Open f without reading it.  Return the descriptor and a name for the
+    file that goes on naming it when f is replaced.  The name is good for
+    chcon as well: PyPy can not pass such a descriptor on to a child.  It
+    is below the entry that the /proc mounted here has for this process,
+    which need not be the one of its process id, and it has to lead to the
+    file that is open.  Without such a name the file is not changed at
+    all, rather than by a name that can be replaced: OSError is raised."""
+    fd = os.open(f, O_PATH)
+    try:
+        path = "/proc/%s/fd/%d" % (os.readlink("/proc/self"), fd)
+        if not os.path.samestat(os.stat(path), os.fstat(fd)):
+            raise OSError(errno.ESTALE, os.strerror(errno.ESTALE))
+    except OSError as e:
+        os.close(fd)
+        raise OSError(e.errno, _("%s: /proc does not name the open file") % e.strerror, f)
+    return fd, path
+
+
+def chcon_level(level, f, path):
+    """Set the level of f through the name that open_path() returned."""
+    cmd = ["chcon", "-l", level, "--", path]
+    try:
+        subprocess.check_call(cmd, stderr=subprocess.STDOUT, shell=False)
+    except subprocess.CalledProcessError:
+        # chcon was only given the descriptor, so name the file here
+        print(_("Can not modify the level of %s") % f)
+        return 1
+    return 0
+
+
 def chcat_add(orig, newcat, objects, login_ind):
     if len(newcat) == 1:
         raise ValueError(_("Requires at least one category"))
@@ -123,26 +161,30 @@ def chcat_add(orig, newcat, objects, login_ind):
     errors = 0
     sensitivity = newcat[0]
     for f in objects:
-        (rc, c) = selinux.getfilecon(f)
-        con = c.split(":", 3)[3:]
-        clist = translate(con)
-        if sensitivity != clist[0]:
-            print(_("Can not modify sensitivity levels using '+' on %s") % f)
-            continue
-
-        # newcat[1:] are all the categories that the name stands for
-        cats = clist[1:]
-        missing = [cat for cat in newcat[1:] if cat not in cats]
-        if len(missing) == 0:
-            print(_("{target} is already in {category}").format(target=f, category=orig))
-            continue
-        cat_string = collapseCats(cats + missing)
-
-        cmd = ["chcon", "-l", "%s:%s" % (sensitivity, cat_string), "--", f]
+        # The new level is made from the current one, so it has to be set
+        # on the file that it was read from.  Keep that file open and name
+        # it through the descriptor: f may be replaced, by a symbolic link
+        # for one, before chcon looks it up.
+        fd, path = open_path(f)
         try:
-            subprocess.check_call(cmd, stderr=subprocess.STDOUT, shell=False)
-        except subprocess.CalledProcessError:
-            errors += 1
+            (rc, c) = selinux.getfilecon(path)
+            con = c.split(":", 3)[3:]
+            clist = translate(con)
+            if sensitivity != clist[0]:
+                print(_("Can not modify sensitivity levels using '+' on %s") % f)
+                continue
+
+            # newcat[1:] are all the categories that the name stands for
+            cats = clist[1:]
+            missing = [cat for cat in newcat[1:] if cat not in cats]
+            if len(missing) == 0:
+                print(_("{target} is already in {category}").format(target=f, category=orig))
+                continue
+            cat_string = collapseCats(cats + missing)
+
+            errors += chcon_level("%s:%s" % (sensitivity, cat_string), f, path)
+        finally:
+            os.close(fd)
     return errors
 
 
@@ -187,29 +229,30 @@ def chcat_remove(orig, newcat, objects, login_ind):
     sensitivity = newcat[0]
 
     for f in objects:
-        (rc, c) = selinux.getfilecon(f)
-        con = c.split(":", 3)[3:]
-        clist = translate(con)
-        if sensitivity != clist[0]:
-            print(_("Can not modify sensitivity levels using '+' on %s") % f)
-            continue
-
-        # newcat[1:] are all the categories that the name stands for
-        cats = [cat for cat in clist[1:] if cat not in newcat[1:]]
-        if len(cats) == len(clist[1:]):
-            print(_("{target} is not in {category}").format(target=f, category=orig))
-            continue
-
-        if len(cats) == 0:
-            new_serange = sensitivity
-        else:
-            new_serange = '%s:%s' % (sensitivity, collapseCats(cats))
-
-        cmd = ["chcon", "-l", new_serange, "--", f]
+        # See chcat_add(): read and set the level of one and the same file.
+        fd, path = open_path(f)
         try:
-            subprocess.check_call(cmd, stderr=subprocess.STDOUT, shell=False)
-        except subprocess.CalledProcessError:
-            errors += 1
+            (rc, c) = selinux.getfilecon(path)
+            con = c.split(":", 3)[3:]
+            clist = translate(con)
+            if sensitivity != clist[0]:
+                print(_("Can not modify sensitivity levels using '+' on %s") % f)
+                continue
+
+            # newcat[1:] are all the categories that the name stands for
+            cats = [cat for cat in clist[1:] if cat not in newcat[1:]]
+            if len(cats) == len(clist[1:]):
+                print(_("{target} is not in {category}").format(target=f, category=orig))
+                continue
+
+            if len(cats) == 0:
+                new_serange = sensitivity
+            else:
+                new_serange = '%s:%s' % (sensitivity, collapseCats(cats))
+
+            errors += chcon_level(new_serange, f, path)
+        finally:
+            os.close(fd)
     return errors
 
 
