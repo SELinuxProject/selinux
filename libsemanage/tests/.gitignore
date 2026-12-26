@@ -40,3 +40,4 @@ test-genhomedircon-default-root
 /test-findval-indent
 /test-cache-serial-error
 /test-install-file-ext
+/test-genhomedircon-null-user

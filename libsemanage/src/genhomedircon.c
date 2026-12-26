@@ -474,8 +474,9 @@ static char *fc_regex_escape(const char *s)
 static int prefix_is_homedir_role(const semanage_user_t *user,
 				  const char *prefix)
 {
+	/* the login may map to an SELinux user that could not be found */
 	return strcmp(OBJECT_R, prefix) == 0 ||
-	       semanage_user_has_role(user, prefix);
+	       (user && semanage_user_has_role(user, prefix));
 }
 
 static semanage_list_t *default_shell_list(void)
