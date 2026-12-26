@@ -695,12 +695,44 @@ static int tree_home_root(genhomedircon_settings_t *s, const char *home,
 	return 0;
 }
 
+/*
+ * Tell whether the directory is the home directory of a user, or inside of
+ * one, that is labeled as a home directory: one that is directly in a home
+ * root.  Returns that home directory, NULL if there is none.
+ */
+static const char *home_around(semanage_list_t *roots, semanage_list_t *homes,
+			       const char *dir)
+{
+	for (; homes; homes = homes->next) {
+		const char *home = homes->data;
+		size_t len = strlen(home);
+		size_t rlen = strrchr(home, '/') - home;
+		semanage_list_t *r;
+
+		if (strncmp(dir, home, len) ||
+		    (dir[len] != '/' && dir[len] != '\0'))
+			continue;
+
+		for (r = roots; r; r = r->next) {
+			if (strlen(r->data) == rlen &&
+			    !strncmp(r->data, home, rlen))
+				return home;
+		}
+	}
+
+	return NULL;
+}
+
 static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 {
 	semanage_list_t *homedir_list = NULL;
+	semanage_list_t *passwd_roots = NULL;
+	semanage_list_t *user_homes = NULL;
 	semanage_list_t *shells = NULL;
+	semanage_list_t *r;
 	fc_match_handle_t hand;
 	char *path = NULL;
+	char *home = NULL;
 	struct passwd *pwbuf;
 	struct stat buf;
 
@@ -877,6 +909,10 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 		}
 
 		/* Substitutions can match the username component of the home. */
+		free(home);
+		home = strdup(path);
+		if (!home)
+			goto fail;
 		semanage_rtrim(path, '/');
 
 		/*
@@ -917,7 +953,8 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 			}
 		}
 
-		if (!semanage_list_find(homedir_list, path)) {
+		if (!semanage_list_find(homedir_list, path) &&
+		    !semanage_list_find(passwd_roots, path)) {
 			/*
 			 * Now check for an existing file context that matches
 			 * so we don't label a non-homedir as a homedir.
@@ -936,10 +973,20 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 				     pwbuf->pw_name, pwbuf->pw_dir, minuid,
 				     maxuid);
 			} else {
-				if (semanage_list_push(&homedir_list, path))
+				if (semanage_list_push(&passwd_roots, path))
 					goto fail;
 			}
 		}
+
+		/*
+		 * A home that is directly in its root is labeled as a home
+		 * directory once that root is used.
+		 */
+		if (strlen(path) == (size_t)(strrchr(home, '/') - home) &&
+		    !strncmp(path, home, strlen(path)) &&
+		    semanage_list_push(&user_homes, home))
+			goto fail;
+
 		free(path);
 		path = NULL;
 	}
@@ -949,10 +996,38 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 				    "Returning list so far.");
 	}
 
+	/*
+	 * The home of one user may be inside of the home of another.  The
+	 * parent of the inner home is no home root then: as one it would
+	 * give what the outer user has there the labels of home directories
+	 * of its own, or the outer home itself the label of a home root.
+	 * The inner home is labeled as a part of the outer one.  A root
+	 * sorts before the directories below it, so a home is known to be
+	 * labeled as one, or not, before the roots inside of it are seen.
+	 */
+	if (semanage_list_sort(&passwd_roots))
+		goto fail;
+	for (r = passwd_roots; r; r = r->next) {
+		const char *outer =
+			home_around(homedir_list, user_homes, r->data);
+
+		if (outer) {
+			WARN(s->h_semanage,
+			     "%s is not used as a home root: the home directory %s of a user holds it",
+			     r->data, outer);
+			continue;
+		}
+		if (semanage_list_push(&homedir_list, r->data))
+			goto fail;
+	}
+
 	if (semanage_list_sort(&homedir_list))
 		goto fail;
 
 	endpwent();
+	free(home);
+	semanage_list_destroy(&passwd_roots);
+	semanage_list_destroy(&user_homes);
 	semanage_list_destroy(&shells);
 
 	*out = homedir_list;
@@ -961,7 +1036,10 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 fail:
 	endpwent();
 	free(path);
+	free(home);
 	semanage_list_destroy(&homedir_list);
+	semanage_list_destroy(&passwd_roots);
+	semanage_list_destroy(&user_homes);
 	semanage_list_destroy(&shells);
 	return STATUS_ERR;
 }
