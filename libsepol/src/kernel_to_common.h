@@ -81,6 +81,8 @@ int hashtab_ordered_to_strs(char *key, void *data, void *args);
 int ebitmap_to_strs(const struct ebitmap *map, struct strs *strs,
 		    char **val_to_name);
 char *ebitmap_to_str(const struct ebitmap *map, char **val_to_name, int sort);
+char *constraint_expr_types_to_str(const struct policydb *pdb,
+				   const struct constraint_expr *expr);
 
 int strs_stack_init(struct strs **stack);
 void strs_stack_destroy(struct strs **stack);
