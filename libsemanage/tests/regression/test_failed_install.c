@@ -316,7 +316,7 @@ static void test_failed_install(enum failure how)
 
 	/* The name that the copy of the last file is written to is taken. */
 	if (how == COPY)
-		assert(mkdir(INSTALLED "/seusers.tmp", 0700) == 0);
+		assert(mkdir(INSTALLED "/seusers~tmp", 0700) == 0);
 	else
 		write_file("load.sh.refuse", "\n");
 
@@ -328,7 +328,7 @@ static void test_failed_install(enum failure how)
 	assert(commit(sh) < 0);
 
 	if (how == COPY)
-		assert(rmdir(INSTALLED "/seusers.tmp") == 0);
+		assert(rmdir(INSTALLED "/seusers~tmp") == 0);
 	else
 		assert(unlink("load.sh.refuse") == 0);
 

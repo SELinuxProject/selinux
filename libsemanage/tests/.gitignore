@@ -44,3 +44,4 @@ test-genhomedircon-default-root
 /test-genhomedircon-member-name
 /test-genhomedircon-replace
 /test-genhomedircon-context
+/test-copy-file-tmp
