@@ -22,5 +22,6 @@ test-genhomedircon-default-root
 /test-refresh-cil-checksum
 /test-genhomedircon-group
 /test-install-file-ext
+/test-genhomedircon-null-user
 /test-hll-filter
 test-genhomedircon-conflict
