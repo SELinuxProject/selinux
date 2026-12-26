@@ -20,6 +20,7 @@ test: test-color-range-error test-include test-read-back test-client-table test-
 	./test-client-table
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-suffix-regexp
 	./test-send-response
+	./test-exit-status
 
 test-color-range-error: test_color_range_error.c ../src/mcscolor.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(COLOR_WRAPS)) -lselinux
@@ -34,6 +35,11 @@ SUFFIX_REGEXP_WRAPS = is_selinux_mls_enabled selinux_translations_path pcre2_com
 test-suffix-regexp: test_suffix_regexp.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOLA)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(PCRE_CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SUFFIX_REGEXP_WRAPS)) -lselinux $(PCRE_LDLIBS) $(LDLIBS_LIBSEPOLA)
 
+# mcstransd.c is compiled as a part of test_exit_status.c
+test: test-exit-status
+test-exit-status: test_exit_status.c ../src/mcstransd.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $<
+
 # mcstransd.c is compiled as a part of test_client_table.c
 test-client-table: test_client_table.c ../src/mcstransd.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< -lcap
@@ -44,3 +50,4 @@ test-send-response: test_send_response.c ../src/mcstransd.c
 
 clean:
 	rm -f test-color-range-error test-include test-read-back test-client-table test-suffix-regexp test-send-response
+	rm -f test-exit-status

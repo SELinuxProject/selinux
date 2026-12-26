@@ -74,13 +74,6 @@ static void cleanup_exit(int ret)
 	exit(ret);
 }
 
-static void clean_exit(void);
-static __attribute__((noreturn)) void clean_exit(void)
-{
-	log_debug("%s\n", "clean_exit");
-	cleanup_exit(0);
-}
-
 static int send_response(int fd, uint32_t function, char *data, int32_t ret_val)
 {
 	struct msghdr msgh;
@@ -519,8 +512,6 @@ static void initialize(void)
 	sigemptyset(&act.sa_mask);
 	act.sa_flags = 0;
 	sigaction(SIGPIPE, &act, NULL);
-
-	atexit(clean_exit);
 
 	sockfd = socket(PF_UNIX, SOCK_STREAM, 0);
 	if (sockfd < 0) {
