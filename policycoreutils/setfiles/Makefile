@@ -32,6 +32,9 @@ COMMA := ,
 tests/test-restorecon-count: tests/test_restorecon_count.c setfiles.c restore.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(TEST_WRAPS)) $(LDLIBS)
 
+tests/test-glob-dots: tests/test_glob_dots.c restore.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=selinux_restorecon_parallel $(LDLIBS)
+
 AUDIT_TEST_WRAPS = main is_selinux_enabled selabel_open selabel_close \
 	selinux_restorecon_set_sehandle selinux_restorecon_parallel \
 	selinux_restorecon_get_skipped_errors \
@@ -40,8 +43,9 @@ AUDIT_TEST_WRAPS = main is_selinux_enabled selabel_open selabel_close \
 tests/test-setfiles-audit: tests/test_setfiles_audit.c setfiles.c restore.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(AUDIT_TEST_WRAPS)) $(LDLIBS)
 
-test: tests/test-restorecon-count
+test: tests/test-restorecon-count tests/test-glob-dots
 	./tests/test-restorecon-count
+	./tests/test-glob-dots
 
 # The audit record is only sent in a build with libaudit.
 ifeq ($(AUDITH), y)
@@ -68,7 +72,7 @@ install: all
 	done
 
 clean:
-	rm -f setfiles restorecon restorecon_xattr *.o tests/test-restorecon-count tests/test-setfiles-audit
+	rm -f setfiles restorecon restorecon_xattr *.o tests/test-restorecon-count tests/test-glob-dots tests/test-setfiles-audit
 
 relabel: install
 	$(DESTDIR)$(SBINDIR)/restorecon $(DESTDIR)$(SBINDIR)/setfiles $(DESTDIR)$(SBINDIR)/restorecon_xattr

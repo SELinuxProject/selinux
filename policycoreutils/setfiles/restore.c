@@ -4,7 +4,10 @@
  */
 
 #include "restore.h"
+#include <dirent.h>
 #include <glob.h>
+#include <stdbool.h>
+#include <sys/stat.h>
 
 #ifndef GLOB_BRACE
 #define GLOB_BRACE 0
@@ -93,30 +96,118 @@ int process_path(const char *path, struct restore_opts *opts, size_t nthreads,
 	return 0;
 }
 
+/*
+ * With GLOB_PERIOD a wildcard matches the names "." and ".." as well, and
+ * the match of ".." is the parent directory: "*" would relabel the tree
+ * around the current directory. Only a "." or ".." that is written in the
+ * name is meant.
+ */
+#ifdef GLOB_ALTDIRFUNC
+/*
+ * Have glob(3) read the directories through these functions, which leave
+ * the two names out. It does not read a directory for a part of the name
+ * that has no wildcard, so that one is found as before.
+ */
+static void *glob_opendir(const char *name)
+{
+	return opendir(name);
+}
+
+static struct dirent *glob_readdir(void *dir)
+{
+	struct dirent *entry;
+
+	do {
+		entry = readdir(dir);
+	} while (entry && (strcmp(entry->d_name, ".") == 0 ||
+			   strcmp(entry->d_name, "..") == 0));
+
+	return entry;
+}
+
+static void glob_closedir(void *dir)
+{
+	closedir(dir);
+}
+
+static int glob_lstat(const char *restrict path, struct stat *restrict sb)
+{
+	return lstat(path, sb);
+}
+
+static int glob_stat(const char *restrict path, struct stat *restrict sb)
+{
+	return stat(path, sb);
+}
+
+static int glob_flags(glob_t *globbuf)
+{
+	globbuf->gl_opendir = glob_opendir;
+	globbuf->gl_readdir = glob_readdir;
+	globbuf->gl_closedir = glob_closedir;
+	globbuf->gl_lstat = glob_lstat;
+	globbuf->gl_stat = glob_stat;
+
+	return GLOB_ALTDIRFUNC;
+}
+
+static bool glob_matched_dot(const char *name __attribute__((unused)),
+			     const char *path __attribute__((unused)))
+{
+	return false;
+}
+#else
+static int glob_flags(glob_t *globbuf __attribute__((unused)))
+{
+	return 0;
+}
+
+/*
+ * Without a way to keep the two names from glob(3), go by the spelling:
+ * a path that ends in one of them and is not the name as it was given.
+ */
+static bool glob_matched_dot(const char *name, const char *path)
+{
+	const char *last = strrchr(path, '/');
+
+	last = last ? last + 1 : path;
+
+	return (strcmp(last, ".") == 0 || strcmp(last, "..") == 0) &&
+	       strcmp(name, path) != 0;
+}
+#endif
+
 int process_glob(char *name, struct restore_opts *opts, size_t nthreads,
 		 long unsigned *skipped_errors, long unsigned *relabeled_files)
 {
 	glob_t globbuf;
-	size_t i, len;
-	int rc, errors;
+	size_t i, taken = 0;
+	int rc, errors, flags;
 
 	memset(&globbuf, 0, sizeof(globbuf));
+	flags = glob_flags(&globbuf);
 
 	errors = glob(name,
-		      GLOB_TILDE | GLOB_PERIOD | GLOB_NOCHECK | GLOB_BRACE,
+		      GLOB_TILDE | GLOB_PERIOD | GLOB_NOCHECK | GLOB_BRACE |
+			      flags,
 		      NULL, &globbuf);
 	if (errors)
 		return errors;
 
 	for (i = 0; i < globbuf.gl_pathc; i++) {
-		len = strlen(globbuf.gl_pathv[i]);
-		if (len > 2 && strcmp(&globbuf.gl_pathv[i][len - 2], "/.") == 0)
+		if (glob_matched_dot(name, globbuf.gl_pathv[i]))
 			continue;
-		if (len > 3 &&
-		    strcmp(&globbuf.gl_pathv[i][len - 3], "/..") == 0)
-			continue;
+		taken++;
 		rc = process_path(globbuf.gl_pathv[i], opts, nthreads,
 				  skipped_errors, relabeled_files);
+		if (rc < 0)
+			errors = rc;
+	}
+
+	/* Nothing else matched: take the name as it is, as GLOB_NOCHECK does. */
+	if (!taken) {
+		rc = process_path(name, opts, nthreads, skipped_errors,
+				  relabeled_files);
 		if (rc < 0)
 			errors = rc;
 	}
