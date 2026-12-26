@@ -6,6 +6,7 @@
 # pair. This needs neither root nor an SELinux enabled system, only the
 # selinux and semanage bindings and seobject importable.
 
+import io
 import os
 import shutil
 import sys
@@ -85,13 +86,17 @@ class FcontextEqualTests(unittest.TestCase):
         self.records.equiv = {}
         self.records.equiv_dist = {}
         self.records.equal_ind = False
+        self.addCleanup(setattr, seobject.fcontextRecords, "equiv_pending", None)
 
     def read_subs(self):
-        # Read file_contexts.subs the way fcontextRecords.__init__() does.
+        # The equivalences are given to libsemanage when the transaction is
+        # committed: read what it would get as file_contexts.subs the way
+        # fcontextRecords.__init__() reads the file.
         equiv = {}
-        if not os.path.exists(self.subs):
+        content = seobject.fcontextRecords.pending_subs()
+        if content is None:
             return equiv
-        with open(self.subs) as fd:
+        with io.StringIO(content) as fd:
             for i in fd.readlines():
                 i = i.strip()
                 if len(i) == 0:

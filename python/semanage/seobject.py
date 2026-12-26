@@ -20,13 +20,13 @@
 #
 #
 
+import errno
 import pwd
 import grp
 import selinux
 import os
 import re
 import sys
-import stat
 import socket
 from semanage import *
 PROGNAME = "selinux-python"
@@ -350,6 +350,12 @@ class semanageRecords:
 
         if self.noreload:
             semanage_set_reload(self.sh, 0)
+        # file_contexts.subs is not part of the policy store. Give the
+        # equivalences that wait for this commit to libsemanage, which
+        # installs the file with the others of the transaction and puts
+        # the old one back if the commit fails, all under the transaction
+        # lock.
+        fcontextRecords.set_equiv(self.sh)
         rc = semanage_commit(self.sh)
         if rc < 0:
             self.mylog.commit(0)
@@ -367,6 +373,7 @@ class semanageRecords:
         if not semanageRecords.transaction:
             raise ValueError(_("Semanage transaction not in progress"))
         semanageRecords.transaction = False
+        fcontextRecords.equiv_pending = None
         self.mylog.commit(0)
         # libsemanage drops the transaction of a handle that disconnects
         if semanage_disconnect(self.sh) < 0 or semanage_connect(self.sh) < 0:
@@ -2446,6 +2453,9 @@ class interfaceRecords(semanageRecords):
 class fcontextRecords(semanageRecords):
 
     valid_types = []
+    # the equivalences as changed in a transaction that is not committed
+    # yet, to be written to file_contexts.subs when it is (None: no change)
+    equiv_pending = None
 
     def __init__(self, args = None):
         semanageRecords.__init__(self, args)
@@ -2455,38 +2465,53 @@ class fcontextRecords(semanageRecords):
         except RuntimeError:
             pass
 
-        self.equiv_dist = {}
+        self.equiv = {}
+        # whether self.equiv is all of file_contexts.subs: commit() writes
+        # the file from it as a whole
+        self.equiv_complete = False
         self.equal_ind = False
         self.read_equiv()
+        self.equiv_dist = self.read_subs(selinux.selinux_file_context_subs_dist_path())
+
+    @staticmethod
+    def read_subs(path):
+        """Return the equivalences of the file path, none if there is no
+        such file. Any other failure to open or read it, and a line that
+        is no equivalence, is an error: what could be read of the file is
+        not all of it."""
+        equiv = {}
         try:
-            fd = selinux.policy_open(selinux.selinux_file_context_subs_dist_path())
-            for i in fd.readlines():
-                i = i.strip()
-                if len(i) == 0:
-                    continue
-                if i.startswith("#"):
-                    continue
-                target, substitute = i.split()
-                self.equiv_dist[target] = substitute
-            fd.close()
-        except IOError:
-            pass
+            fd = selinux.policy_open(path)
+        except OSError as e:
+            if e.errno == errno.ENOENT:
+                return equiv
+            raise ValueError(_("Could not open %s: %s") % (path, e.strerror))
+        try:
+            with fd:
+                for num, i in enumerate(fd, 1):
+                    i = i.strip()
+                    if len(i) == 0:
+                        continue
+                    if i.startswith("#"):
+                        continue
+                    fields = i.split()
+                    if len(fields) != 2:
+                        raise ValueError(_("%s: line %d is not a path equivalence") % (path, num))
+                    equiv[fields[0]] = fields[1]
+        except (OSError, UnicodeError) as e:
+            raise ValueError(_("Could not read %s: %s") % (path, e))
+        return equiv
 
     def read_equiv(self):
-        self.equiv = {}
-        try:
-            fd = selinux.policy_open(selinux.selinux_file_context_subs_path())
-            for i in fd.readlines():
-                i = i.strip()
-                if len(i) == 0:
-                    continue
-                if i.startswith("#"):
-                    continue
-                target, substitute = i.split()
-                self.equiv[target] = substitute
-            fd.close()
-        except IOError:
-            pass
+        # what the transaction in progress has made of them so far
+        if fcontextRecords.equiv_pending is not None:
+            self.equiv = dict(fcontextRecords.equiv_pending)
+            self.equiv_complete = True
+            return
+        # self.equiv is replaced only by all of the file
+        self.equiv_complete = False
+        self.equiv = self.read_subs(selinux.selinux_file_context_subs_path())
+        self.equiv_complete = True
 
     def begin(self):
         semanageRecords.begin(self)
@@ -2495,19 +2520,34 @@ class fcontextRecords(semanageRecords):
         # this one waited for the transaction lock: read it again now.
         self.read_equiv()
 
+    @staticmethod
+    def pending_subs():
+        """The content of file_contexts.subs with the equivalences that
+        wait for the commit, or None if there are none."""
+        equiv = fcontextRecords.equiv_pending
+        if equiv is None:
+            return None
+        content = ""
+        for target in equiv.keys():
+            content += "%s %s\n" % (target, equiv[target])
+        return content
+
+    @staticmethod
+    def set_equiv(sh):
+        """Have the transaction of sh install the equivalences that wait
+        for the commit, if any, as file_contexts.subs."""
+        content = fcontextRecords.pending_subs()
+        if content is None:
+            return
+        fcontextRecords.equiv_pending = None
+        if semanage_fcontext_set_subs(sh, content) < 0:
+            raise ValueError(_("Could not set the file context equivalences"))
+
     def commit(self):
         if self.equal_ind:
-            subs_file = selinux.selinux_file_context_subs_path()
-            tmpfile = "%s.tmp" % subs_file
-            fd = open(tmpfile, "w")
-            for target in self.equiv.keys():
-                fd.write("%s %s\n" % (target, self.equiv[target]))
-            fd.close()
-            try:
-                os.chmod(tmpfile, os.stat(subs_file)[stat.ST_MODE])
-            except:
-                pass
-            os.rename(tmpfile, subs_file)
+            if not self.equiv_complete:
+                raise ValueError(_("Could not read %s") % selinux.selinux_file_context_subs_path())
+            fcontextRecords.equiv_pending = dict(self.equiv)
             self.equal_ind = False
         semanageRecords.commit(self)
 

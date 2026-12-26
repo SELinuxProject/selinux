@@ -120,7 +120,7 @@ class ImportDeletionsTests(unittest.TestCase):
         shutil.rmtree(cls.root)
 
     def setUp(self):
-        for name in (STORE, "final", "subs"):
+        for name in (STORE, "final", "final.prev", os.path.join("etc", "selinux", STORE)):
             self.addCleanup(shutil.rmtree, os.path.join(self.root, name), True)
 
         for name, cil in (("base", BASE_CIL), (MODULE, MODULE_CIL)):
@@ -164,9 +164,10 @@ class ImportDeletionsTests(unittest.TestCase):
         # Answer for the policy of the test store what seobject and the
         # command ask sepolicy about the running one, and keep the file
         # context equivalences, the accounts, the login mappings and the
-        # audit bindings of this system out of it.
-        subs = os.path.join(self.root, "subs")
-        os.mkdir(subs)
+        # audit bindings of this system out of it. The equivalences are
+        # where libsemanage installs them for the test store.
+        subs = os.path.join(self.root, "etc", "selinux", STORE, "contexts", "files")
+        os.makedirs(subs, exist_ok=True)
         types_of = [{"types": ["test_t", "test_data_t"]}]
         audit = types.SimpleNamespace(
             audit_encode_nv_string=lambda name, value, size: "%s=%s" % (name, value))
@@ -310,12 +311,13 @@ class ImportDeletionsTests(unittest.TestCase):
     def test_failed_deletion_changes_nothing(self):
         exported = self.customize()
         args = types.SimpleNamespace(noreload=True)
-        # The first transaction fails: nothing is committed, and the
-        # equivalence, which is not part of the transaction, is put back
+        # The first transaction fails: nothing is committed. That holds
+        # for the equivalence as well, whose file is only written with
+        # the commit, so there is nothing to put back.
         commits, code, stderr = self.fail_import(
             "fcontext -D\nport -d -p tcp 8089\n" + OPT)
-        self.assertEqual((commits, code), (1, 1))
-        self.assertIn("restoring the local customizations", stderr)
+        self.assertEqual((commits, code), (0, 1))
+        self.assertNotIn("restoring the local customizations", stderr)
         self.assertEqual(sorted(command.customizations(args)), sorted(exported))
 
     def test_line_that_cannot_be_parsed(self):
