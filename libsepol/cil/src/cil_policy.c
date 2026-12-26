@@ -35,6 +35,8 @@
 #include <inttypes.h>
 
 #include <sepol/policydb/conditional.h>
+#include <sepol/policydb/hashtab.h>
+#include <sepol/policydb/symtab.h>
 #include <sepol/errcodes.h>
 
 #include "cil_internal.h"
@@ -2165,12 +2167,120 @@ static int cil_check_user_bounds(struct cil_db *db)
 	return rc;
 }
 
+/*
+ * CIL attaches no meaning to a dot in a name, which every type, role and user
+ * in a block has, but checkpolicy reads the type, role or user a.b as bounded
+ * by a.  It bounds a type when it reads its declaration, and a role or a user
+ * in the hierarchy check, which -N turns off.  The policy that it builds from
+ * the policy.conf then differs from this one, or it refuses the policy.conf,
+ * and nothing that could be written to the policy.conf changes that.  Say so
+ * for each such name.
+ */
+static int cil_warn_dotted_names(struct cil_list *decls,
+				 struct cil_list *aliases,
+				 enum cil_flavor flavor)
+{
+	const char *kind = flavor == CIL_TYPE ? "type" :
+			   flavor == CIL_ROLE ? "role" :
+						"user";
+	/* a role or a user is bounded in the hierarchy check */
+	const char *unless = flavor == CIL_TYPE ? "" :
+						  ", unless it is run with -N,";
+	struct cil_list_item *item;
+	struct cil_symtab_datum *datum;
+	struct cil_alias *alias;
+	void *bounds, *implied;
+	char *parent, *dot;
+	symtab_t names;
+	int rc = SEPOL_OK;
+
+	if (symtab_init(&names, 1 << 10) != 0) {
+		cil_log(CIL_ERR, "Out of memory\n");
+		return SEPOL_ERR;
+	}
+
+	/*
+	 * What the policy.conf declares, by name.  An alias stands for its
+	 * type, and an attribute bounds nothing.
+	 */
+	cil_list_for_each(item, decls) {
+		datum = item->data;
+		if (hashtab_insert(names.table, datum->fqn, datum) ==
+		    SEPOL_ENOMEM) {
+			cil_log(CIL_ERR, "Out of memory\n");
+			rc = SEPOL_ERR;
+			goto exit;
+		}
+	}
+	if (aliases != NULL) {
+		cil_list_for_each(item, aliases) {
+			alias = item->data;
+			if (alias->actual == NULL) {
+				continue;
+			}
+			if (hashtab_insert(names.table, alias->datum.fqn,
+					   alias->actual) == SEPOL_ENOMEM) {
+				cil_log(CIL_ERR, "Out of memory\n");
+				rc = SEPOL_ERR;
+				goto exit;
+			}
+		}
+	}
+
+	cil_list_for_each(item, decls) {
+		datum = item->data;
+		dot = strrchr(datum->fqn, '.');
+		if (dot == NULL) {
+			continue;
+		}
+
+		switch (flavor) {
+		case CIL_TYPE:
+			bounds = ((struct cil_type *)datum)->bounds;
+			break;
+		case CIL_ROLE:
+			bounds = ((struct cil_role *)datum)->bounds;
+			break;
+		default:
+			bounds = ((struct cil_user *)datum)->bounds;
+			break;
+		}
+
+		parent = cil_strdup(datum->fqn);
+		parent[dot - datum->fqn] = '\0';
+		implied = hashtab_search(names.table, parent);
+
+		if (implied == NULL) {
+			cil_log(CIL_WARN,
+				"checkpolicy%s refuses the %s %s in a policy.conf: it reads the name as bounds by a %s %s, and there is none\n",
+				unless, kind, datum->fqn, kind, parent);
+		} else if (implied != bounds && flavor == CIL_TYPE &&
+			   bounds != NULL) {
+			cil_log(CIL_WARN,
+				"checkpolicy refuses the type %s in a policy.conf: it reads the name as bounds by %s, and the type is bounded by %s\n",
+				datum->fqn, parent, DATUM(bounds)->fqn);
+		} else if (implied != bounds) {
+			cil_log(CIL_WARN,
+				"checkpolicy%s takes the %s %s in a policy.conf as bounded by %s, which it is not in this policy\n",
+				unless, kind, datum->fqn, parent);
+		}
+
+		free(parent);
+	}
+
+exit:
+	symtab_destroy(&names);
+
+	return rc;
+}
+
 int cil_gen_policy(FILE *out, struct cil_db *db)
 {
 	unsigned i;
 	struct cil_tree_node *head = db->ast->root;
 	struct cil_list *lists[CIL_LIST_NUM_LISTS];
 	int rc_role, rc_user;
+	int rc = SEPOL_ERR;
 
 	if (db->disable_neverallow != CIL_TRUE) {
 		rc_role = cil_check_role_bounds(db);
@@ -2185,6 +2295,16 @@ int cil_gen_policy(FILE *out, struct cil_db *db)
 	}
 
 	cil_gather_statements(head, lists);
+
+	if (cil_warn_dotted_names(lists[CIL_LIST_TYPE],
+				  lists[CIL_LIST_TYPEALIAS],
+				  CIL_TYPE) != SEPOL_OK ||
+	    cil_warn_dotted_names(lists[CIL_LIST_ROLE], NULL, CIL_ROLE) !=
+		    SEPOL_OK ||
+	    cil_warn_dotted_names(lists[CIL_LIST_USER], NULL, CIL_USER) !=
+		    SEPOL_OK) {
+		goto exit;
+	}
 
 	cil_class_decls_to_policy(out, db->classorder);
 
@@ -2263,9 +2383,12 @@ int cil_gen_policy(FILE *out, struct cil_db *db)
 	cil_pcidevicecons_to_policy(out, db->pcidevicecon, db->mls);
 	cil_devicetreecons_to_policy(out, db->devicetreecon, db->mls);
 
+	rc = SEPOL_OK;
+
+exit:
 	for (i = 0; i < CIL_LIST_NUM_LISTS; i++) {
 		cil_list_destroy(&lists[i], CIL_FALSE);
 	}
 
-	return SEPOL_OK;
+	return rc;
 }
