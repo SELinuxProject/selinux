@@ -2,3 +2,4 @@
 /test-include
 /test-read-back
 /test-client-table
+/test-suffix-regexp
