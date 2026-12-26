@@ -378,6 +378,13 @@ int main(int argc, char *argv[])
 		exit(EX_OSERR);
 	}
 
+	/* select() cannot watch a descriptor that does not fit in an fd_set. */
+	if (pty_master >= FD_SETSIZE) {
+		fprintf(stderr, "pty master fd %d is too large for select()\n",
+			pty_master);
+		exit(EX_OSERR);
+	}
+
 	/*
 	 * Before there is a child, and so before any input is passed on:
 	 * what is waiting on the standard input would be echoed to the

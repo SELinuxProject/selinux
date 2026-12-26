@@ -12,6 +12,7 @@ newrole/tests/test_tty_restore
 newrole/tests/test_controlling_tty
 run_init/open_init_pty
 run_init/run_init
+run_init/tests/test-open-init-pty-fds
 secon/secon
 semodule/semodule
 sestatus/sestatus

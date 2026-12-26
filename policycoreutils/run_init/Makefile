@@ -32,6 +32,11 @@ all: $(TARGETS)
 open_init_pty: open_init_pty.c
 	$(LINK.c) $^ -ldl -lutil -o $@
 
+tests/test-open-init-pty-fds: tests/test_open_init_pty_fds.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $<
+
+test: open_init_pty tests/test-open-init-pty-fds
+	./tests/test-open-init-pty-fds ./open_init_pty
 
 install: all
 	test -d $(DESTDIR)$(SBINDIR)      || install -m 755 -d $(DESTDIR)$(SBINDIR)
@@ -51,7 +56,7 @@ ifeq ($(PAMH), y)
 endif
 
 clean:
-	-rm -f $(TARGETS) *.o 
+	-rm -f $(TARGETS) *.o tests/test-open-init-pty-fds
 
 relabel: install
 	/sbin/restorecon $(DESTDIR)$(SBINDIR)/run_init $(DESTDIR)$(SBINDIR)/open_init_pty
