@@ -186,8 +186,12 @@ class PolicyGenerator:
         """Return the generated module"""
         return self.module
 
-    def __add_av_rule(self, av):
+    def __add_av_rule(self, av, xperm_ops=()):
         """Add access vector rule.
+
+        The permissions in xperm_ops are left to the extended permission
+        rules. When no other permission is denied, no rule is added and
+        its comment is returned for the extended permission rule.
         """
         rule = refpolicy.AVRule(av)
 
@@ -257,16 +261,29 @@ class PolicyGenerator:
                 # goes without the hint.
                 pass
 
-        self.module.children.append(rule)
+        rule.perms.difference_update(xperm_ops)
+        if not rule.perms:
+            return rule.comment
 
-    def __add_ext_av_rules(self, av):
+        self.module.children.append(rule)
+        return ""
+
+    def __add_ext_av_rules(self, av, xperm_ops=(), comment=""):
         """Add extended permission access vector rules.
+
+        The operations in xperm_ops have no access vector rule: the first
+        of their rules gets the comment of that rule, and each of them a
+        note on the kernels where it has no effect by itself.
         """
         for op in av.xperms.keys():
             extrule = refpolicy.AVExtRule(av, op)
 
             if self.dontaudit:
                 extrule.rule_type = extrule.DONTAUDITXPERM
+
+            if op in xperm_ops:
+                extrule.comment = comment + "\n%s!!!! Before Linux 5.11 this rule only has an effect when the policy has an allowxperm rule for the same source type, target type and class." % self.comment_start
+                comment = ""
 
             self.module.children.append(extrule)
 
@@ -291,9 +308,16 @@ class PolicyGenerator:
 
         # Generate the raw allow rules from the filtered list
         for av in raw_allow:
-            self.__add_av_rule(av)
+            xperm_ops = ()
+            if self.dontaudit and self.xperms:
+                # A dontaudit rule for ioctl would stop the audit of every
+                # ioctl command, and a dontauditxperm rule beside it would
+                # change nothing. Only write the dontauditxperm rule, unless
+                # ioctl was also denied without a command.
+                xperm_ops = [op for op in av.xperms if op not in av.no_xperms]
+            comment = self.__add_av_rule(av, xperm_ops)
             if self.xperms and av.xperms:
-                self.__add_ext_av_rules(av)
+                self.__add_ext_av_rules(av, xperm_ops, comment)
 
     def add_role_types(self, role_type_set):
         for role_type in role_type_set:
@@ -455,6 +479,14 @@ def gen_requires(module):
             r.types.update(avrule.tgt_types)
             for obj in avrule.obj_classes:
                 r.add_obj_class(obj, avrule.perms)
+
+        # An extended permission rule can be the only rule for a
+        # target type and class.
+        for avextrule in node.avextrules():
+            r.types.update(avextrule.src_types)
+            r.types.update(avextrule.tgt_types)
+            for obj in avextrule.obj_classes:
+                r.add_obj_class(obj, [avextrule.operation])
 
         for ifcall in node.interface_calls():
             for arg in ifcall.args:

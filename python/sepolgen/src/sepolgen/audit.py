@@ -555,6 +555,9 @@ class AuditParser:
                     xperm_set = refpolicy.XpermSet()
                     xperm_set.add(avc.ioctlcmd)
                     av.xperms["ioctl"] = xperm_set
+                elif "ioctl" in avc.accesses:
+                    # ioctl was denied and the command is not known
+                    av.no_xperms.add("ioctl")
 
                 av_set.add_av(av, audit_msg=avc)
 

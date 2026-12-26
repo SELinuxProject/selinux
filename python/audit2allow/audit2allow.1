@@ -103,7 +103,13 @@ This attempts to match denials against interfaces and may be inaccurate.
 Only process messages with a type that matches this regex
 .TP
 .B "\-x" | "\-\-xperms"
-Generate extended permission access vector rules
+Generate extended permission access vector rules.
+With
+.BR \-D ,
+a denied ioctl command only gets a dontauditxperm rule: a dontaudit rule
+for ioctl would stop the audit of every command.
+Before Linux 5.11, a dontauditxperm rule only has an effect when the policy
+has an allowxperm rule for the same source type, target type and class.
 .TP
 .B "\-w" | "\-\-why"
 Translates SELinux audit messages into a description of why the access was denied
