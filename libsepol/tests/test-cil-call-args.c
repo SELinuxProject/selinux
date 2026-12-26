@@ -1,8 +1,12 @@
+#define _GNU_SOURCE
+
 #include "test-cil-call-args.h"
 
 #include <sepol/cil/cil.h>
 #include <sepol/policydb/policydb.h>
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /*
@@ -355,8 +359,110 @@ static void test_cil_call_args_optional(void)
 	sepol_policydb_free(pdb);
 }
 
+/*
+ * An anonymous argument that names something that a disabled optional
+ * declares cannot be resolved: an optional with such a call is disabled
+ * as well, and a policy with such a call outside of an optional is not
+ * built.
+ */
+static void test_cil_call_args_disabled_declaration(void)
+{
+	static const char macros[] =
+		"(allow kernel_t data_t (file (read)))\n"
+		"(macro label ((user U) (level L) (levelrange R))\n"
+		"  (userlevel U L)\n"
+		"  (userrange U R))\n"
+		"(macro clear ((user U) (categoryset C))\n"
+		"  (userlevel U (s0))\n"
+		"  (userrange U ((s0) (s1 (C)))))\n";
+	static const char sens_alias[] =
+		"(sensitivityalias gone) (sensitivityaliasactual gone s1)";
+	static const char cat_alias[] =
+		"(categoryalias gone) (categoryaliasactual gone c0)";
+	static const char cat_set[] = "(categoryset gone (c0))";
+	static const struct {
+		const char *decl;
+		const char *call;
+	} tests[] = {
+		{ sens_alias, "(call label (dep_u (s0) ((s0) (gone))))" },
+		{ sens_alias, "(call label (dep_u (gone) ((s0) (s1))))" },
+		{ cat_alias, "(call clear (dep_u (gone)))" },
+		{ cat_set, "(call clear (dep_u (gone)))" },
+		{ cat_set, "(call label (dep_u (s0 (gone)) ((s0) (s1))))" },
+		{ cat_set, "(call label (dep_u (s0) ((s0) (s1 (gone)))))" },
+	};
+	sepol_policydb_t *pdb;
+	char *policy;
+	size_t i;
+
+	for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+		/* the declaration stays: the call is resolved */
+		CU_ASSERT_FATAL(asprintf(&policy,
+					 "%s"
+					 "(optional kept %s)\n"
+					 "(optional dependent\n"
+					 "  (user dep_u)\n"
+					 "  (userrole dep_u r)\n"
+					 "  %s)\n",
+					 macros, tests[i].decl,
+					 tests[i].call) >= 0);
+		pdb = compile("kept.cil", policy);
+		free(policy);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(pdb);
+		CU_ASSERT_PTR_NOT_NULL(
+			hashtab_search(pdb->p.p_users.table, "dep_u"));
+		sepol_policydb_free(pdb);
+
+		/* the declaration goes, and the optional of the call */
+		CU_ASSERT_FATAL(
+			asprintf(
+				&policy,
+				"%s"
+				"(optional disabled %s\n"
+				"  (allow kernel_t missing_t (file (read))))\n"
+				"(optional dependent\n"
+				"  (user dep_u)\n"
+				"  (userrole dep_u r)\n"
+				"  %s)\n"
+				"(optional independent\n"
+				"  (user keep_u)\n"
+				"  (userrole keep_u r)\n"
+				"  (call label (keep_u (s0) ((s0) (s1 (c0))))))\n",
+				macros, tests[i].decl, tests[i].call) >= 0);
+		pdb = compile("disabled.cil", policy);
+		free(policy);
+		CU_ASSERT_PTR_NOT_NULL_FATAL(pdb);
+		CU_ASSERT_PTR_NULL(
+			hashtab_search(pdb->p.p_users.table, "dep_u"));
+		CU_ASSERT_PTR_NOT_NULL(
+			hashtab_search(pdb->p.p_users.table, "keep_u"));
+		sepol_policydb_free(pdb);
+
+		/* the declaration goes, and the call cannot */
+		CU_ASSERT_FATAL(
+			asprintf(&policy,
+				 "%s"
+				 "(optional disabled %s\n"
+				 "  (allow kernel_t missing_t (file (read))))\n"
+				 "(user dep_u)\n"
+				 "(userrole dep_u r)\n"
+				 "%s\n",
+				 macros, tests[i].decl, tests[i].call) >= 0);
+		pdb = compile("required.cil", policy);
+		free(policy);
+		CU_ASSERT_PTR_NULL(pdb);
+		if (pdb)
+			sepol_policydb_free(pdb);
+	}
+}
+
 int cil_call_args_add_tests(CU_pSuite suite)
 {
+	if (NULL == CU_add_test(suite, "cil_call_args_disabled_declaration",
+				test_cil_call_args_disabled_declaration)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
 	if (NULL == CU_add_test(suite, "cil_call_args_namespace",
 				test_cil_call_args_namespace)) {
 		CU_cleanup_registry();
