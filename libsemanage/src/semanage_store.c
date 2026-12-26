@@ -979,7 +979,13 @@ int semanage_copy_file(semanage_handle_t *sh, const char *src, const char *dst,
 	char buf[4192];
 	mode_t mask;
 
-	n = snprintf(tmp, PATH_MAX, "%s.tmp", dst);
+	/*
+	 * The copy is first written to a file next to dst.  Its name must not
+	 * be one that another file of that directory can have: the files in
+	 * modules/disabled are named after modules, "NAME.tmp" is the name
+	 * of a module, and '~' is a character that no module name has.
+	 */
+	n = snprintf(tmp, PATH_MAX, "%s~tmp", dst);
 	if (n < 0 || n >= PATH_MAX)
 		return -1;
 
