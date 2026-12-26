@@ -23,6 +23,7 @@
 #include "test-ebitmap.h"
 #include "test-linker.h"
 #include "test-cil-netifcon.h"
+#include "test-cil-policy-conf.h"
 #include "test-expander.h"
 #include "test-expander-xperms.h"
 #include "test-deps.h"
@@ -90,6 +91,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(cond_normalize);
 	DECLARE_SUITE(linker);
 	DECLARE_SUITE(cil_netifcon);
+	DECLARE_SUITE(cil_policy_conf);
 	DECLARE_SUITE(expander);
 	DECLARE_SUITE(expander_xperms);
 	DECLARE_SUITE(deps);
