@@ -226,6 +226,7 @@ int cil_gen_node(struct cil_db *db, struct cil_tree_node *ast_node,
 {
 	int rc = SEPOL_ERR;
 	symtab_t *symtab = NULL;
+	struct cil_tree_node *namespace = ast_node->parent;
 
 	rc = cil_verify_name(db, (const char *)key, nflavor);
 	if (rc != SEPOL_OK) {
@@ -245,9 +246,15 @@ int cil_gen_node(struct cil_db *db, struct cil_tree_node *ast_node,
 		goto exit;
 	}
 
-	if (ast_node->parent->flavor == CIL_MACRO) {
+	/* An optional or a line mark has no symtab: the one above it is used */
+	while (namespace->flavor == CIL_OPTIONAL ||
+	       namespace->flavor == CIL_SRC_INFO) {
+		namespace = namespace->parent;
+	}
+
+	if (namespace->flavor == CIL_MACRO) {
 		rc = cil_verify_decl_does_not_shadow_macro_parameter(
-			ast_node->parent->data, ast_node, key);
+			namespace->data, ast_node, key);
 		if (rc != SEPOL_OK) {
 			goto exit;
 		}
