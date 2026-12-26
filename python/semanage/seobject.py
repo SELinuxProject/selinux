@@ -731,8 +731,10 @@ class loginRecords(semanageRecords):
 
         try:
             self.begin()
-            for u in ulist:
-                self.__delete(semanage_seuser_get_name(u))
+            # A name that the local file has twice is deleted once: the
+            # deletion removes every record of it.
+            for name in dict.fromkeys(semanage_seuser_get_name(u) for u in ulist):
+                self.__delete(name)
             self.commit()
         except ValueError as error:
             raise error
@@ -1033,8 +1035,10 @@ class seluserRecords(semanageRecords):
 
         try:
             self.begin()
-            for u in ulist:
-                self.__delete(semanage_user_get_name(u))
+            # A name that the local file has twice is deleted once: the
+            # deletion removes every record of it.
+            for name in dict.fromkeys(semanage_user_get_name(u) for u in ulist):
+                self.__delete(name)
             self.commit()
         except ValueError as error:
             self.mylog.commit(0)
@@ -2160,8 +2164,10 @@ class nodeRecords(semanageRecords):
             raise ValueError(_("Could not deleteall node mappings"))
 
         self.begin()
-        for node in nlist:
-            self.__delete(semanage_node_get_addr(self.sh, node)[1], semanage_node_get_mask(self.sh, node)[1], self.protocol[semanage_node_get_proto(node)])
+        # A node that the local file has twice is deleted once: the
+        # deletion removes every record of it.
+        for key in dict.fromkeys((semanage_node_get_addr(self.sh, node)[1], semanage_node_get_mask(self.sh, node)[1], self.protocol[semanage_node_get_proto(node)]) for node in nlist):
+            self.__delete(*key)
         self.commit()
 
     def get_all(self, locallist=0):
@@ -2378,8 +2384,10 @@ class interfaceRecords(semanageRecords):
             raise ValueError(_("Could not delete all interface  mappings"))
 
         self.begin()
-        for i in ulist:
-            self.__delete(semanage_iface_get_name(i))
+        # A name that the local file has twice is deleted once: the
+        # deletion removes every record of it.
+        for name in dict.fromkeys(semanage_iface_get_name(i) for i in ulist):
+            self.__delete(name)
         self.commit()
 
     def get_all(self, locallist=0):
@@ -3075,6 +3083,10 @@ class booleanRecords(semanageRecords):
 
         for boolean in self.blist:
             name = semanage_bool_get_name(boolean)
+            # booleans.subs_dist can turn several local records into records
+            # of one boolean, deleting it removes all of them
+            if name in deleted:
+                continue
             deleted.append(name)
             self.__delete(name)
 

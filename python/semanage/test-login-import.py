@@ -183,6 +183,27 @@ class LoginImportTests(unittest.TestCase):
         self.trans.finish()
         self.assertNotIn("seventh", self.logins.get_all())
 
+    def test_deleteall_duplicate_lines(self):
+        "Verify the deletion of all mappings when seusers.local has a login twice"
+        self.trans.finish()
+        local = os.path.join(self.root, STORE, "active", "seusers.local")
+        with open(local, "w") as f:
+            f.write("eighth:system_u:s0\neighth:system_u:s0\n")
+        # Build the policy of the store with them
+        self.assertGreaterEqual(semanage.semanage_begin_transaction(self.sh), 0)
+        semanage.semanage_set_rebuild(self.sh, 1)
+        self.assertGreaterEqual(semanage.semanage_commit(self.sh), 0)
+        (rc, ulist) = semanage.semanage_seuser_list_local(self.sh)
+        self.assertGreaterEqual(rc, 0)
+        self.assertEqual([semanage.semanage_seuser_get_name(u) for u in ulist],
+                         ["eighth", "eighth"])
+
+        self.logins.deleteall()
+        self.assertEqual(self.logins.get_all(True), {})
+        with open(local) as f:
+            lines = [l for l in f.read().splitlines() if l and not l.startswith("#")]
+        self.assertEqual(lines, [])
+
     def test_missing_user(self):
         self.logins.add("fifth", "missing_u", "s0")
         with self.assertRaises((OSError, ValueError)):

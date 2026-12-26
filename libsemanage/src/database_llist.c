@@ -279,9 +279,14 @@ err:
 int dbase_llist_del(semanage_handle_t *handle __attribute__((unused)),
 		    dbase_llist_t *dbase, const record_key_t *key)
 {
-	cache_entry_t *ptr, *prev = NULL;
+	cache_entry_t *ptr, *next, *prev = NULL;
 
-	for (ptr = dbase->cache; ptr != NULL; ptr = ptr->next) {
+	/* Keys are not necessarily unique in the cache, e.g. two lines of
+	 * booleans.local can name the same boolean once booleans.subs_dist
+	 * is applied. Remove every match, otherwise a record that was
+	 * overridden so far silently takes effect. */
+	for (ptr = dbase->cache; ptr != NULL; ptr = next) {
+		next = ptr->next;
 		if (!dbase->rtable->compare(ptr->data, key)) {
 			if (prev != NULL)
 				prev->next = ptr->next;
@@ -297,7 +302,6 @@ int dbase_llist_del(semanage_handle_t *handle __attribute__((unused)),
 			dbase->cache_sz--;
 			free(ptr);
 			dbase->modified = 1;
-			return STATUS_SUCCESS;
 		} else
 			prev = ptr;
 	}

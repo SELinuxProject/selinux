@@ -23,6 +23,7 @@
 #include "test_utilities.h"
 #include "test_handle.h"
 #include "test_bool.h"
+#include "test_bool_duplicate.h"
 #include "test_fcontext.h"
 #include "test_iface.h"
 #include "test_ibendport.h"
@@ -78,6 +79,7 @@ static bool do_tests(int interactive, int verbose)
 	DECLARE_SUITE(semanage_utilities);
 	DECLARE_SUITE(handle);
 	DECLARE_SUITE(boolean);
+	DECLARE_SUITE(boolean_duplicate);
 	DECLARE_SUITE(fcontext);
 	DECLARE_SUITE(iface);
 	DECLARE_SUITE(ibendport);
