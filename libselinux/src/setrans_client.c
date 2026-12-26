@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/uio.h>
 #include "selinux_internal.h"
@@ -28,10 +29,13 @@ static unsigned char has_setrans;
 // Simple cache
 static __thread char *prev_t2r_trans = NULL;
 static __thread char *prev_t2r_raw = NULL;
+static __thread time_t prev_t2r_time;
 static __thread char *prev_r2t_trans = NULL;
 static __thread char *prev_r2t_raw = NULL;
+static __thread time_t prev_r2t_time;
 static __thread char *prev_r2c_trans = NULL;
 static __thread char *prev_r2c_raw = NULL;
+static __thread time_t prev_r2c_time;
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static pthread_key_t destructor_key;
@@ -286,6 +290,25 @@ out:
 	return ret;
 }
 
+/*
+ * setrans_cache_time
+ *
+ * mcstransd does not tell its clients when its translations were reloaded
+ * or when it was restarted, so a cached result is only reused during the
+ * second in which it was obtained.
+ * Returns:  the current time in seconds
+ *           (time_t)-1 if it is unavailable; the cache must not be used
+ */
+static time_t setrans_cache_time(void)
+{
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0)
+		return (time_t)-1;
+
+	return ts.tv_sec;
+}
+
 static void setrans_thread_destructor(void __attribute__((unused)) * unused)
 {
 	free(prev_t2r_trans);
@@ -330,6 +353,8 @@ static void init_context_translations(void)
 
 int selinux_trans_to_raw_context(const char *trans, char **rawp)
 {
+	time_t now;
+
 	if (!trans) {
 		*rawp = NULL;
 		return 0;
@@ -343,7 +368,9 @@ int selinux_trans_to_raw_context(const char *trans, char **rawp)
 		goto out;
 	}
 
-	if (prev_t2r_trans && strcmp(prev_t2r_trans, trans) == 0) {
+	now = setrans_cache_time();
+	if (prev_t2r_trans && now != (time_t)-1 && prev_t2r_time == now &&
+	    strcmp(prev_t2r_trans, trans) == 0) {
 		*rawp = strdup(prev_t2r_raw);
 	} else {
 		free(prev_t2r_trans);
@@ -361,6 +388,7 @@ int selinux_trans_to_raw_context(const char *trans, char **rawp)
 				free(prev_t2r_trans);
 				prev_t2r_trans = NULL;
 			}
+			prev_t2r_time = now;
 		}
 	}
 out:
@@ -369,6 +397,8 @@ out:
 
 int selinux_raw_to_trans_context(const char *raw, char **transp)
 {
+	time_t now;
+
 	if (!raw) {
 		*transp = NULL;
 		return 0;
@@ -382,7 +412,9 @@ int selinux_raw_to_trans_context(const char *raw, char **transp)
 		goto out;
 	}
 
-	if (prev_r2t_raw && strcmp(prev_r2t_raw, raw) == 0) {
+	now = setrans_cache_time();
+	if (prev_r2t_raw && now != (time_t)-1 && prev_r2t_time == now &&
+	    strcmp(prev_r2t_raw, raw) == 0) {
 		*transp = strdup(prev_r2t_trans);
 	} else {
 		free(prev_r2t_raw);
@@ -400,6 +432,7 @@ int selinux_raw_to_trans_context(const char *raw, char **transp)
 				free(prev_r2t_raw);
 				prev_r2t_raw = NULL;
 			}
+			prev_r2t_time = now;
 		}
 	}
 out:
@@ -408,6 +441,8 @@ out:
 
 int selinux_raw_context_to_color(const char *raw, char **transp)
 {
+	time_t now;
+
 	if (!raw) {
 		*transp = NULL;
 		return -1;
@@ -423,7 +458,9 @@ int selinux_raw_context_to_color(const char *raw, char **transp)
 		return -1;
 	}
 
-	if (prev_r2c_raw && strcmp(prev_r2c_raw, raw) == 0) {
+	now = setrans_cache_time();
+	if (prev_r2c_raw && now != (time_t)-1 && prev_r2c_time == now &&
+	    strcmp(prev_r2c_raw, raw) == 0) {
 		*transp = strdup(prev_r2c_trans);
 	} else {
 		free(prev_r2c_raw);
@@ -441,6 +478,7 @@ int selinux_raw_context_to_color(const char *raw, char **transp)
 				free(prev_r2c_raw);
 				prev_r2c_raw = NULL;
 			}
+			prev_r2c_time = now;
 		}
 	}
 out:

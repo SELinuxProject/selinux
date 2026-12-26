@@ -84,6 +84,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-restorecon-foreign-proc
 	./test-matchpathcon-realpath
 	./test-avcstat
+	./test-setrans-cache
 	./test-audit2why-reason-buf
 	./test-avc-open-setenforce
 	./test-context-check-failure
@@ -162,6 +163,7 @@ clean:
 	rm -f test-matchpathcon-realpath
 	rm -f test-restorecon-mounts
 	rm -f test-avcstat
+	rm -f test-setrans-cache
 	rm -f test-audit2why-reason-buf
 	rm -f test-class-cache-flush
 	rm -f test-label-init-failure
@@ -426,6 +428,10 @@ test-restorecon-mounts: test_restorecon_mounts.c ../src/libselinux.a
 test: test-avcstat
 test-avcstat: test_avcstat.c ../utils/avcstat.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $<
+
+test: test-setrans-cache
+test-setrans-cache: test_setrans_cache.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=access,--wrap=connect,--wrap=clock_gettime $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-audit2why-reason-buf
 test-audit2why-reason-buf: test_audit2why_reason_buf.c python-stub/Python.h ../src/audit2why.c ../src/libselinux.a ../../libsepol/src/libsepol.a
