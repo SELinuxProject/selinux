@@ -1029,6 +1029,7 @@ int cil_get_symtab(struct cil_tree_node *ast_node, symtab_t **symtab,
 		   enum cil_sym_index sym_index);
 int cil_string_to_uint32(const char *string, uint32_t *value, int base);
 int cil_string_to_uint64(const char *string, uint64_t *value, int base);
+int cil_level_equals(struct cil_level *low, struct cil_level *high);
 
 void cil_sort_init(struct cil_sort **sort);
 void cil_sort_destroy(struct cil_sort **sort);

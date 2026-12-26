@@ -1618,7 +1618,7 @@ exit:
 	return rc;
 }
 
-static int cil_level_equals(struct cil_level *low, struct cil_level *high)
+int cil_level_equals(struct cil_level *low, struct cil_level *high)
 {
 	int rc;
 	struct ebitmap elow;

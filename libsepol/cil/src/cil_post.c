@@ -2197,6 +2197,22 @@ static int __cil_post_db_cat_helper(struct cil_tree_node *node,
 		}
 		break;
 	}
+	case CIL_USERLEVEL: {
+		struct cil_userlevel *userlevel = node->data;
+		rc = __evaluate_level_expression(userlevel->level, db);
+		if (rc != SEPOL_OK) {
+			goto exit;
+		}
+		break;
+	}
+	case CIL_USERRANGE: {
+		struct cil_userrange *userrange = node->data;
+		rc = __evaluate_levelrange_expression(userrange->range, db);
+		if (rc != SEPOL_OK) {
+			goto exit;
+		}
+		break;
+	}
 	case CIL_SELINUXUSERDEFAULT:
 	case CIL_SELINUXUSER: {
 		struct cil_selinuxuser *selinuxuser = node->data;
