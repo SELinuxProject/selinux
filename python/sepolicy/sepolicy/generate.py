@@ -379,7 +379,8 @@ class policy:
         self.dirs = {}
         self.found_tcp_ports = []
         self.found_udp_ports = []
-        self.need_tcp_type = False
+        self.need_in_tcp_type = False
+        self.need_out_tcp_type = False
         self.need_udp_type = False
         self.admin_domains = []
         self.existing_domains = []
@@ -606,7 +607,7 @@ allow %s_t %s_t:%s_socket name_%s;
         for i in self.in_tcp[PORTS]:
             rec = self.find_port(int(i), "tcp")
             if rec is None:
-                self.need_tcp_type = True
+                self.need_in_tcp_type = True
             else:
                 port_name = rec[0][:-2]
                 line = self.generate_network_action("tcp", "bind", port_name)
@@ -617,7 +618,7 @@ allow %s_t %s_t:%s_socket name_%s;
         for i in self.out_tcp[PORTS]:
             rec = self.find_port(int(i), "tcp")
             if rec is None:
-                self.need_tcp_type = True
+                self.need_out_tcp_type = True
             else:
                 port_name = rec[0][:-2]
                 line = self.generate_network_action("tcp", "connect", port_name)
@@ -636,7 +637,7 @@ allow %s_t %s_t:%s_socket name_%s;
                 if line not in self.found_udp_ports:
                     self.found_udp_ports.append(line)
 
-        if self.need_udp_type is True or self.need_tcp_type is True:
+        if self.need_udp_type is True or self.need_in_tcp_type is True or self.need_out_tcp_type is True:
             return re.sub("TEMPLATETYPE", self.name, network.te_types)
         return ""
 
@@ -696,10 +697,10 @@ allow %s_t %s_t:%s_socket name_%s;
                 if self.use_in_tcp():
                     newte += re.sub("TEMPLATETYPE", self.name, network.te_in_tcp)
 
-                    if self.need_tcp_type and len(self.in_tcp[PORTS]) > 0:
+                    if self.need_in_tcp_type:
                         newte += re.sub("TEMPLATETYPE", self.name, network.te_in_need_port_tcp)
 
-                if self.need_tcp_type and len(self.out_tcp[PORTS]) > 0:
+                if self.need_out_tcp_type:
                     newte += re.sub("TEMPLATETYPE", self.name, network.te_out_need_port_tcp)
 
                 if self.in_tcp[ALL]:
