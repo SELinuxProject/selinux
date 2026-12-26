@@ -383,22 +383,6 @@
   }
 }
 
-%exception semanage_bool_compare {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_bool_compare2 {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
 %exception semanage_bool_set_name {
   $action
   if (result < 0) {
@@ -440,22 +424,6 @@
 }
 
 %exception semanage_user_key_extract {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_user_compare {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_user_compare2 {
   $action
   if (result < 0) {
      PyErr_SetFromErrno(PyExc_OSError);
@@ -567,22 +535,6 @@
   }
 }
 
-%exception semanage_seuser_compare {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_seuser_compare2 {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
 %exception semanage_seuser_set_name {
   $action
   if (result < 0) {
@@ -687,22 +639,6 @@
   }
 }
 
-%exception semanage_iface_compare {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_iface_compare2 {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
 %exception semanage_iface_key_create {
   $action
   if (result < 0) {
@@ -752,22 +688,6 @@
 }
 
 %exception semanage_iface_clone {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_port_compare {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_port_compare2 {
   $action
   if (result < 0) {
      PyErr_SetFromErrno(PyExc_OSError);
@@ -832,22 +752,6 @@
 }
 
 %exception semanage_port_clone {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_ibpkey_compare {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_ibpkey_compare2 {
   $action
   if (result < 0) {
      PyErr_SetFromErrno(PyExc_OSError);
@@ -927,22 +831,6 @@
   }
 }
 
-%exception semanage_ibendport_compare {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_ibendport_compare2 {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
 %exception semanage_ibendport_key_create {
   $action
   if (result < 0) {
@@ -1000,22 +888,6 @@
 }
 
 %exception semanage_ibendport_clone {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_node_compare {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_node_compare2 {
   $action
   if (result < 0) {
      PyErr_SetFromErrno(PyExc_OSError);
@@ -1368,22 +1240,6 @@
 }
 
 %exception semanage_user_list {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_fcontext_compare {
-  $action
-  if (result < 0) {
-     PyErr_SetFromErrno(PyExc_OSError);
-     SWIG_fail;
-  }
-}
-
-%exception semanage_fcontext_compare2 {
   $action
   if (result < 0) {
      PyErr_SetFromErrno(PyExc_OSError);

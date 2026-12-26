@@ -209,12 +209,15 @@ test-genhomedircon-minuid: regression/test_genhomedircon_minuid.c ../src/genhome
 
 # Requires SWIG, Python development headers and the built shared library.
 PYTHON ?= python3
-.PHONY: test-python-module-buffer test-python-module-strings
+.PHONY: test-python-module-buffer test-python-module-strings test-python-compare
 test-python-module-buffer:
 	$(PYTHON) regression/test_module_buffer.py
 
 test-python-module-strings:
 	$(PYTHON) regression/test_module_strings.py
+
+test-python-compare:
+	$(PYTHON) regression/test_compare.py
 
 test: test-commit-last-module
 test-commit-last-module: regression/test_commit_last_module.c ../src/libsemanage.a

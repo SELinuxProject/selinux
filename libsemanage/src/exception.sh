@@ -1,4 +1,8 @@
 function except() {
+case $1 in
+    semanage_*_compare|semanage_*_compare2) # an ordering, not an error, when < 0
+    ;;
+    *)
 echo "
 %exception $1 {
   \$action
@@ -7,6 +11,8 @@ echo "
      SWIG_fail;
   }
 }"
+;;
+esac
 }
 if ! ${CC:-gcc} -x c -c -I../include -o temp.o - -aux-info temp.aux < ../include/semanage/semanage.h
 then
