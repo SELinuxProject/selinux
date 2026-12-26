@@ -780,7 +780,13 @@ static char *create_tmpdir(const char *src, struct stat *src_st,
 			goto err;
 	}
 
-	if (asprintf(&tmpdir, "/tmp/.sandbox-%s-XXXXXX", pwd->pw_name) == -1) {
+	/*
+	 * The directory is named after the UID of the caller.  Its name is
+	 * not used: it comes from the name service and need not be a single
+	 * path component.
+	 */
+	if (asprintf(&tmpdir, "/tmp/.sandbox-%u-XXXXXX",
+		     (unsigned int)pwd->pw_uid) == -1) {
 		fprintf(stderr, _("Out of memory\n"));
 		tmpdir = NULL;
 		goto err;
