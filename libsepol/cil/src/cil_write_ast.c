@@ -609,9 +609,12 @@ void cil_write_ast_node(FILE *out, struct cil_tree_node *node)
 	}
 	case CIL_BLOCKINHERIT: {
 		struct cil_blockinherit *inherit = node->data;
-		fprintf(out, "(blockinherit %s)\n",
+		fprintf(out, "(blockinherit %s",
 			datum_or_str(DATUM(inherit->block),
 				     inherit->block_str));
+		if (!node->cl_head)
+			fprintf(out, ")");
+		fprintf(out, "\n");
 		break;
 	}
 	case CIL_IN: {
