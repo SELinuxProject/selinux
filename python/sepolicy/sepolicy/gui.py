@@ -2457,6 +2457,7 @@ class SELinuxGui():
         self.finish_init = False
         self.previously_modified_initialize(self.dbus.customized())
         self.finish_init = True
+        self.reinit()
         self.clear_filters()
         self.application_selected()
         self.new_updates()
