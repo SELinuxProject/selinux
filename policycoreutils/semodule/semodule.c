@@ -817,7 +817,19 @@ cleanup_list:
 		}
 		case PRIORITY_M: {
 			char *endptr = NULL;
-			priority = (uint16_t)strtoul(mode_arg, &endptr, 10);
+			long val;
+
+			errno = 0;
+			val = strtol(mode_arg, &endptr, 10);
+			if (errno != 0 || endptr == mode_arg ||
+			    *endptr != '\0' || val < 0 || val > UINT16_MAX) {
+				fprintf(stderr,
+					"%s: Invalid priority %s (needs to be between 1 and 999)\n",
+					argv[0], mode_arg);
+				goto cleanup;
+			}
+
+			priority = (uint16_t)val;
 			priority_set = 1;
 
 			if ((result = semanage_set_default_priority(
