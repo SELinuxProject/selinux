@@ -4,6 +4,7 @@
 #endif
 #undef NDEBUG
 #include <assert.h>
+#include <regex.h>
 #include <stdarg.h>
 #include "../../src/genhomedircon.c"
 
@@ -11,9 +12,11 @@
 
 /* bob is a member of interns and of engineers; zed is a member of interns
  * and has staff as its primary group; dave's primary group is contractors;
- * doubles lists its member twice */
+ * doubles lists its member twice; www is the account of a service, with
+ * www-data as its primary group, listed in webteam, and with a home
+ * directory that the policy labels */
 static char bob[] = "bob", carol[] = "carol", dave[] = "dave", zed[] = "zed";
-static char twice[] = "twice";
+static char twice[] = "twice", www[] = "www", www_home[] = "/var/www";
 
 static const struct passwd users[] = {
 	{ .pw_name = bob, .pw_uid = 2001, .pw_gid = 2001 },
@@ -21,6 +24,7 @@ static const struct passwd users[] = {
 	{ .pw_name = dave, .pw_uid = 2003, .pw_gid = 2504 },
 	{ .pw_name = zed, .pw_uid = 2004, .pw_gid = 2502 },
 	{ .pw_name = twice, .pw_uid = 2005, .pw_gid = 2005 },
+	{ .pw_name = www, .pw_uid = 33, .pw_gid = 33, .pw_dir = www_home },
 };
 
 static struct {
@@ -34,12 +38,29 @@ static struct {
 	{ "admins", 2503, { carol, dave } },
 	{ "contractors", 2504, { NULL } },
 	{ "doubles", 2505, { twice, twice } },
+	{ "www-data", 33, { NULL } },
+	{ "webteam", 2506, { bob, www } },
+};
+
+/* The file contexts of the policy */
+static const struct {
+	const char *expr;
+	int type;
+} contexts[] = {
+	{ "/.*", SEMANAGE_FCONTEXT_ALL },
+	{ "/home", SEMANAGE_FCONTEXT_DIR },
+	{ "/home/lost\\+found(/.*)?", SEMANAGE_FCONTEXT_ALL },
+	{ "/home/[^/]+", SEMANAGE_FCONTEXT_REG },
+	{ "/var/www(/.*)?", SEMANAGE_FCONTEXT_ALL },
+	{ "/var/www/cgi-bin(/.*)?", SEMANAGE_FCONTEXT_ALL },
+	{ "/srv/([^/]*/)?www(/.*)?", SEMANAGE_FCONTEXT_ALL },
 };
 
 static genhomedircon_settings_t s;
 static genhomedircon_user_entry_t *head;
 static semanage_user_t *user;
-static unsigned next_user, group_lookups, conflicts, missing_groups;
+static unsigned next_user, group_lookups, conflicts, missing_groups, labeled;
+static bool contexts_error;
 static int lookup_error;
 static const char *fail_user;
 
@@ -47,7 +68,9 @@ static void fill_passwd(struct passwd *pw, const struct passwd *entry,
 			char *buf, size_t buflen)
 {
 	static char shell[] = "/bin/bash";
-	int len = snprintf(buf, buflen, "/home/%s", entry->pw_name);
+	int len = entry->pw_dir ?
+			  snprintf(buf, buflen, "%s", entry->pw_dir) :
+			  snprintf(buf, buflen, "/home/%s", entry->pw_name);
 
 	assert(len > 0 && (size_t)len < buflen);
 	*pw = *entry;
@@ -141,10 +164,144 @@ int __wrap_getgrnam_r(const char *name, struct group *gr, char *buf,
 	return 0;
 }
 
+static semanage_fcontext_t *make_context(semanage_handle_t *sh,
+					 const char *expr, int type)
+{
+	semanage_fcontext_t *fcontext;
+
+	assert(semanage_fcontext_create(sh, &fcontext) == 0);
+	assert(semanage_fcontext_set_expr(sh, fcontext, expr) == 0);
+	semanage_fcontext_set_type(fcontext, type);
+	return fcontext;
+}
+
+int __wrap_semanage_fcontext_iterate(semanage_handle_t *sh,
+				     int (*fn)(const semanage_fcontext_t *,
+					       void *),
+				     void *arg);
+int __wrap_semanage_fcontext_iterate(semanage_handle_t *sh,
+				     int (*fn)(const semanage_fcontext_t *,
+					       void *),
+				     void *arg)
+{
+	if (contexts_error)
+		return STATUS_ERR;
+	for (size_t i = 0; i < sizeof(contexts) / sizeof(contexts[0]); i++) {
+		semanage_fcontext_t *fcontext =
+			make_context(sh, contexts[i].expr, contexts[i].type);
+		int rc = fn(fcontext, arg);
+
+		semanage_fcontext_free(fcontext);
+		assert(rc == 0);
+	}
+	return STATUS_SUCCESS;
+}
+
+/* What fcontext_matches() has to find: the expression, less what it may
+ * end with, matches all of the directory. */
+static bool expected_match(const char *expr, const char *dir)
+{
+	static const char *const tails[] = { ".+", ".*", "(/.*)?", "/" };
+	size_t len = strlen(expr);
+	char pattern[128];
+	regex_t re;
+	bool matched;
+
+	for (size_t i = 0; i < sizeof(tails) / sizeof(tails[0]); i++) {
+		size_t tlen = strlen(tails[i]);
+
+		if (len >= tlen && !strncmp(expr + len - tlen, tails[i], tlen))
+			len -= tlen;
+	}
+	snprintf(pattern, sizeof(pattern), "^%.*s/*$", (int)len, expr);
+	if (regcomp(&re, pattern, REG_EXTENDED) != 0)
+		return false;
+	matched = regexec(&re, dir, 0, NULL, 0) == 0;
+	regfree(&re);
+	return matched;
+}
+
+/* The check for a file context of a directory finds the same ones with
+ * and without looking at the start of the expression first. */
+static void test_fcontext_matches(semanage_handle_t *sh)
+{
+	static const char *const exprs[] = {
+		"/var/www(/.*)?",
+		"/var/www/cgi-bin(/.*)?",
+		"/var/www",
+		"/var/www/",
+		"/var/wwwx?",
+		"/var/wwwx*",
+		"/var/wwwx{0,1}",
+		"/var/ww+",
+		"/var/www+",
+		"/var/wwww+",
+		"/var/w.w",
+		"/var/[a-z]+",
+		"/var/(www|ftp)",
+		"/srv/web|/var/www",
+		"/var/www|/srv/web",
+		"/srv/([^/]*/)?www(/.*)?",
+		"/home/lost\\+found(/.*)?",
+		"/var/lib\\.d/.*",
+		"/.*",
+		"/",
+		"/var/.+",
+		"/var/www.*",
+		"(/var)?/www",
+		"x?/var/www",
+		"/v?ar/www",
+		"",
+	};
+	static const char *const dirs[] = {
+		"/var/www",
+		"/var/www/",
+		"/var/wwww",
+		"/var/ww",
+		"/var/wwwx",
+		"/var/ftp",
+		"/srv/web",
+		"/srv/www",
+		"/srv/a/www",
+		"/home/bob",
+		"/var",
+		"/www",
+		"/ar/www",
+		"/var/lib.d",
+		"/var/libxd",
+		"/home/lost+found",
+		"/var/www/cgi-bin",
+	};
+	unsigned matches = 0;
+
+	for (size_t i = 0; i < sizeof(exprs) / sizeof(exprs[0]); i++) {
+		for (size_t j = 0; j < sizeof(dirs) / sizeof(dirs[0]); j++) {
+			fc_match_handle_t hand = { .dir = dirs[j] };
+			semanage_fcontext_t *fcontext = make_context(
+				sh, exprs[i], SEMANAGE_FCONTEXT_ALL);
+			bool expected = expected_match(exprs[i], dirs[j]);
+
+			assert(fcontext_matches(fcontext, &hand) == 0);
+			if (!!hand.matched != expected) {
+				fprintf(stderr, "%s on %s: %d, expected %d\n",
+					exprs[i], dirs[j], hand.matched,
+					expected);
+				assert(0);
+			}
+			matches += expected;
+			semanage_fcontext_free(fcontext);
+		}
+	}
+	/* the table has both kinds */
+	assert(matches > 20 && matches < 200);
+}
+
 static void count_msg(void *arg, semanage_handle_t *sh, const char *fmt, ...)
 {
 	(void)arg;
 	(void)sh;
+	if (strstr(fmt, "has a file context in the policy"))
+		labeled++;
 	if (strstr(fmt, "is already mapped to"))
 		conflicts++;
 	if (strstr(fmt, "Can't find group named"))
@@ -177,7 +334,7 @@ static void reset(void)
 {
 	while (head)
 		pop_user_entry(&head);
-	conflicts = missing_groups = group_lookups = 0;
+	conflicts = missing_groups = group_lookups = labeled = 0;
 	lookup_error = 0;
 }
 
@@ -276,6 +433,36 @@ int main(void)
 	assert(!strcmp(login_of("carol"), "%admins"));
 	assert(!strcmp(login_of("dave"), "%admins"));
 	reset();
+
+	/*
+	 * A directory that the policy labels is not made a home directory
+	 * through a group, whether its account has the group as its
+	 * primary group or is listed in it: a message says so, and the
+	 * other members get their entries.
+	 */
+	assert(map_group("user_u", "%www-data") == STATUS_SUCCESS);
+	assert(labeled == 1 && count_users() == 0);
+	assert(map_group("user_u", "%webteam") == STATUS_SUCCESS);
+	assert(labeled == 2 && count_users() == 1);
+	assert(!strcmp(login_of("bob"), "%webteam"));
+	reset();
+
+	/* a mapping for the account itself is used as it is */
+	assert(add_user(&s, &head, user, "www", "user_u", "www") ==
+	       STATUS_SUCCESS);
+	assert(labeled == 0 && count_users() == 1);
+	assert(!strcmp(find_user(head, "www")->home, "/var/www"));
+	assert(map_group("user_u", "%www-data") == STATUS_SUCCESS);
+	assert(labeled == 0 && count_users() == 1);
+	reset();
+
+	/* file contexts that cannot be read are an error */
+	contexts_error = true;
+	assert(map_group("intern_u", "%interns") != STATUS_SUCCESS);
+	contexts_error = false;
+	reset();
+
+	test_fcontext_matches(&sh);
 
 	semanage_user_free(user);
 	sepol_handle_destroy(sh.sepolh);

@@ -22,6 +22,14 @@ Directories can be excluded from the list of home directories by the setting "ig
 in
 .IR {/etc,/usr/lib}/selinux/semanage.conf .
 
+A login mapping for a group, see
+.BR semanage\-login (8),
+gives the home directory of every user that is listed in the group or has it as its primary group
+the contexts of the SELinux user of the mapping.
+A member whose home directory has a file context in the policy, such as the account of a service,
+is left out with a warning.
+A login mapping for that account itself is used as it is.
+
 .SH AUTHOR
 This manual page was written by
 .I Dan Walsh <dwalsh@redhat.com>

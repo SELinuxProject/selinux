@@ -588,6 +588,24 @@ static int fcontext_matches(const semanage_fcontext_t *fcontext, void *varg)
 #undef rstrip_oexpr_len
 #undef rstrip_oexpr
 
+	/*
+	 * The expression is matched from the start of dir, so what it has
+	 * before its first special character has to be the start of dir,
+	 * less a last character that is made optional.  Do not compile an
+	 * expression that cannot match for that reason: this is done for
+	 * every member of a group.  Alternatives have no common start.
+	 */
+	if (!memchr(oexpr, '|', len)) {
+		size_t lit = strcspn(oexpr, ".[]()*+?{}|\\^$");
+
+		if (lit > len)
+			lit = len;
+		if (lit > 0 && lit < len && strchr("*?{", oexpr[lit]))
+			lit--;
+		if (strncmp(handp->dir, oexpr, lit) != 0)
+			return 0;
+	}
+
 	/* Anchor oexpr at the beginning and append pattern to eat up trailing slashes */
 	if (asprintf(&expr, "^%.*s/*$", (int)len, oexpr) < 0)
 		return -1;
@@ -1726,6 +1744,38 @@ retry:
 		if (canonical_home[0] != '/' ||
 		    strcmp(canonical_home, "/") == 0 ||
 		    ignore(canonical_home)) {
+			free(canonical_home);
+			retval = STATUS_SUCCESS;
+			goto cleanup;
+		}
+	}
+
+	if (selogin[0] == '%') {
+		/*
+		 * A group can hold accounts that are no users, such as the
+		 * one of a service that has the group as its primary group.
+		 * A directory that the policy labels does not become the
+		 * home directory of a user on account of a group.
+		 */
+		fc_match_handle_t hand = { .dir = canonical_home ?
+							  canonical_home :
+							  pwent->pw_dir,
+					   .matched = 0 };
+
+		if (semanage_fcontext_iterate(s->h_semanage, fcontext_matches,
+					      &hand) == STATUS_ERR) {
+			free(canonical_home);
+			retval = STATUS_ERR;
+			goto cleanup;
+		}
+		if (hand.matched) {
+			WARN(s->h_semanage,
+			     "The home directory %s of user %s, a member of"
+			     " group %s, has a file context in the policy:"
+			     " it is not labeled as a home directory."
+			     " Add an explicit mapping for this user to"
+			     " label it as one.",
+			     hand.dir, name, selogin + 1);
 			free(canonical_home);
 			retval = STATUS_SUCCESS;
 			goto cleanup;
