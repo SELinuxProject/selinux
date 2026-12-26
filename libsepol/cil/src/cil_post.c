@@ -301,9 +301,26 @@ int cil_post_ibpkeycon_compare(const void *a, const void *b)
 	int rc = SEPOL_ERR;
 	struct cil_ibpkeycon *aibpkeycon = *(struct cil_ibpkeycon **)a;
 	struct cil_ibpkeycon *bibpkeycon = *(struct cil_ibpkeycon **)b;
+	struct in6_addr aprefix, bprefix;
+	int avalid, bvalid;
 
-	rc = strcmp(aibpkeycon->subnet_prefix_str,
-		    bibpkeycon->subnet_prefix_str);
+	/*
+	 * The policy stores the subnet prefix as an address, and one address
+	 * can be written in several ways, so compare the addresses. A prefix
+	 * that is not an IPv6 address is rejected when the policy is built;
+	 * until then order it by its text, after the valid ones.
+	 */
+	avalid = inet_pton(AF_INET6, aibpkeycon->subnet_prefix_str, &aprefix);
+	bvalid = inet_pton(AF_INET6, bibpkeycon->subnet_prefix_str, &bprefix);
+	if (avalid == 1 && bvalid == 1)
+		rc = memcmp(&aprefix, &bprefix, sizeof(aprefix));
+	else if (avalid == 1)
+		rc = -1;
+	else if (bvalid == 1)
+		rc = 1;
+	else
+		rc = strcmp(aibpkeycon->subnet_prefix_str,
+			    bibpkeycon->subnet_prefix_str);
 	if (rc)
 		return rc;
 
