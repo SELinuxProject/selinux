@@ -646,10 +646,18 @@ class loginRecords(semanageRecords):
         (rc, exists) = semanage_seuser_exists(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not check if login mapping for %s is defined") % name)
-        if not exists:
+        (rc, exists_local) = semanage_seuser_exists_local(self.sh, k)
+        if rc < 0:
+            raise ValueError(_("Could not check if login mapping for %s is defined") % name)
+        if not exists and not exists_local:
             raise ValueError(_("Login mapping for %s is not defined") % name)
 
-        (rc, u) = semanage_seuser_query(self.sh, k)
+        # The local record is the one in effect, and the only one that has
+        # what was changed earlier in this transaction.
+        if exists_local:
+            (rc, u) = semanage_seuser_query_local(self.sh, k)
+        else:
+            (rc, u) = semanage_seuser_query(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not query seuser for %s") % name)
 
@@ -909,10 +917,18 @@ class seluserRecords(semanageRecords):
         (rc, exists) = semanage_user_exists(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not check if SELinux user %s is defined") % name)
-        if not exists:
+        (rc, exists_local) = semanage_user_exists_local(self.sh, k)
+        if rc < 0:
+            raise ValueError(_("Could not check if SELinux user %s is defined") % name)
+        if not exists and not exists_local:
             raise ValueError(_("SELinux user %s is not defined") % name)
 
-        (rc, u) = semanage_user_query(self.sh, k)
+        # The local record is the one in effect, and the only one that has
+        # what was changed earlier in this transaction.
+        if exists_local:
+            (rc, u) = semanage_user_query_local(self.sh, k)
+        else:
+            (rc, u) = semanage_user_query(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not query user for %s") % name)
 
@@ -1203,10 +1219,18 @@ class portRecords(semanageRecords):
         (rc, exists) = semanage_port_exists(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not check if port {proto}/{port} is defined").format(proto=proto, port=port))
-        if not exists:
+        (rc, exists_local) = semanage_port_exists_local(self.sh, k)
+        if rc < 0:
+            raise ValueError(_("Could not check if port {proto}/{port} is defined").format(proto=proto, port=port))
+        if not exists and not exists_local:
             raise ValueError(_("Port {proto}/{port} is not defined").format(proto=proto, port=port))
 
-        (rc, p) = semanage_port_query(self.sh, k)
+        # The local record is the one in effect, and the only one that has
+        # what was changed earlier in this transaction.
+        if exists_local:
+            (rc, p) = semanage_port_query_local(self.sh, k)
+        else:
+            (rc, p) = semanage_port_query(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not query port {proto}/{port}").format(proto=proto, port=port))
 
@@ -1485,10 +1509,18 @@ class ibpkeyRecords(semanageRecords):
         (rc, exists) = semanage_ibpkey_exists(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not check if ibpkey {subnet_prefix}/{pkey} is defined").format(subnet_prefix=subnet_prefix, pkey=pkey))
-        if not exists:
+        (rc, exists_local) = semanage_ibpkey_exists_local(self.sh, k)
+        if rc < 0:
+            raise ValueError(_("Could not check if ibpkey {subnet_prefix}/{pkey} is defined").format(subnet_prefix=subnet_prefix, pkey=pkey))
+        if not exists and not exists_local:
             raise ValueError(_("ibpkey {subnet_prefix}/{pkey} is not defined").format(subnet_prefix=subnet_prefix, pkey=pkey))
 
-        (rc, p) = semanage_ibpkey_query(self.sh, k)
+        # The local record is the one in effect, and the only one that has
+        # what was changed earlier in this transaction.
+        if exists_local:
+            (rc, p) = semanage_ibpkey_query_local(self.sh, k)
+        else:
+            (rc, p) = semanage_ibpkey_query(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not query ibpkey {subnet_prefix}/{pkey}").format(subnet_prefix=subnet_prefix, pkey=pkey))
 
@@ -1747,10 +1779,18 @@ class ibendportRecords(semanageRecords):
         (rc, exists) = semanage_ibendport_exists(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not check if ibendport {ibdev_name}/{ibendport} is defined").format(ibdev_name=ibdev_name, ibendport=ibendport))
-        if not exists:
+        (rc, exists_local) = semanage_ibendport_exists_local(self.sh, k)
+        if rc < 0:
+            raise ValueError(_("Could not check if ibendport {ibdev_name}/{ibendport} is defined").format(ibdev_name=ibdev_name, ibendport=ibendport))
+        if not exists and not exists_local:
             raise ValueError(_("ibendport {ibdev_name}/{ibendport} is not defined").format(ibdev_name=ibdev_name, ibendport=ibendport))
 
-        (rc, p) = semanage_ibendport_query(self.sh, k)
+        # The local record is the one in effect, and the only one that has
+        # what was changed earlier in this transaction.
+        if exists_local:
+            (rc, p) = semanage_ibendport_query_local(self.sh, k)
+        else:
+            (rc, p) = semanage_ibendport_query(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not query ibendport {ibdev_name}/{ibendport}").format(ibdev_name=ibdev_name, ibendport=ibendport))
 
@@ -2037,10 +2077,18 @@ class nodeRecords(semanageRecords):
         (rc, exists) = semanage_node_exists(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not check if addr %s is defined") % addr)
-        if not exists:
+        (rc, exists_local) = semanage_node_exists_local(self.sh, k)
+        if rc < 0:
+            raise ValueError(_("Could not check if addr %s is defined") % addr)
+        if not exists and not exists_local:
             raise ValueError(_("Addr %s is not defined") % addr)
 
-        (rc, node) = semanage_node_query(self.sh, k)
+        # The local record is the one in effect, and the only one that has
+        # what was changed earlier in this transaction.
+        if exists_local:
+            (rc, node) = semanage_node_query_local(self.sh, k)
+        else:
+            (rc, node) = semanage_node_query(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not query addr %s") % addr)
 
@@ -2248,10 +2296,18 @@ class interfaceRecords(semanageRecords):
         (rc, exists) = semanage_iface_exists(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not check if interface %s is defined") % interface)
-        if not exists:
+        (rc, exists_local) = semanage_iface_exists_local(self.sh, k)
+        if rc < 0:
+            raise ValueError(_("Could not check if interface %s is defined") % interface)
+        if not exists and not exists_local:
             raise ValueError(_("Interface %s is not defined") % interface)
 
-        (rc, iface) = semanage_iface_query(self.sh, k)
+        # The local record is the one in effect, and the only one that has
+        # what was changed earlier in this transaction.
+        if exists_local:
+            (rc, iface) = semanage_iface_query_local(self.sh, k)
+        else:
+            (rc, iface) = semanage_iface_query(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not query interface %s") % interface)
 
@@ -2609,21 +2665,27 @@ class fcontextRecords(semanageRecords):
         (rc, exists) = semanage_fcontext_exists(self.sh, k)
         if rc < 0:
             raise ValueError(_("Could not check if file context for %s is defined") % target)
-        if exists:
-            try:
-                (rc, fcontext) = semanage_fcontext_query(self.sh, k)
-            except OSError:
-                raise ValueError(_("Could not query file context for %s") % target)
-        else:
-            (rc, exists) = semanage_fcontext_exists_local(self.sh, k)
-            if rc < 0:
-                raise ValueError(_("Could not check if file context for %s is defined") % target)
-            if not exists:
-                raise ValueError(_("File context for %s is not defined") % target)
-            try:
+        (rc, exists_local) = semanage_fcontext_exists_local(self.sh, k)
+        if rc < 0:
+            raise ValueError(_("Could not check if file context for %s is defined") % target)
+        if not exists and not exists_local:
+            raise ValueError(_("File context for %s is not defined") % target)
+
+        # The local record is the one in effect, and the only one that has
+        # what was changed earlier in this transaction.  Start from the one
+        # of the policy only if there is no local one, or if the local one
+        # is <<none>> and so has no context to keep.
+        try:
+            fcontext = None
+            if exists_local:
                 (rc, fcontext) = semanage_fcontext_query_local(self.sh, k)
-            except OSError:
-                raise ValueError(_("Could not query file context for %s") % target)
+                if exists and semanage_fcontext_get_con(fcontext) is None:
+                    semanage_fcontext_free(fcontext)
+                    fcontext = None
+            if fcontext is None:
+                (rc, fcontext) = semanage_fcontext_query(self.sh, k)
+        except OSError:
+            raise ValueError(_("Could not query file context for %s") % target)
 
         if setype != "<<none>>":
             con = semanage_fcontext_get_con(fcontext)

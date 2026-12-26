@@ -60,13 +60,18 @@ BASE_CIL = b"""
 (sidorder (security))
 (sensitivity s0)
 (sensitivityorder (s0))
+(category c0)
+(categoryorder (c0))
+(sensitivitycategory s0 (c0))
 (user system_u)
 (userrole system_u object_r)
 (userlevel system_u (s0))
-(userrange system_u ((s0) (s0)))
+(userrange system_u ((s0) (s0 (c0))))
 (role object_r)
 (role user_r)
+(role staff_r)
 (roletype user_r test_t)
+(roletype staff_r test_t)
 (roletype object_r test_t)
 (roletype object_r test_data_t)
 (type test_t)
@@ -75,6 +80,7 @@ BASE_CIL = b"""
 (class test_class (test_perm))
 (classorder (test_class))
 (allow test_t self (test_class (test_perm)))
+(filecon "/srv/tenants(/.*)?" any (system_u object_r test_t ((s0 (c0)) (s0 (c0)))))
 """
 
 MODULE_CIL = b"""
@@ -172,7 +178,10 @@ class ImportDeletionsTests(unittest.TestCase):
                 (seobject.sepolicy, "ATTRIBUTE", "attribute"),
                 (seobject.sepolicy, "info", lambda setype, name: iter(types_of)),
                 (seobject.sepolicy, "get_real_type_name", lambda name: name),
-                (seobject.sepolicy, "get_all_roles", lambda: ["user_r"]),
+                (seobject.sepolicy, "get_all_roles", lambda: ["user_r", "staff_r"]),
+                (seobject, "TypeQuery", mock.Mock(side_effect=OSError)),
+                (seobject.ibpkeyRecords, "valid_types", ["test_t", "test_data_t"]),
+                (seobject.ibendportRecords, "valid_types", ["test_t", "test_data_t"]),
                 (seobject.selinux, "selinux_file_context_subs_path",
                  lambda: os.path.join(subs, "file_contexts.subs")),
                 (seobject.selinux, "selinux_file_context_subs_dist_path",
@@ -412,6 +421,91 @@ class ImportDeletionsTests(unittest.TestCase):
         self.fcontext("-a", "-t", "test_data_t", "/mnt/srv")
         self.fcontext("-d", "/mnt/srv")
         self.assertEqual((self.specs(), self.equivalences()), ([], {}))
+
+    def customized(self):
+        # The local records of the kinds that are modified below, as
+        # "semanage export" writes them
+        return {kind: records().customized() for kind, records in (
+            ("login", seobject.loginRecords), ("user", seobject.seluserRecords),
+            ("port", seobject.portRecords), ("ibpkey", seobject.ibpkeyRecords),
+            ("ibendport", seobject.ibendportRecords), ("node", seobject.nodeRecords),
+            ("interface", seobject.interfaceRecords), ("fcontext", seobject.fcontextRecords))}
+
+    def test_modify_twice(self):
+        # Two changes of one record in one import: the second one is made
+        # to the record as the first one left it, not as it was before.
+        self.do_import(
+            "user -a -L s0 -r s0-s0:c0 -R 'user_r staff_r' test_u\n"
+            "login -a -s system_u -r 's0-s0:c0' alice\n"
+            "port -a -t test_t -r 's0' -p tcp 8089\n"
+            "ibpkey -a -t test_t -r 's0' -x fe80:: 0x10\n"
+            "ibendport -a -t test_t -r 's0' -z mlx5_0 2\n"
+            "node -a -M 255.255.255.0 -p ipv4 -t test_t -r 's0' 10.0.0.0\n"
+            "interface -a -t test_t -r 's0' eth9\n"
+            "fcontext -a -f a -t test_t -r 's0' '/opt(/.*)?'\n", lambda: None)
+        self.do_import(
+            "user -m -R 'staff_r' test_u\n"
+            "user -m -r s0 test_u\n"
+            "login -m -s test_u alice\n"
+            "login -m -r 's0' alice\n"
+            "port -m -t test_data_t -p tcp 8089\n"
+            "port -m -r 's0:c0' -p tcp 8089\n"
+            "ibpkey -m -t test_data_t -x fe80:: 0x10\n"
+            "ibpkey -m -r 's0:c0' -x fe80:: 0x10\n"
+            "ibendport -m -t test_data_t -z mlx5_0 2\n"
+            "ibendport -m -r 's0:c0' -z mlx5_0 2\n"
+            "node -m -M 255.255.255.0 -p ipv4 -t test_data_t 10.0.0.0\n"
+            "node -m -M 255.255.255.0 -p ipv4 -r 's0:c0' 10.0.0.0\n"
+            "interface -m -t test_t -r 's0:c0' eth9\n"
+            "interface -m -t test_data_t eth9\n"
+            "fcontext -m -f a -t test_t -r 's0:c0' '/opt(/.*)?'\n"
+            "fcontext -m -f a -t test_data_t '/opt(/.*)?'\n", lambda: None)
+        self.assertEqual(self.customized(), {
+            "user": ["-a -L s0 -r s0 -R 'staff_r' -P user test_u"],
+            "login": ["-a -s test_u -r 's0' alice"],
+            "port": ["-a -t test_data_t -r 's0:c0' -p tcp 8089"],
+            "ibpkey": ["-a -t test_data_t -r 's0:c0' -x fe80:: 16"],
+            "ibendport": ["-a -t test_data_t -r 's0:c0' -z mlx5_0 2"],
+            "node": ["-a -M 255.255.255.0 -p ipv4 -t test_data_t -r 's0:c0' 10.0.0.0"],
+            "interface": ["-a -t test_data_t -r 's0:c0' eth9"],
+            "fcontext": ["-a -f a -t test_data_t -s system_u -r 's0:c0' '/opt(/.*)?'"]})
+
+    def test_add_and_modify(self):
+        # A record that is added by an import can be modified by it
+        self.do_import(
+            "port -a -t test_t -r 's0' -p tcp 8090\n"
+            "port -m -r 's0:c0' -p tcp 8090\n", lambda: None)
+        self.assertEqual(seobject.portRecords().customized(),
+                         ["-a -t test_t -r 's0:c0' -p tcp 8090"])
+
+    def test_modify_fcontext_of_policy(self):
+        # The policy has a rule for this path, with the range s0:c0. A
+        # local rule for it keeps what is not modified ...
+        tenants = "/srv/tenants(/.*)?"
+        local = seobject.fcontextRecords().customized
+        self.fcontext("-a", "-f", "a", "-t", "test_t", "-r", "s0", tenants)
+        self.assertEqual(local(), ["-a -f a -t test_t -s system_u -r 's0' '%s'" % tenants])
+        self.fcontext("-m", "-f", "a", "-t", "test_data_t", tenants)
+        self.assertEqual(local(), ["-a -f a -t test_data_t -s system_u -r 's0' '%s'" % tenants])
+
+        # ... also when it is modified twice by one import
+        self.do_import(
+            "fcontext -m -f a -t test_t -r 's0-s0:c0' '%s'\n"
+            "fcontext -m -f a -t test_data_t '%s'\n" % (tenants, tenants), lambda: None)
+        self.assertEqual(local(), ["-a -f a -t test_data_t -s system_u -r 's0-s0:c0' '%s'" % tenants])
+
+        # A local <<none>> has no context to keep: the one of the policy
+        # is what is modified then
+        self.fcontext("-m", "-f", "a", "-t", "<<none>>", tenants)
+        self.assertEqual(local(), ["-a -f a -t '<<none>>' '%s'" % tenants])
+        self.fcontext("-m", "-f", "a", "-t", "test_data_t", tenants)
+        self.assertEqual(local(), ["-a -f a -t test_data_t -s system_u -r 's0:c0' '%s'" % tenants])
+
+        # Without a local rule the one of the policy is modified
+        self.fcontext("-d", "-f", "a", tenants)
+        self.assertEqual(local(), [])
+        self.fcontext("-m", "-f", "a", "-t", "test_data_t", tenants)
+        self.assertEqual(local(), ["-a -f a -t test_data_t -s system_u -r 's0:c0' '%s'" % tenants])
 
     def test_deleteall(self):
         self.assertEqual(self.do_import(SRV, self.specs), [["/srv(/.*)?"]])
