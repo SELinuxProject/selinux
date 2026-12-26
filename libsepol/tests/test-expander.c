@@ -36,6 +36,7 @@
 #include "test-common.h"
 #include "test-expander-users.h"
 #include "test-expander-roles.h"
+#include "test-expander-role-attrs.h"
 #include "test-expander-attr-map.h"
 #include "test-expander-alias.h"
 #include "test-expander-tunables.h"
@@ -375,6 +376,11 @@ int expander_add_tests(CU_pSuite suite)
 	}
 	if (!CU_add_test(suite, "expander_nested_attr",
 			 test_expander_nested_attr)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (!CU_add_test(suite, "expander_nested_role_attr",
+			 test_expander_nested_role_attr)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}

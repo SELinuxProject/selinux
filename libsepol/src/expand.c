@@ -3577,15 +3577,6 @@ int expand_module(sepol_handle_t *handle, policydb_t *base, policydb_t *out,
 	if (expand_role_attributes_in_attributes(state.handle, state.out)) {
 		goto cleanup;
 	}
-	/* When compiling a base module, the base module is linked and expanded (to
-	 * verify that it could be done) and the resulting kernel module is discarded.
-	 * But the base module is changed while linking because role attributes are
-	 * expanded while linking instead of being expanded when expanding.
-	 * To duplicate that behavior, expand the base module role attributes.
-	 */
-	if (expand_role_attributes_in_attributes(state.handle, state.base)) {
-		goto cleanup;
-	}
 
 	/* Copy types in role attribute to all roles that belongs to it */
 	if (hashtab_map(state.out->p_roles.table, role_fix_callback, &state))
