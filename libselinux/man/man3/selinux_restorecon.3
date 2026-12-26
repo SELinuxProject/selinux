@@ -170,6 +170,11 @@ abort on errors during the file tree walk.
 .B SELINUX_RESTORECON_SYSLOG_CHANGES
 log any label changes to
 .BR syslog (3).
+In a file name or label, control characters other than tab, and the UTF-8
+forms of the C1 control characters and of the line and paragraph separators,
+are written to the log as octal escapes of the form
+.BR \eooo ,
+and so is a backslash that has three octal digits after it.
 .sp
 .B SELINUX_RESTORECON_LOG_MATCHES
 log what specfile context matched each file.

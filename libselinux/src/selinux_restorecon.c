@@ -8,6 +8,7 @@
 
 #include <unistd.h>
 #include <string.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -838,6 +839,70 @@ out:
 	return rc;
 }
 
+/*
+ * Send the record of a label change to syslog.  The owner of a file picks
+ * its name, and may pick the label it has on disk, so neither is allowed to
+ * close the record and open another one.  Control characters, tab excepted,
+ * go out as octal escapes; so do the C1 controls and the line and paragraph
+ * separators in their UTF-8 forms.  A backslash in front of three octal
+ * digits is escaped as well, so that a name cannot be written to look like
+ * the escaped form of a different name.
+ */
+static void __attribute__((format(printf, 1, 2))) syslog_change(const char *fmt,
+								...)
+{
+	const unsigned char *s;
+	char *msg, *buf, *p;
+	unsigned int n;
+	va_list ap;
+	int len;
+
+	va_start(ap, fmt);
+	len = vasprintf(&msg, fmt, ap);
+	va_end(ap);
+	if (len < 0)
+		goto oom;
+
+	/* Each byte of the record may grow to the four bytes of an escape. */
+	buf = calloc((size_t)len + 1, 4);
+	if (!buf) {
+		free(msg);
+		goto oom;
+	}
+
+	s = (const unsigned char *)msg;
+	p = buf;
+	while (*s) {
+		/* How many bytes, starting at s, are to be escaped. */
+		if ((s[0] < 0x20 && s[0] != '\t') || s[0] == 0x7f)
+			n = 1;
+		else if (s[0] == '\\' &&
+			 strspn((const char *)s + 1, "01234567") >= 3)
+			n = 1;
+		else if (s[0] == 0xc2 && s[1] >= 0x80 && s[1] <= 0x9f)
+			n = 2;
+		else if (s[0] == 0xe2 && s[1] == 0x80 &&
+			 (s[2] == 0xa8 || s[2] == 0xa9))
+			n = 3;
+		else
+			n = 0;
+
+		if (!n)
+			*p++ = (char)*s++;
+		for (; n; n--)
+			p += sprintf(p, "\\%03o", *s++);
+	}
+
+	syslog(LOG_INFO, "%s\n", buf);
+
+	free(buf);
+	free(msg);
+	return;
+
+oom:
+	selinux_log(SELINUX_ERROR, "%s:  Out of memory\n", __func__);
+}
+
 static int restorecon_sb(int fd, const char *pathname, const struct stat *sb,
 			 const struct rest_flags *flags, bool first,
 			 bool *updated_out)
@@ -1007,12 +1072,11 @@ static int restorecon_sb(int fd, const char *pathname, const struct stat *sb,
 
 		if (flags->syslog_changes && !flags->nochange) {
 			if (curcon)
-				syslog(LOG_INFO,
-				       "relabeling %s from %s to %s\n",
-				       pathname, curcon, newcon);
+				syslog_change("relabeling %s from %s to %s",
+					      pathname, curcon, newcon);
 			else
-				syslog(LOG_INFO, "labeling %s to %s\n",
-				       pathname, newcon);
+				syslog_change("labeling %s to %s", pathname,
+					      newcon);
 		}
 
 		/* Note: relabel counting handled by caller */

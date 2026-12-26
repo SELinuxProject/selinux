@@ -85,6 +85,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-matchpathcon-realpath
 	./test-avcstat
 	./test-setrans-cache
+	./test-restorecon-syslog
 	./test-audit2why-reason-buf
 	./test-avc-open-setenforce
 	./test-context-check-failure
@@ -164,6 +165,7 @@ clean:
 	rm -f test-restorecon-mounts
 	rm -f test-avcstat
 	rm -f test-setrans-cache
+	rm -f test-restorecon-syslog
 	rm -f test-audit2why-reason-buf
 	rm -f test-class-cache-flush
 	rm -f test-label-init-failure
@@ -432,6 +434,11 @@ test-avcstat: test_avcstat.c ../utils/avcstat.c
 test: test-setrans-cache
 test-setrans-cache: test_setrans_cache.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=access,--wrap=connect,--wrap=clock_gettime $(PCRE_LDLIBS) -ldl -pthread
+
+SYSLOG_WRAPS = $(ERROR_WRAPS) syslog __syslog_chk __vsyslog_chk __syslogieee128 __syslog_chkieee128 __vsyslog_chkieee128
+test: test-restorecon-syslog
+test-restorecon-syslog: test_restorecon_syslog.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SYSLOG_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-audit2why-reason-buf
 test-audit2why-reason-buf: test_audit2why_reason_buf.c python-stub/Python.h ../src/audit2why.c ../src/libselinux.a ../../libsepol/src/libsepol.a

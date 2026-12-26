@@ -73,4 +73,5 @@ test-restorecon-digest
 /test-restorecon-mounts
 /test-avcstat
 /test-setrans-cache
+/test-restorecon-syslog
 /test-audit2why-reason-buf
