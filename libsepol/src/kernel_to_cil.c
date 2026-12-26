@@ -274,7 +274,8 @@ static char *constraint_expr_to_str(struct policydb *pdb,
 						goto exit;
 					}
 				}
-				if (strchr(names, ' ')) {
+				if (strchr(names, ' ') ||
+				    is_cil_constraint_operand(names)) {
 					new_val = create_str("(%s %s (%s))", op,
 							     attr1, names);
 				} else {

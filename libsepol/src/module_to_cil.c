@@ -1931,6 +1931,7 @@ static int constraint_expr_to_string(struct policydb *pdb,
 	char *names = NULL;
 	char **name_list = NULL;
 	unsigned int num_names = 0;
+	int use_list;
 	struct type_set *ts;
 
 	*use_mls = 0;
@@ -2102,7 +2103,9 @@ static int constraint_expr_to_string(struct policydb *pdb,
 				// length of values/oper + 2 spaces + 2 parens + null terminator
 				len = strlen(op) + strlen(attr1) +
 				      strlen(names) + 2 + 2 + 1;
-				if (num_names > 1) {
+				use_list = num_names > 1 ||
+					   is_cil_constraint_operand(names);
+				if (use_list) {
 					len += 2; // 2 more parens
 				}
 				new_val = malloc(len);
@@ -2111,7 +2114,7 @@ static int constraint_expr_to_string(struct policydb *pdb,
 					rc = -1;
 					goto exit;
 				}
-				if (num_names > 1) {
+				if (use_list) {
 					rlen = snprintf(new_val, len,
 							"(%s %s (%s))", op,
 							attr1, names);
