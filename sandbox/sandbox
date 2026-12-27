@@ -765,6 +765,10 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
 
         self.__options, cmds = parser.parse_args()
 
+        # -Y is -X without the X server of the sandbox
+        if self.__options.Y_ind:
+            self.__options.X_ind = True
+
         if self.__options.X_ind:
             self.setype = DEFAULT_X_TYPE
         else:
