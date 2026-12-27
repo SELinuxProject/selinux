@@ -440,15 +440,15 @@ int main(int argc, char *argv[])
 	}
 
 	if (isatty(STDIN_FILENO)) {
-		/* get terminal parameters associated with stdout */
-		if (tcgetattr(STDOUT_FILENO, &tty_attr) < 0) {
-			perror("tcgetattr(stdout,...)");
+		/* get terminal parameters associated with stdin */
+		if (tcgetattr(STDIN_FILENO, &tty_attr) < 0) {
+			perror("tcgetattr(stdin,...)");
 			exit(EX_OSERR);
 		}
 
 		/* get window size */
-		if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &window_size) < 0) {
-			perror("ioctl(stdout,...)");
+		if (ioctl(STDIN_FILENO, TIOCGWINSZ, &window_size) < 0) {
+			perror("ioctl(stdin,...)");
 			exit(1);
 		}
 
@@ -522,7 +522,13 @@ int main(int argc, char *argv[])
 	/* Non blocking mode for all file descriptors. */
 	setfd_nonblock(pty_master);
 	stdio_nonblock = 1;
-	setfd_nonblock(STDIN_FILENO);
+	/*
+	 * But not for a terminal that the standard output is not: what
+	 * comes after us in a pipe may write to that terminal, and would get
+	 * EAGAIN there.  It is read only when select() has something for us.
+	 */
+	if (!isatty(STDIN_FILENO) || isatty(STDOUT_FILENO))
+		setfd_nonblock(STDIN_FILENO);
 	setfd_nonblock(STDOUT_FILENO);
 	if (atexit(setfd_atexit) < 0) {
 		perror("atexit()");
@@ -590,6 +596,11 @@ int main(int argc, char *argv[])
 		if (select_rc < 0 && errno != EINTR) {
 			perror("select()");
 			exit(EX_IOERR);
+		}
+		if (select_rc < 0) {
+			/* interrupted: nothing is known to be ready */
+			FD_ZERO(&readfds);
+			FD_ZERO(&writefds);
 		}
 #ifdef DEBUG
 		fprintf(stderr, "select() returned %d\n", select_rc);

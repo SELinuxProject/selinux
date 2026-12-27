@@ -33,6 +33,7 @@ test:
 	sh ./tests/test_open_init_pty_eof.sh
 	sh ./tests/test_open_init_pty_echo.sh
 	$(PYTHON) ./tests/test_open_init_pty_signals.py
+	$(PYTHON) ./tests/test_open_init_pty_stdout.py
 	(cd run_init && $(MAKE) test)
 	(cd unsetfiles && $(MAKE) unsetfiles)
 	LD_LIBRARY_PATH="$(TEST_LD_LIBRARY_PATH)" $(PYTHON) ./tests/test_unsetfiles_swap.py
