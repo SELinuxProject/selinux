@@ -1329,6 +1329,35 @@ err:
 #undef RESET
 }
 
+/*
+ * Overwrite the punctuation and blanks that the recognised parts of a label
+ * have left between them, or after the last of them.  Returns whether there
+ * were any.
+ */
+static bool drop_stray_separators(char *work)
+{
+	bool dropped = false;
+	char *p = work;
+
+	while (*p) {
+		char *start = p;
+
+		while (*p != '#' && (ispunct((unsigned char)*p) ||
+				     isblank((unsigned char)*p)))
+			p++;
+		if (p == start) {
+			p++;
+			continue;
+		}
+		if (start > work && start[-1] == '#' &&
+		    (*p == '#' || *p == '\0')) {
+			memset(start, '#', p - start);
+			dropped = true;
+		}
+	}
+	return dropped;
+}
+
 static char *compute_raw_from_trans(const char *level, domain_t *domain)
 {
 #ifdef DEBUG
@@ -1650,6 +1679,17 @@ no_word_match:
 				}
 			}
 		}
+		/*
+		 * A group that has neither a Prefix nor a Suffix takes the
+		 * leftmost run of its words and separators.  That can be a
+		 * separator alone that is not next to its words, like the
+		 * blank between the suffix of one group and the prefix of
+		 * another, once both are recognised.  When no group finds
+		 * anything, take such separators out of the way and try
+		 * again.
+		 */
+		if (!change && !complete && drop_stray_separators(work))
+			change = 1;
 	}
 #undef IS_WORD
 	free(work);
