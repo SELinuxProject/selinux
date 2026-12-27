@@ -1997,8 +1997,12 @@ static void cil_ibpkeycons_to_policy(FILE *out, struct cil_sort *ibpkeycons,
 			(struct cil_ibpkeycon *)ibpkeycons->array[i];
 
 		fprintf(out, "ibpkeycon %s ", ibpkeycon->subnet_prefix_str);
-		fprintf(out, "%d ", ibpkeycon->pkey_low);
-		fprintf(out, "%d ", ibpkeycon->pkey_high);
+		if (ibpkeycon->pkey_low == ibpkeycon->pkey_high) {
+			fprintf(out, "%d ", ibpkeycon->pkey_low);
+		} else {
+			fprintf(out, "%d-%d ", ibpkeycon->pkey_low,
+				ibpkeycon->pkey_high);
+		}
 		cil_context_to_policy(out, ibpkeycon->context, mls);
 		fprintf(out, "\n");
 	}
