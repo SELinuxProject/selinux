@@ -2022,6 +2022,115 @@ static bool reads_as_other_range(const char *con, char *range)
 	return other;
 }
 
+/*
+ * Translate a level with one domain, by its table or else by its rules:
+ * to a raw level if to_raw, else from one.  Returns -1 on an error, and 0
+ * with *out NULL when the domain has no translation.
+ */
+static int level_in_domain(domain_t *domain, char *level, bool to_raw,
+			   char **out)
+{
+	int rc = 0;
+
+	*out = find_in_hashtable(level, to_raw ? domain->trans_to_raw :
+						 domain->raw_to_trans);
+	if (*out)
+		return 0;
+
+	if (to_raw) {
+		*out = compute_raw_from_trans(level, domain);
+		/*
+		 * Text that is split when looked up as a whole range must
+		 * not be cached as a single level.
+		 */
+		if (*out && !strchr(level, '-'))
+			rc = add_cache(domain, *out, level, TRANS_TO_RAW);
+	} else {
+		*out = compute_trans_from_raw(level, domain);
+		if (*out)
+			rc = add_cache_from_raw(domain, level, *out);
+	}
+	if (rc < 0) {
+		free(*out);
+		*out = NULL;
+	}
+	return rc;
+}
+
+/* Translate a level with the first domain that can. */
+static int level_in_domains(char *level, bool to_raw, char **out)
+{
+	domain_t *domain;
+
+	*out = NULL;
+	for (domain = domains; domain && !*out; domain = domain->next)
+		if (level_in_domain(domain, level, to_raw, out) < 0)
+			return -1;
+	return 0;
+}
+
+/*
+ * Translate a range, text with a '-'.  The first domain that names the
+ * range as a whole, or that can translate both of its levels, does it.
+ * If there is none, each level is translated by the first domain that
+ * can, and a level that no domain can translate is left as it is.
+ */
+static int range_in_domains(char *range, bool to_raw, char **out)
+{
+	char *dashp = strchr(range, '-');
+	char *low = NULL, *high = NULL;
+	domain_t *domain;
+	int rc = 0;
+
+	*out = NULL;
+	for (domain = domains; domain; domain = domain->next) {
+		*out = find_in_hashtable(range, to_raw ? domain->trans_to_raw :
+							 domain->raw_to_trans);
+		if (*out)
+			return 0;
+
+		*dashp = '\0';
+		rc = level_in_domain(domain, range, to_raw, &low);
+		if (rc == 0 && low)
+			rc = level_in_domain(domain, dashp + 1, to_raw, &high);
+		*dashp = '-';
+		if (rc < 0 || (low && high))
+			break;
+		free(low);
+		low = NULL;
+	}
+
+	if (rc == 0 && !domain) {
+		*dashp = '\0';
+		rc = level_in_domains(range, to_raw, &low);
+		if (rc == 0)
+			rc = level_in_domains(dashp + 1, to_raw, &high);
+		if (rc == 0 && !low)
+			low = strdup(range);
+		if (rc == 0 && !high)
+			high = strdup(dashp + 1);
+		*dashp = '-';
+		if (rc == 0 && (!low || !high)) {
+			log_error("strdup failed %s", strerror(errno));
+			rc = -1;
+		}
+	}
+
+	if (rc == 0) {
+		if (strcmp(low, high) == 0) {
+			*out = low;
+			low = NULL;
+		} else if (asprintf(out, "%s-%s", low, high) < 0) {
+			log_error("asprintf failed %s", strerror(errno));
+			*out = NULL;
+			rc = -1;
+		}
+	}
+	free(low);
+	free(high);
+	return rc;
+}
+
 int trans_context(const char *incon, char **rcon)
 {
 	char *trans = NULL;
@@ -2037,110 +2146,16 @@ int trans_context(const char *incon, char **rcon)
 	if (!range)
 		return -1;
 
-	domain_t *domain = domains;
-	for (; domain; domain = domain->next) {
-		trans = find_in_hashtable(range, domain->raw_to_trans);
-		if (trans)
-			break;
+	if (domains) {
+		int rc;
 
-		/* try split and translate */
-		char *lrange = NULL, *urange = NULL;
-		char *ltrans = NULL, *utrans = NULL;
-		char *dashp = strchr(range, '-');
-		if (dashp) {
-			*dashp = 0;
-			lrange = range;
-			urange = dashp + 1;
-		} else {
-			trans = compute_trans_from_raw(range, domain);
-			if (trans) {
-				if (add_cache_from_raw(domain, range, trans) <
-				    0) {
-					free(trans);
-					free(range);
-					return -1;
-				}
-				break;
-			}
-		}
-
-		if (lrange && urange) {
-			ltrans =
-				find_in_hashtable(lrange, domain->raw_to_trans);
-			if (!ltrans) {
-				ltrans = compute_trans_from_raw(lrange, domain);
-				if (ltrans) {
-					if (add_cache_from_raw(domain, lrange,
-							       ltrans) < 0) {
-						free(ltrans);
-						free(range);
-						return -1;
-					}
-				} else {
-					ltrans = strdup(lrange);
-					if (!ltrans) {
-						log_error("strdup failed %s",
-							  strerror(errno));
-						free(range);
-						return -1;
-					}
-				}
-			}
-
-			utrans =
-				find_in_hashtable(urange, domain->raw_to_trans);
-			if (!utrans) {
-				utrans = compute_trans_from_raw(urange, domain);
-				if (utrans) {
-					if (add_cache_from_raw(domain, urange,
-							       utrans) < 0) {
-						free(utrans);
-						free(ltrans);
-						free(range);
-						return -1;
-					}
-				} else {
-					utrans = strdup(urange);
-					if (!utrans) {
-						log_error("strdup failed %s",
-							  strerror(errno));
-						free(ltrans);
-						free(range);
-						return -1;
-					}
-				}
-			}
-
-			if (strcmp(ltrans, utrans) == 0) {
-				if (asprintf(&trans, "%s", ltrans) < 0) {
-					log_error("asprintf failed %s",
-						  strerror(errno));
-					free(utrans);
-					free(ltrans);
-					free(range);
-					return -1;
-				}
-			} else {
-				if (asprintf(&trans, "%s-%s", ltrans, utrans) <
-				    0) {
-					log_error("asprintf failed %s",
-						  strerror(errno));
-					free(utrans);
-					free(ltrans);
-					free(range);
-					return -1;
-				}
-			}
-			free(ltrans);
-			free(utrans);
-			*dashp = '-';
-			break;
-		}
-		if (dashp)
-			*dashp = '-';
-		if (trans) {
-			free(trans);
-			trans = NULL;
+		if (strchr(range, '-'))
+			rc = range_in_domains(range, false, &trans);
+		else
+			rc = level_in_domains(range, false, &trans);
+		if (rc < 0) {
+			free(range);
+			return -1;
 		}
 	}
 
@@ -2190,118 +2205,16 @@ int untrans_context(const char *incon, char **rcon)
 		return -1;
 	log_debug(" untrans_context range = %s\n", range);
 
-	domain_t *domain = domains;
-	for (; domain; domain = domain->next) {
-		raw = find_in_hashtable(range, domain->trans_to_raw);
-		if (raw)
-			break;
+	if (domains) {
+		int rc;
 
-		/* try split and translate */
-		char *lrange = NULL, *urange = NULL;
-		char *lraw = NULL, *uraw = NULL;
-		char *dashp = strchr(range, '-');
-		if (dashp) {
-			*dashp = 0;
-			lrange = range;
-			urange = dashp + 1;
-		} else {
-			raw = compute_raw_from_trans(range, domain);
-			if (raw) {
-				if (add_cache(domain, raw, range,
-					      TRANS_TO_RAW) < 0) {
-					free(range);
-					free(raw);
-					return -1;
-				}
-				break;
-			} else {
-				log_debug(
-					"untrans_context unable to compute raw context %s\n",
-					range);
-			}
-		}
-
-		if (lrange && urange) {
-			lraw = find_in_hashtable(lrange, domain->trans_to_raw);
-			if (!lraw) {
-				lraw = compute_raw_from_trans(lrange, domain);
-				if (lraw) {
-					if (add_cache(domain, lraw, lrange,
-						      TRANS_TO_RAW) < 0) {
-						free(lraw);
-						free(range);
-						return -1;
-					}
-				} else {
-					lraw = strdup(lrange);
-					if (!lraw) {
-						log_error("strdup failed %s",
-							  strerror(errno));
-						free(range);
-						return -1;
-					}
-				}
-			}
-
-			uraw = find_in_hashtable(urange, domain->trans_to_raw);
-			if (!uraw) {
-				uraw = compute_raw_from_trans(urange, domain);
-				if (uraw) {
-					/*
-					 * The upper half may contain '-'.
-					 * Text that is split when looked up
-					 * as a whole range must not be
-					 * cached as a single level.
-					 */
-					if (!strchr(urange, '-') &&
-					    add_cache(domain, uraw, urange,
-						      TRANS_TO_RAW) < 0) {
-						free(uraw);
-						free(lraw);
-						free(range);
-						return -1;
-					}
-				} else {
-					uraw = strdup(urange);
-					if (!uraw) {
-						log_error("strdup failed %s",
-							  strerror(errno));
-						free(lraw);
-						free(range);
-						return -1;
-					}
-				}
-			}
-
-			if (strcmp(lraw, uraw) == 0) {
-				if (asprintf(&raw, "%s", lraw) < 0) {
-					log_error("asprintf failed %s",
-						  strerror(errno));
-					free(uraw);
-					free(lraw);
-					free(range);
-					return -1;
-				}
-			} else {
-				if (asprintf(&raw, "%s-%s", lraw, uraw) < 0) {
-					log_error("asprintf failed %s",
-						  strerror(errno));
-					free(uraw);
-					free(lraw);
-					free(range);
-					return -1;
-				}
-			}
-			free(lraw);
-			free(uraw);
-			*dashp = '-';
-			break;
-		}
-		if (dashp)
-			*dashp = '-';
-		if (raw) {
-			free(raw);
-			raw = NULL;
+		if (strchr(range, '-'))
+			rc = range_in_domains(range, true, &raw);
+		else
+			rc = level_in_domains(range, true, &raw);
+		if (rc < 0) {
+			free(range);
+			return -1;
 		}
 	}
 
