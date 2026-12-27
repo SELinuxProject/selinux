@@ -1902,11 +1902,29 @@ retry:
 		goto retry;
 	}
 	if (retval != 0 || pwent == NULL) {
-		if (retval != 0 && retval != ENOENT) {
+		switch (retval) {
+		case EINTR:
+		case EIO:
+		case EMFILE:
+		case ENFILE:
+		case ENOMEM:
+		case ERANGE:
+			ERR(s->h_semanage, "could not look up user %s: %s",
+			    name, strerror(retval));
 			goto cleanup;
+		case 0:
+		case ENOENT:
+			WARN(s->h_semanage, "user %s not in password file",
+			     name);
+			break;
+		default:
+			/* an NSS service is unavailable, see getpwnam(3) */
+			WARN(s->h_semanage,
+			     "could not look up user %s, ignoring: %s", name,
+			     strerror(retval));
+			break;
 		}
 
-		WARN(s->h_semanage, "user %s not in password file", name);
 		retval = STATUS_SUCCESS;
 		goto cleanup;
 	}
