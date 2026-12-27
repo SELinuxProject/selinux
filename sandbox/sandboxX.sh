@@ -7,8 +7,21 @@ export TITLE="Sandbox $context -- `grep ^#TITLE: ~/.sandboxrc | /usr/bin/cut -b8
 [ -z "$3" ] && export DPI="96" || export DPI="$3"
 trap "exit 0" HUP
 
+# Write the standard input to the file $2 with the mode $1, less the umask.
+# The file is written under a new name and moved into place, so that a
+# symbolic link at its name, which a program of an earlier sandbox with this
+# home directory may have left there, is replaced and not followed.
+write_file() {
+    local mode tmp
+    mode=`printf %o $(( $1 & ~0$(umask) ))`
+    tmp=`mktemp "$2.XXXXXX"` || return 1
+    cat > "$tmp" && chmod "$mode" "$tmp" && mv -fT "$tmp" "$2" && return 0
+    rm -f "$tmp"
+    return 1
+}
+
 mkdir -p ~/.config/openbox
-cat > ~/.config/openbox/rc.xml << EOF
+write_file 0666 ~/.config/openbox/rc.xml << EOF
 <openbox_config xmlns="http://openbox.org/3.4/rc"
 		xmlns:xi="http://www.w3.org/2001/XInclude">
 <applications>
@@ -48,14 +61,13 @@ if [ "$WAYLAND_NATIVE" == "no" ]; then
             export WAYLAND_DISPLAY=sandbox-x11-only
             export XDG_SESSION_TYPE=x11
         fi
-        cat > ~/seremote << __EOF
+        write_file 0777 ~/seremote << __EOF
 #!/bin/bash -x
 export DISPLAY=$DISPLAY
 export XAUTHORITY="$XAUTHORITY"
 export WAYLAND_DISPLAY=$WAYLAND_DISPLAY
 "\$@"
 __EOF
-        chmod +x ~/seremote
         /usr/share/sandbox/start $HOME/.sandboxrc
         export EXITCODE=$?
         kill -TERM 0

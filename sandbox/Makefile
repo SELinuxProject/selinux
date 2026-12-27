@@ -56,6 +56,7 @@ test: seunshare tests/fail_caps.so
 	@$(PYTHON) tests/test_default_type.py -v
 	@$(PYTHON) tests/test_savefile.py -v
 	@$(PYTHON) tests/test_exit_status.py -v
+	@$(PYTHON) tests/test_sandboxX.py -v
 	@$(PYTHON) test_sandboxX.py -v
 	sh ./tests/test_seunshare_var_tmp.sh
 	@$(PYTHON) tests/test_save_prompt.py -v
