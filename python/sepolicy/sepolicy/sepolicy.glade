@@ -159,7 +159,7 @@
     <property name="modal">True</property>
     <property name="type_hint">normal</property>
     <property name="action">save</property>
-    <signal name="delete-event" handler="on_cancel_popup_clicked" swapped="no"/>
+    <signal name="delete-event" handler="on_cancel_button_browse_clicked" swapped="no"/>
     <child internal-child="vbox">
       <object class="GtkBox" id="filechooserdialog-vbox1">
         <property name="can_focus">False</property>
@@ -200,7 +200,7 @@
                 <property name="visible">True</property>
                 <property name="can_focus">True</property>
                 <property name="receives_default">True</property>
-                <signal name="delete-event" handler="on_cancel_popup_clicked" swapped="no"/>
+                <signal name="clicked" handler="on_cancel_button_browse_clicked" swapped="no"/>
               </object>
               <packing>
                 <property name="expand">False</property>

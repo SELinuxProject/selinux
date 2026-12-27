@@ -2660,6 +2660,7 @@ class SELinuxGui():
 
     def close_config_window(self, *args):
         self.file_dialog.hide()
+        return True
 
     def change_default_policy(self, *args):
         if self.typeHistory == self.system_policy_type_combobox.get_active():

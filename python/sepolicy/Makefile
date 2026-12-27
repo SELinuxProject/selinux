@@ -30,6 +30,7 @@ test:
 	@$(PYTHON) tests/test_gui_update.py -v
 	@$(PYTHON) tests/test_generate_spec.py -v
 	@$(PYTHON) tests/test_gui_file_equiv.py -v
+	@$(PYTHON) tests/test_gui_file_chooser.py -v
 	@$(PYTHON) tests/test_gui_format_update.py -v
 	@$(PYTHON) tests/test_gui_review.py -v
 	@$(PYTHON) tests/test_gui_refused_update.py -v
