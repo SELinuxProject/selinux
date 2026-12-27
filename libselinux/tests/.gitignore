@@ -54,3 +54,4 @@ test-restorecon-digest
 /test-validate-lifetime
 /test-matchpathcon-verify
 /test-class-cache-flush
+/test-restorecon-mounts

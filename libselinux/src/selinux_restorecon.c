@@ -18,6 +18,7 @@
 #include <dirent.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdint.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -61,6 +62,11 @@ static bool ignore_mounts;
 static uint64_t exclude_non_seclabel_mounts(void);
 static int exclude_count = 0;
 static struct edir *exclude_lst = NULL;
+/* /proc/mounts, kept open to see when the mount table changes */
+static FILE *mounts_fp;
+/* Calls that use the exclude list: it is brought up to date for the first */
+static unsigned int exclude_users;
+static pthread_mutex_t exclude_mutex = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t fc_count = 0; /* Number of files processed so far */
 static uint64_t efile_count; /* Estimated total number of files */
 static uint64_t progress_total; /* Total used for the progress percentage */
@@ -316,7 +322,8 @@ static bool is_mount_root(int fd, const struct stat *sb)
 }
 
 /*
- * This is called once when selinux_restorecon() is first called.
+ * This is called when selinux_restorecon() is first called, and again when
+ * the mount table has changed since.
  * Searches /proc/mounts for all file systems that do not support extended
  * attributes and adds them to the exclude directory table.  File systems
  * that support security labels have the seclabel option, return
@@ -338,7 +345,11 @@ static uint64_t exclude_non_seclabel_mounts(void)
 	if (is_selinux_enabled() <= 0)
 		return 0;
 
-	fp = fopen("/proc/mounts", "re");
+	if (mounts_fp)
+		rewind(mounts_fp);
+	else
+		mounts_fp = fopen("/proc/mounts", "re");
+	fp = mounts_fp;
 	if (!fp)
 		return 0;
 
@@ -385,9 +396,50 @@ static uint64_t exclude_non_seclabel_mounts(void)
 	}
 
 	free(buf);
-	fclose(fp);
 	/* return estimated #Files + 5% for directories and hard links */
 	return nfile * 1.05;
+}
+
+/*
+ * A call that uses the exclude list starts.  If no other call is using the
+ * list and the mount table has changed since it was read, read it again: a
+ * program that runs for long, like restorecond, would go on excluding a
+ * path where a file system without seclabel was once mounted, and would not
+ * exclude a new one.  The kernel reports a change as POLLERR | POLLPRI,
+ * once for each open file.
+ */
+static void exclude_list_get(void)
+{
+	struct pollfd pfd;
+	int i;
+
+	__pthread_mutex_lock(&exclude_mutex);
+	if (exclude_users++ == 0 && mounts_fp) {
+		pfd.fd = fileno(mounts_fp);
+		pfd.events = POLLPRI;
+		pfd.revents = 0;
+		if (poll(&pfd, 1, 0) > 0 &&
+		    (pfd.revents & (POLLERR | POLLPRI))) {
+			/* Forget the mounts, and keep what the caller excluded */
+			for (i = 0; i < exclude_count;) {
+				if (exclude_lst[i].caller_excluded) {
+					i++;
+					continue;
+				}
+				free(exclude_lst[i].directory);
+				exclude_lst[i] = exclude_lst[--exclude_count];
+			}
+			efile_count = exclude_non_seclabel_mounts();
+		}
+	}
+	__pthread_mutex_unlock(&exclude_mutex);
+}
+
+static void exclude_list_put(void)
+{
+	__pthread_mutex_lock(&exclude_mutex);
+	exclude_users--;
+	__pthread_mutex_unlock(&exclude_mutex);
 }
 
 /*
@@ -1647,9 +1699,8 @@ unlock:
 	return NULL;
 }
 
-static int selinux_restorecon_common(const char *pathname_orig,
-				     unsigned int restorecon_flags,
-				     size_t nthreads)
+static int restorecon_tree(const char *pathname_orig,
+			   unsigned int restorecon_flags, size_t nthreads)
 {
 	struct rest_state state;
 	int top_fd;
@@ -1697,9 +1748,6 @@ static int selinux_restorecon_common(const char *pathname_orig,
 	state.flags.conflicterror =
 		(restorecon_flags & SELINUX_RESTORECON_CONFLICT_ERROR) ? true :
 									 false;
-	ignore_mounts = (restorecon_flags & SELINUX_RESTORECON_IGNORE_MOUNTS) ?
-				true :
-				false;
 	state.ignore_digest =
 		(restorecon_flags & SELINUX_RESTORECON_IGNORE_DIGEST) ? true :
 									false;
@@ -1736,8 +1784,6 @@ static int selinux_restorecon_common(const char *pathname_orig,
 
 	if (state.flags.verbose && state.flags.progress)
 		state.flags.verbose = false;
-
-	__selinux_once(fc_once, restorecon_init);
 
 	if (!fc_sehandle)
 		return -1;
@@ -2036,6 +2082,23 @@ realpatherr:
 	goto cleanup;
 }
 
+static int selinux_restorecon_common(const char *pathname_orig,
+				     unsigned int restorecon_flags,
+				     size_t nthreads)
+{
+	int rc;
+
+	ignore_mounts = (restorecon_flags & SELINUX_RESTORECON_IGNORE_MOUNTS) ?
+				true :
+				false;
+	__selinux_once(fc_once, restorecon_init);
+
+	exclude_list_get();
+	rc = restorecon_tree(pathname_orig, restorecon_flags, nthreads);
+	exclude_list_put();
+	return rc;
+}
+
 /*
  * Public API
  */
@@ -2169,11 +2232,8 @@ static int open_dir_nofollow(const char *path)
 	return rdfd;
 }
 
-/* selinux_restorecon_xattr(3)
- * Find RESTORECON_PARTIAL_MATCH_DIGEST entries.
- */
-int selinux_restorecon_xattr(const char *pathname, unsigned int xattr_flags,
-			     struct dir_xattr ***xattr_list)
+static int restorecon_xattr(const char *pathname, unsigned int xattr_flags,
+			    struct dir_xattr ***xattr_list)
 {
 	bool recurse = (xattr_flags & SELINUX_RESTORECON_XATTR_RECURSE) ? true :
 									  false;
@@ -2186,9 +2246,6 @@ int selinux_restorecon_xattr(const char *pathname, unsigned int xattr_flags,
 		(xattr_flags & SELINUX_RESTORECON_XATTR_DELETE_ALL_DIGESTS) ?
 			true :
 			false;
-	ignore_mounts = (xattr_flags & SELINUX_RESTORECON_XATTR_IGNORE_MOUNTS) ?
-				true :
-				false;
 
 	int rc, fd, fts_flags, saved_errno;
 	struct stat sb;
@@ -2197,8 +2254,6 @@ int selinux_restorecon_xattr(const char *pathname, unsigned int xattr_flags,
 	FTS *fts;
 	FTSENT *ftsent;
 	char *paths[2] = { NULL, NULL };
-
-	__selinux_once(fc_once, restorecon_init);
 
 	if (!fc_sehandle)
 		return -1;
@@ -2350,6 +2405,25 @@ cleanup:
 	dir_xattr_list = NULL;
 	dir_xattr_last = NULL;
 	return -1;
+}
+
+/* selinux_restorecon_xattr(3)
+ * Find RESTORECON_PARTIAL_MATCH_DIGEST entries.
+ */
+int selinux_restorecon_xattr(const char *pathname, unsigned int xattr_flags,
+			     struct dir_xattr ***xattr_list)
+{
+	int rc;
+
+	ignore_mounts = (xattr_flags & SELINUX_RESTORECON_XATTR_IGNORE_MOUNTS) ?
+				true :
+				false;
+	__selinux_once(fc_once, restorecon_init);
+
+	exclude_list_get();
+	rc = restorecon_xattr(pathname, xattr_flags, xattr_list);
+	exclude_list_put();
+	return rc;
 }
 
 long unsigned selinux_restorecon_get_skipped_errors(void)

@@ -138,6 +138,9 @@ reads
 to obtain a list of non-seclabel mounts to be excluded from searches unless the
 .B SELINUX_RESTORECON_XATTR_IGNORE_MOUNTS
 flag has been set.
+A later call reads
+.B /proc/mounts
+again when the mount table has changed since.
 .IP "3." 4
 .B RAMFS
 and

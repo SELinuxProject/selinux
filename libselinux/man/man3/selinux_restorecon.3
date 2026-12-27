@@ -248,6 +248,9 @@ to obtain a list of non-seclabel mounts to be excluded from relabeling checks
 unless the
 .B SELINUX_RESTORECON_IGNORE_MOUNTS
 flag has been set.
+A later call reads
+.B /proc/mounts
+again when the mount table has changed since.
 .RE
 .sp
 .BR selinux_restorecon_parallel()
