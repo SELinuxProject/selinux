@@ -2461,14 +2461,15 @@ int cil_gen_policy(FILE *out, struct cil_db *db)
 	cil_genfscons_to_policy(out, db->genfscon, db->mls);
 	cil_portcons_to_policy(out, db->portcon, db->mls);
 	cil_netifcons_to_policy(out, db->netifcon, db->mls);
-	cil_ibpkeycons_to_policy(out, db->ibpkeycon, db->mls);
-	cil_ibendportcons_to_policy(out, db->ibendportcon, db->mls);
 	cil_nodecons_to_policy(out, db->nodecon, db->mls);
 	cil_pirqcons_to_policy(out, db->pirqcon, db->mls);
 	cil_iomemcons_to_policy(out, db->iomemcon, db->mls);
 	cil_ioportcons_to_policy(out, db->ioportcon, db->mls);
 	cil_pcidevicecons_to_policy(out, db->pcidevicecon, db->mls);
 	cil_devicetreecons_to_policy(out, db->devicetreecon, db->mls);
+	/* checkpolicy reads these after all the other contexts */
+	cil_ibpkeycons_to_policy(out, db->ibpkeycon, db->mls);
+	cil_ibendportcons_to_policy(out, db->ibendportcon, db->mls);
 
 	rc = SEPOL_OK;
 
