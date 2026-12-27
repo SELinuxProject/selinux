@@ -24,6 +24,7 @@ test: test-color-range-error test-include test-read-back test-client-table test-
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-s0-modifiers
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-affix-order
 	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-classification-boundary
+	LD_LIBRARY_PATH="$(CURDIR)/../../libselinux/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" ./test-whitespace
 
 test-color-range-error: test_color_range_error.c ../src/mcscolor.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(COLOR_WRAPS)) -lselinux
@@ -46,6 +47,11 @@ test-affix-order: test_affix_order.c ../src/mcstrans.c ../src/mls_level.c $(LIBS
 test: test-classification-boundary
 test-classification-boundary: test_classification_boundary.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOLA)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(PCRE_CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(S0_MODIFIERS_WRAPS)) -lselinux $(PCRE_LDLIBS) $(LDLIBS_LIBSEPOLA)
+
+# mcstrans.c is compiled as a part of test_whitespace.c; reads the pipes example
+test: test-whitespace
+test-whitespace: test_whitespace.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOLA)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(PCRE_CFLAGS) $(LDFLAGS) -o $@ $(filter-out ../src/mcstrans.c,$^) -lselinux $(PCRE_LDLIBS) $(LDLIBS_LIBSEPOLA)
 
 S0_MODIFIERS_WRAPS = is_selinux_mls_enabled selinux_translations_path
 test: test-s0-modifiers
@@ -71,3 +77,4 @@ clean:
 	rm -f test-s0-modifiers
 	rm -f test-affix-order
 	rm -f test-classification-boundary
+	rm -f test-whitespace

@@ -788,10 +788,11 @@ static int process_trans(char *buffer)
 		*comment = '\0';
 	}
 
-	/* zap trailing whitespace */
-	buffer = trim(buffer, "\t \r\n");
+	/* zap the end of the line */
+	buffer = trim(buffer, "\r\n");
 
-	if (*buffer == '\0')
+	/* a line of nothing but whitespace */
+	if (buffer[strspn(buffer, "\t \r\n")] == '\0')
 		return 0;
 
 	char *delim = strpbrk(buffer, "=!>");
@@ -805,9 +806,15 @@ static int process_trans(char *buffer)
 	char *raw = buffer;
 	char *tok = delim + 1;
 
-	/* remove trailing/leading whitespace from the split tokens */
+	/*
+	 * remove trailing/leading whitespace from the split tokens, but
+	 * not from the set of white space characters, which may hold them
+	 */
 	trim(raw, "\t ");
-	tok = triml(tok, "\t ");
+	if (op != '=' || strcmp(raw, "Whitespace") != 0) {
+		trim(tok, "\t \r\n");
+		tok = triml(tok, "\t ");
+	}
 
 	if (!*raw) {
 		syslog(LOG_ERR, "invalid line %d", lineno);
