@@ -24,6 +24,7 @@ HOME = pwd.getpwuid(0).pw_dir
 TOP = "/tmp/seunshare-test"
 TMPDIR = TOP + "/tmp"
 ELSEWHERE = TOP + "/elsewhere"
+MANY = TOP + "/many"
 RECORD = TOP + "/record"
 REPLACE = TOP + "/replace"
 
@@ -33,7 +34,13 @@ import json, os, shutil, sys
 args = sys.argv[1:]
 if "--delete" in args:
     sys.exit(0)  # the copy back when the sandbox ends
-sources, target = args[args.index("--") + 1:-1], args[-1]
+target = args[-1]
+if "--files-from=-" in args:
+    # the names end with a NUL, and rsync drops the slash they start with
+    names = sys.stdin.buffer.read().decode().split("\\0")
+    sources = ["." + name for name in names if name]
+else:
+    sources = args[args.index("--") + 1:-1]
 if os.path.exists(%r):
     # what a program in another sandbox does when the directory is listed
     os.rename(%r, %r)
@@ -41,7 +48,7 @@ if os.path.exists(%r):
 copied = {}
 for source in sources:
     try:
-        if os.path.getsize(source) < 100:
+        if 0 < os.path.getsize(source) < 100:
             with open(source) as f:
                 copied[os.path.basename(source)] = f.read()
             shutil.copy(source, target)
@@ -161,6 +168,23 @@ class SeunshareTmpdirTests(unittest.TestCase):
         status, output, record = seunshare(TMPDIR)
         self.assertTrue(os.path.islink(TMPDIR))
         self.assertEqual(record["copied"], {"note": "of the directory"})
+
+    def test_many_files(self):
+        "Verify that the directory can hold more than a command line can"
+        # 7.5 MiB of names: a command can have 6 MiB of arguments at most
+        os.mkdir(MANY)
+        self.addCleanup(subprocess.call, ["rm", "-rf", MANY])
+        names = ["%05d" % i + "x" * 245 for i in range(30000)]
+        names += ["#hash", ";semicolon", "-q", "new\nline", " blank "]
+        for name in names:
+            with open(os.path.join(MANY, name), "w"):
+                pass
+        with open(MANY + "/note", "w") as f:
+            f.write("one of many")
+        status, output, record = seunshare(MANY)
+        self.assertEqual((status, output), (0, "one of many"))
+        self.assertEqual(sorted(record["sources"]),
+                         sorted("./" + name for name in names + ["note"]))
 
     def test_listing(self):
         "Verify that the directory is listed with the rights of the caller"

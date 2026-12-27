@@ -57,8 +57,10 @@ case ${1:-} in
     cat > "$root/usr/bin/rsync" <<'RSYNC'
 #!/bin/sh
 [ "$1" = -trlHDq ] || exit 0
-shift
-exec cp -PR "$@"
+# -trlHDq --from0 --files-from=- -- . DIRECTORY
+tr '\0' '\n' | while read -r name; do
+    cp -PR ".$name" "$6" || exit 1
+done
 RSYNC
     chmod 755 "$root/usr/bin/rsync"
 

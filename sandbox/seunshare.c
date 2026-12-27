@@ -240,20 +240,92 @@ static int spawn_command(char **cmd, uid_t uid, int cwd_fd)
 	return status;
 }
 
-static int rsynccmd(const char *src, const char *dst, char ***cmd);
+static int rsynccmd(const char *src, const char *dst, char ***cmd, char **list,
+		    size_t *list_len);
+static void free_args(char **args);
+
+/*
+ * Run cmd with the len bytes at input as its standard input. Returns the
+ * exit status of cmd, and never 0 unless cmd was given all of the input.
+ */
+static int run_with_input(char **cmd, const char *input, size_t len)
+{
+	int fds[2];
+	int pid;
+	int status = -1;
+	bool written = true;
+
+	if (pipe(fds) < 0) {
+		perror(_("Unable to create a pipe"));
+		return -1;
+	}
+
+	pid = fork();
+	if (pid == -1) {
+		perror(_("Unable to fork"));
+		return -1;
+	}
+
+	if (pid == 0) {
+		close(fds[1]);
+		if (fds[0] != STDIN_FILENO) {
+			if (dup2(fds[0], STDIN_FILENO) < 0) {
+				perror(_(
+					"Unable to redirect the standard input"));
+				exit(-1);
+			}
+			close(fds[0]);
+		}
+
+		if (verbose > 1)
+			printf("spawn_command: %s\n", cmd[0]);
+
+		status = execv(cmd[0], cmd);
+		exit(status);
+	}
+
+	close(fds[0]);
+	/* cmd may end before it has read everything */
+	signal(SIGPIPE, SIG_IGN);
+	while (len > 0) {
+		ssize_t n = write(fds[1], input, len);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0) {
+			written = false;
+			break;
+		}
+		input += n;
+		len -= n;
+	}
+	close(fds[1]);
+
+	while (waitpid(pid, &status, 0) < 0) {
+		if (errno != EINTR) {
+			status = -1;
+			break;
+		}
+	}
+	status_to_retval(status, status);
+	if (!written && status == 0)
+		status = -1;
+	return status;
+}
 
 /*
  * Copy what is in the directory src_fd, which is src, to dst with rsync.
  *
- * The directory is read by the process that becomes rsync, once it has
- * dropped all privileges and is in that directory. With CAP_SYS_PTRACE, a
- * directory like /proc/PID/map_files lists for seunshare what it does not
- * list for the caller, and each name is an argument of a command that the
- * caller can read.
+ * The directory is read by a process that has dropped all privileges and
+ * is in that directory, and that gives the names to rsync. With
+ * CAP_SYS_PTRACE, a directory like /proc/PID/map_files lists for seunshare
+ * what it does not list for the caller, who can see what rsync is given.
  */
 static int copy_in(int src_fd, const char *src, const char *dst, uid_t uid)
 {
 	char **cmd = NULL;
+	char *list = NULL;
+	size_t list_len = 0;
 	int childpid;
 	int status = -1;
 
@@ -272,13 +344,12 @@ static int copy_in(int src_fd, const char *src, const char *dst, uid_t uid)
 			exit(-1);
 		}
 
-		if (rsynccmd(src, dst, &cmd) < 0)
+		if (rsynccmd(src, dst, &cmd, &list, &list_len) < 0)
 			exit(-1);
 
-		if (verbose > 1)
-			printf("spawn_command: %s\n", cmd[0]);
-
-		status = execv(cmd[0], cmd);
+		status = run_with_input(cmd, list, list_len);
+		free_args(cmd);
+		free(list);
 		exit(status);
 	}
 
@@ -584,24 +655,25 @@ static void free_args(char **args)
 	free(args);
 }
 
-/**
- * Build the rsync command that copies all files in directory @src to @dst.
- * @src is a name supplied by the user: pin it again, check against @src_st
- * that it still is the directory that was validated, and list the files
- * using that fd.
- */
 /*
  * Build the rsync command that copies what is in the current directory,
- * which is src, to dst. The names are relative to the current directory:
+ * which is src, to dst, and the list of what that is, for the standard
+ * input of the command: a directory can hold more names than a command
+ * can have arguments. The names are relative to the current directory:
  * rsync is to copy from the directory that was checked, and not from what
  * the name of that directory leads to by the time rsync looks it up.
  */
-static int rsynccmd(const char *src, const char *dst, char ***cmd)
+static int rsynccmd(const char *src, const char *dst, char ***cmd, char **list,
+		    size_t *list_len)
 {
-	char **args;
+	char **args = NULL;
 	struct dirent *entry;
 	DIR *dir;
-	size_t capacity, index;
+	FILE *names;
+
+	*cmd = NULL;
+	*list = NULL;
+	*list_len = 0;
 
 	dir = opendir(".");
 	if (!dir) {
@@ -609,19 +681,27 @@ static int rsynccmd(const char *src, const char *dst, char ***cmd)
 		return -1;
 	}
 
-	/* rsync -trlHDq -- <file list> dst NULL */
-	capacity = 16;
-	*cmd = calloc(capacity, sizeof(char *));
-	if (!*cmd) {
+	names = open_memstream(list, list_len);
+	if (!names) {
 		fprintf(stderr, _("Out of memory\n"));
 		closedir(dir);
 		return -1;
 	}
 
-	args = *cmd;
+	/* rsync -trlHDq --from0 --files-from=- -- . dst NULL */
+	args = calloc(8, sizeof(char *));
+	if (!args) {
+		fprintf(stderr, _("Out of memory\n"));
+		goto err;
+	}
+
 	strdup_or_err(args, 0, "/usr/bin/rsync");
 	strdup_or_err(args, 1, "-trlHDq");
-	strdup_or_err(args, 2, "--");
+	strdup_or_err(args, 2, "--from0");
+	strdup_or_err(args, 3, "--files-from=-");
+	strdup_or_err(args, 4, "--");
+	strdup_or_err(args, 5, ".");
+	strdup_or_err(args, 6, dst);
 
 	/*
 	 * One checked pass: readdir() returns NULL both at the end of the
@@ -629,7 +709,6 @@ static int rsynccmd(const char *src, const char *dst, char ***cmd)
 	 * runs on a truncated list and the copy back with --delete later
 	 * removes from the original directory what the list missed.
 	 */
-	index = 3;
 	errno = 0;
 	while ((entry = readdir(dir)) != NULL) {
 		if (strcmp(entry->d_name, ".") == 0 ||
@@ -637,44 +716,40 @@ static int rsynccmd(const char *src, const char *dst, char ***cmd)
 			errno = 0;
 			continue;
 		}
-		if (index + 3 > capacity) { /* room for entry, dst, NULL */
-			char **resized;
-
-			if (capacity > SIZE_MAX / 2 / sizeof(char *))
-				goto err;
-			resized = realloc(args, capacity * 2 * sizeof(char *));
-			if (!resized) {
-				fprintf(stderr, _("Out of memory\n"));
-				goto err;
-			}
-			memset(resized + capacity, 0,
-			       capacity * sizeof(char *));
-			capacity *= 2;
-			args = resized;
-			*cmd = resized;
-		}
-		if (asprintf(&args[index], "./%s", entry->d_name) == -1) {
-			args[index] = NULL;
+		/*
+		 * With the slash, rsync does not take a name that starts
+		 * with '#' or ';' for a comment. The name stays relative to
+		 * the directory, and unlike with "./", rsync does not give
+		 * dst the times of the directory.
+		 */
+		if (fprintf(names, "/%s", entry->d_name) < 0 ||
+		    fputc('\0', names) == EOF) {
+			fprintf(stderr, _("Out of memory\n"));
 			goto err;
 		}
-		index++;
 		errno = 0;
 	}
 	if (errno != 0) {
 		fprintf(stderr, _("Failed to read %s: %m\n"), src);
 		goto err;
 	}
-	strdup_or_err(args, index, dst);
-	index++;
-	args[index] = NULL;
 	closedir(dir);
+	if (fclose(names) != 0) {
+		fprintf(stderr, _("Out of memory\n"));
+		free_args(args);
+		free(*list);
+		*list = NULL;
+		return -1;
+	}
+	*cmd = args;
 	return 0;
 err:
 	closedir(dir);
-	if (args) {
+	fclose(names);
+	free(*list);
+	*list = NULL;
+	if (args)
 		free_args(args);
-		*cmd = NULL;
-	}
 	return -1;
 }
 
