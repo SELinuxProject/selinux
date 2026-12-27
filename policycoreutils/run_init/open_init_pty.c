@@ -53,12 +53,16 @@
 #define EOF_INTERVAL 100 /* ms from one try at signalling EOF to the next */
 
 static struct termios saved_termios;
-static int saved_fd = -1;
-static enum { RESET, RAW, CBREAK } tty_state = RESET;
+static struct termios raw_termios;
+static volatile int saved_fd = -1;
+static volatile enum { RESET, RAW, CBREAK } tty_state = RESET;
+static volatile sig_atomic_t stdio_nonblock;
 
 static int tty_semi_raw(int fd)
 {
 	struct termios buf;
+	sigset_t all, old;
+	int rc;
 
 	if (tty_state == RESET) {
 		if (tcgetattr(fd, &saved_termios) < 0) {
@@ -86,12 +90,23 @@ static int tty_semi_raw(int fd)
 
 	buf.c_cc[VMIN] = 1; /* one byte at a time, no timer */
 	buf.c_cc[VTIME] = 0;
-	if (tcsetattr(fd, TCSANOW, &buf) < 0) {
+
+	/* A background job gets stopped here, with nothing changed yet */
+	if (tcsetattr(fd, TCSANOW, &saved_termios) < 0) {
 		return -1;
-	} /* end of if(tcsetattr(fileno(stdin), TCSANOW, &buf) < 0) */
-	tty_state = RAW;
-	saved_fd = fd;
-	return 0;
+	}
+
+	/* No fatal_handler() between going raw and recording that we did */
+	sigfillset(&all);
+	sigprocmask(SIG_BLOCK, &all, &old);
+	rc = tcsetattr(fd, TCSANOW, &buf);
+	if (rc == 0) {
+		tcgetattr(fd, &raw_termios);
+		tty_state = RAW;
+		saved_fd = fd;
+	}
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	return rc;
 }
 
 static void tty_atexit(void)
@@ -304,6 +319,76 @@ static void sigchld_handler(int asig __attribute__((unused)))
 {
 }
 
+/*
+ * In the foreground the terminal mode is ours to undo.  After the terminal
+ * went to another process group, only while it is still the mode we set.
+ */
+static int tty_mode_is_ours(void)
+{
+	struct termios now;
+	pid_t pgrp = tcgetpgrp(saved_fd);
+
+	if (pgrp < 0 || pgrp == getpgrp())
+		return 1;
+
+	return tcgetattr(saved_fd, &now) == 0 &&
+	       now.c_iflag == raw_termios.c_iflag &&
+	       now.c_oflag == raw_termios.c_oflag &&
+	       now.c_cflag == raw_termios.c_cflag &&
+	       now.c_lflag == raw_termios.c_lflag;
+}
+
+/* Undo what the atexit handlers would undo, then let the signal kill us */
+static void fatal_handler(int sig)
+{
+	int fd, fsflags;
+
+	if (tty_mode_is_ours())
+		tty_atexit();
+
+	/* open coded, setfd_block() is not async-signal-safe */
+	for (fd = STDIN_FILENO; stdio_nonblock && fd <= STDOUT_FILENO; fd++) {
+		fsflags = fcntl(fd, F_GETFL);
+		if (fsflags >= 0)
+			fcntl(fd, F_SETFL, fsflags & ~O_NONBLOCK);
+	}
+
+	/* blocked here, delivered with its default action on return */
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+
+static void set_fatal_handlers(void)
+{
+	struct sigaction act, old;
+	int sig;
+
+	/* the kernel drops unhandled signals sent to a PID namespace init */
+	if (getpid() == 1)
+		return;
+
+	/*
+	 * All signals are blocked in the handler, so SIGTTOU cannot stop it.
+	 * No SA_RESETHAND, a second signal could kill us before it has run.
+	 */
+	memset(&act, 0, sizeof(act));
+	act.sa_handler = fatal_handler;
+	sigfillset(&act.sa_mask);
+
+	for (sig = 1; sig <= SIGRTMAX; sig++) {
+		/* the default action of these is not to terminate */
+		if (sig == SIGCHLD || sig == SIGCONT || sig == SIGURG ||
+		    sig == SIGWINCH || sig == SIGTSTP || sig == SIGTTIN ||
+		    sig == SIGTTOU)
+			continue;
+
+		/* what was inherited as ignored (e.g. nohup) stays ignored */
+		if (sigaction(sig, NULL, &old) == 0 &&
+		    old.sa_handler == SIG_DFL)
+			sigaction(sig, &act, NULL);
+	}
+}
+
 int main(int argc, char *argv[])
 {
 	pid_t child_pid;
@@ -422,15 +507,9 @@ int main(int argc, char *argv[])
 	}
 	close(pty_slave);
 
-	/* Non blocking mode for all file descriptors. */
-	setfd_nonblock(pty_master);
-	setfd_nonblock(STDIN_FILENO);
-	setfd_nonblock(STDOUT_FILENO);
-	if (atexit(setfd_atexit) < 0) {
-		perror("atexit()");
-		exit(EXIT_FAILURE);
-	}
+	set_fatal_handlers();
 
+	/* Raw mode first, a job stopped by SIGTTOU leaves stdio blocking. */
 	if (isatty(STDIN_FILENO)) {
 		if (tty_semi_raw(STDIN_FILENO) < 0) {
 			perror("tty_semi_raw(stdin)");
@@ -438,6 +517,16 @@ int main(int argc, char *argv[])
 		if (atexit(tty_atexit) < 0) {
 			perror("atexit()");
 		}
+	}
+
+	/* Non blocking mode for all file descriptors. */
+	setfd_nonblock(pty_master);
+	stdio_nonblock = 1;
+	setfd_nonblock(STDIN_FILENO);
+	setfd_nonblock(STDOUT_FILENO);
+	if (atexit(setfd_atexit) < 0) {
+		perror("atexit()");
+		exit(EXIT_FAILURE);
 	}
 
 	do {
