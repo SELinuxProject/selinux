@@ -64,6 +64,8 @@ Create a Sandbox with temporary files for $HOME and /tmp.
 .TP
 \fB\-s\fR \fB\-\-shred\fR
 Shred temporary files created in $HOME and /tmp, before deleting.
+The files in /tmp and /var/tmp are shredded as the copies that are made of them when the command ends.
+What the command wrote to them inside the sandbox is deleted without being overwritten.
 .TP
 \fB\-t\fR \fB\-\-type\fR
 Use alternate sandbox type, defaults to sandbox_t or sandbox_x_t for \-X and \-Y.
