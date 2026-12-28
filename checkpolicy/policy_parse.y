@@ -176,6 +176,7 @@ base_policy             : { if (define_policy(pass, 0) == -1) YYABORT; }
                          { if (pass == 1) { if (policydb_index_bools(policydbp)) YYABORT; }
 			   else if (pass == 2) { if (policydb_index_others(NULL, policydbp, 0)) YYABORT; }}
 			  initial_sid_contexts opt_fs_uses opt_genfs_contexts net_contexts opt_dev_contexts opt_ibpkey_contexts opt_ibendport_contexts
+			  { if (check_type_bounds()) YYABORT; }
 			;
 classes			: class_def 
 			| classes class_def
@@ -943,6 +944,7 @@ neveraudit_def		: NEVERAUDIT identifier ';'
 module_policy           : module_def avrules_block
                         { if (end_avrule_block(pass) == -1) YYABORT;
                           if (policydb_index_others(NULL, policydbp, 0)) YYABORT;
+                          if (check_type_bounds()) YYABORT;
                         }
                         ;
 module_def              : MODULE identifier version_identifier ';'

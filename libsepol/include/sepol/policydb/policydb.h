@@ -194,6 +194,12 @@ typedef struct type_datum {
 } type_datum_t;
 
 /*
+ * The maximum depth of a chain of type bounds, as enforced by the kernel
+ * when it loads a policy.
+ */
+#define POLICYDB_BOUNDS_MAXDEPTH 4
+
+/*
  * Properties of type_datum
  */
 #define TYPEDATUM_PROPERTY_PRIMARY 0x0001

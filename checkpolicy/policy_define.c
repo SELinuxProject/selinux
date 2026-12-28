@@ -1591,6 +1591,53 @@ static int define_typebounds_helper(const char *bounds_id, const char *type_id)
 	return 0;
 }
 
+static int check_type_bounds_helper(hashtab_key_t key, hashtab_datum_t datum,
+				    void *arg __attribute__((unused)))
+{
+	const type_datum_t *type = (type_datum_t *)datum;
+	int depth = 0;
+
+	while (type && type->bounds) {
+		if (++depth == POLICYDB_BOUNDS_MAXDEPTH) {
+			yyerror2("type %s has too deep or looped bounds",
+				 (char *)key);
+			return -1;
+		}
+		type = policydbp->type_val_to_struct[type->bounds - 1];
+	}
+
+	return 0;
+}
+
+/*
+ * Refuse bounds that loop or are too deep in what a base policy or a module
+ * holds: libsepol refuses to read such a policy.  The bounds that the
+ * optional blocks add to each other are checked when the policy is
+ * expanded.
+ */
+int check_type_bounds(void)
+{
+	avrule_block_t *block;
+	avrule_decl_t *decl;
+
+	if (pass == 1)
+		return 0;
+
+	if (hashtab_map(policydbp->p_types.table, check_type_bounds_helper,
+			NULL))
+		return -1;
+
+	for (block = policydbp->global; block; block = block->next) {
+		for (decl = block->branch_list; decl; decl = decl->next) {
+			if (hashtab_map(decl->p_types.table,
+					check_type_bounds_helper, NULL))
+				return -1;
+		}
+	}
+
+	return 0;
+}
+
 int define_typebounds(void)
 {
 	char *bounds, *id;

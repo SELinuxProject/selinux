@@ -667,6 +667,30 @@ static int type_bounds_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 }
 
 /*
+ * The bounds of a type are complete once those of every enabled block
+ * are copied.  They must not loop or be too deep: libsepol and the kernel
+ * refuse to read such a policy.
+ */
+static int type_bounds_check_callback(hashtab_key_t key, hashtab_datum_t datum,
+				      void *data)
+{
+	expand_state_t *state = (expand_state_t *)data;
+	const type_datum_t *type = (type_datum_t *)datum;
+	int depth = 0;
+
+	while (type && type->bounds) {
+		if (++depth == POLICYDB_BOUNDS_MAXDEPTH) {
+			ERR(state->handle, "Type %s: too deep or looped bounds",
+			    (char *)key);
+			return -1;
+		}
+		type = state->out->type_val_to_struct[type->bounds - 1];
+	}
+
+	return 0;
+}
+
+/*
  * A permissive or neveraudit statement within an optional block is kept
  * on the type datum of its avrule_decl, so like the boundaries these
  * flags are copied for the enabled declarations only.
@@ -3520,6 +3544,9 @@ int expand_module(sepol_handle_t *handle, policydb_t *base, policydb_t *out,
 				&state))
 			goto cleanup;
 	}
+	if (hashtab_map(state.out->p_types.table, type_bounds_check_callback,
+			&state))
+		goto cleanup;
 	/* Expand any attributes in each attributes' types ebitmap */
 	if (expand_attributes_in_attributes(state.handle, state.out)) {
 		goto cleanup;
