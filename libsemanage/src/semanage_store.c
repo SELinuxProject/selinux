@@ -378,6 +378,15 @@ static int semanage_init_final_suffix(semanage_handle_t *sh)
 		goto cleanup;
 	}
 
+	semanage_final_suffix[SEMANAGE_FC_SUBS] =
+		strdup(selinux_file_context_subs_path() + offset);
+	if (semanage_final_suffix[SEMANAGE_FC_SUBS] == NULL) {
+		ERR(sh,
+		    "Unable to allocate space for file context substitutions path.");
+		status = -1;
+		goto cleanup;
+	}
+
 	semanage_final_suffix[SEMANAGE_NC] =
 		strdup(selinux_netfilter_context_path() + offset);
 	if (semanage_final_suffix[SEMANAGE_NC] == NULL) {
@@ -1295,6 +1304,8 @@ int semanage_make_final(semanage_handle_t *sh)
 {
 	int status = 0;
 	int ret = 0;
+	const char *path;
+	struct stat sb;
 	char fn[PATH_MAX];
 
 	/* Create tmp dir if it does not exist. */
@@ -1316,10 +1327,21 @@ int semanage_make_final(semanage_handle_t *sh)
 		goto cleanup;
 	}
 
-	/* Delete store specific dir if it exists. */
-	ret = semanage_remove_directory(semanage_final_path(
-		SEMANAGE_FINAL_TMP, SEMANAGE_FINAL_TOPLEVEL));
-	if (ret < -1) {
+	/* Delete store specific dir if it exists.  A file is one of this
+	 * transaction because it is there, so nothing of an earlier one may
+	 * stay: only a directory that is not there needs no removal, and one
+	 * that cannot be read through, at any level, is not taken for that. */
+	path = semanage_final_path(SEMANAGE_FINAL_TMP, SEMANAGE_FINAL_TOPLEVEL);
+	if (lstat(path, &sb) == 0) {
+		if (semanage_remove_directory(path) != 0) {
+			ERR(sh,
+			    "Could not remove the final files of an earlier transaction in %s.",
+			    path);
+			status = -1;
+			goto cleanup;
+		}
+	} else if (errno != ENOENT) {
+		ERR(sh, "Could not stat %s.", path);
 		status = -1;
 		goto cleanup;
 	}

@@ -546,6 +546,46 @@ static int write_file(semanage_handle_t *sh, const char *filename,
 	return 0;
 }
 
+/* Take @content as the file_contexts.subs of the store from the commit of
+ * this transaction on.  It is one more file of the final tmp, which is made
+ * anew for every transaction: the commit installs it with the others, and
+ * puts the installed one back with them if it fails.  The commit installs
+ * what is under the name of the file, so @content is written under another
+ * name and only gets that name when all of it is there: a call that fails
+ * leaves what an earlier one has set, or no file.  Returns 0 on success,
+ * -1 on error.
+ */
+int semanage_direct_set_fc_subs(semanage_handle_t *sh, const char *content)
+{
+	const char *path =
+		semanage_final_path(SEMANAGE_FINAL_TMP, SEMANAGE_FC_SUBS);
+	char tmp[PATH_MAX];
+	int n, errsv;
+
+	if (!path)
+		return -1;
+	n = snprintf(tmp, sizeof(tmp), "%s~new", path);
+	if (n < 0 || n >= (int)sizeof(tmp)) {
+		errno = ENAMETOOLONG;
+		ERR(sh, "Unable to compose the final paths.");
+		return -1;
+	}
+
+	if (write_file(sh, tmp, content, strlen(content)) < 0)
+		goto err;
+	if (rename(tmp, path) < 0) {
+		ERR(sh, "Could not rename %s to %s.", tmp, path);
+		goto err;
+	}
+	return 0;
+
+err:
+	errsv = errno;
+	(void)unlink(tmp);
+	errno = errsv;
+	return -1;
+}
+
 /*
  * Empty the baseline that a commit without re-linking starts from, when the
  * modules have no entries for it. An old one would bring back its entries.
@@ -1429,7 +1469,8 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 	char modules_checksum[CHECKSUM_CONTENT_SIZE + 1 /* '\0' */];
 	struct extra_checksum_params extra;
 
-	int do_rebuild, do_write_kernel, do_install;
+	int do_rebuild, do_write_kernel, do_install, do_reload;
+	int fc_subs_modified;
 	int fcontexts_modified, ports_modified, seusers_modified,
 		users_modified, disable_dontaudit, preserve_tunables,
 		ibpkeys_modified, ibendports_modified;
@@ -1797,6 +1838,16 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 			  users->dtable->is_modified(users_base->dbase);
 	do_install = do_write_kernel | seusers_modified | fcontexts_modified;
 
+	/* The path substitutions that the transaction has set, see
+	 * semanage_direct_set_fc_subs(). */
+	path = semanage_final_path(SEMANAGE_FINAL_TMP, SEMANAGE_FC_SUBS);
+	fc_subs_modified = (stat(path, &sb) == 0);
+	if (!fc_subs_modified && errno != ENOENT) {
+		ERR(sh, "Unable to access %s.", path);
+		retval = -1;
+		goto cleanup;
+	}
+
 	/* Attach our databases to the policydb we just created or loaded. */
 	dbase_policydb_attach((dbase_policydb_t *)pusers_base->dbase, out);
 	dbase_policydb_attach((dbase_policydb_t *)pports->dbase, out);
@@ -1955,8 +2006,15 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 	sepol_policydb_free(out);
 	out = NULL;
 
-	if (do_install)
+	if (do_install) {
 		retval = semanage_install_sandbox(sh);
+	} else if (fc_subs_modified) {
+		/* the policy is the one that is loaded */
+		do_reload = sh->do_reload;
+		sh->do_reload = 0;
+		retval = semanage_install_sandbox(sh);
+		sh->do_reload = do_reload;
+	}
 
 cleanup:
 	for (i = 0; i < num_modinfos; i++) {

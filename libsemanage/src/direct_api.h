@@ -38,4 +38,7 @@ int semanage_direct_access_check(struct semanage_handle *sh);
 
 int semanage_direct_mls_enabled(struct semanage_handle *sh);
 
+int semanage_direct_set_fc_subs(struct semanage_handle *sh,
+				const char *content);
+
 #endif

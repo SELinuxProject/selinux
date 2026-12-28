@@ -33,4 +33,14 @@ extern int semanage_fcontext_list_local(semanage_handle_t *handle,
 					semanage_fcontext_t ***records,
 					unsigned int *count);
 
+/* Set the content of file_contexts.subs, the local path substitutions of
+ * the store (see selabel_file(5)).  The file is installed when the
+ * transaction commits, with the other files of the commit: it is not
+ * changed before that, nor if the transaction is abandoned or its commit
+ * fails.  A transaction is begun if there is none.  Returns 0 on success,
+ * -1 on error.
+ */
+extern int semanage_fcontext_set_subs(semanage_handle_t *handle,
+				      const char *content);
+
 #endif

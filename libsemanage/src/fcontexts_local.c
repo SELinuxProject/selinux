@@ -13,6 +13,7 @@ typedef struct semanage_fcontext record_t;
 #include "debug.h"
 #include "handle.h"
 #include "database.h"
+#include "direct_api.h"
 
 int semanage_fcontext_modify_local(semanage_handle_t *handle,
 				   const semanage_fcontext_key_t *key,
@@ -20,6 +21,27 @@ int semanage_fcontext_modify_local(semanage_handle_t *handle,
 {
 	dbase_config_t *dconfig = semanage_fcontext_dbase_local(handle);
 	return dbase_modify(handle, dconfig, key, data);
+}
+
+int semanage_fcontext_set_subs(semanage_handle_t *handle, const char *content)
+{
+	if (!handle->is_connected) {
+		ERR(handle, "Not connected.");
+		return -1;
+	}
+	if (handle->conf->store_type != SEMANAGE_CON_DIRECT) {
+		ERR(handle,
+		    "The path substitutions can only be set in a direct connection.");
+		return -1;
+	}
+	if (content == NULL) {
+		ERR(handle, "No path substitutions given.");
+		return -1;
+	}
+	if (!handle->is_in_transaction &&
+	    semanage_begin_transaction(handle) < 0)
+		return -1;
+	return semanage_direct_set_fc_subs(handle, content);
 }
 
 int semanage_fcontext_del_local(semanage_handle_t *handle,

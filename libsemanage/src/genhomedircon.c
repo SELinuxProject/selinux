@@ -331,9 +331,11 @@ err:
 /* Load a path substitution file (file_contexts.subs or
  * file_contexts.subs_dist) of the selected store: below the final
  * SELinux policy directory or, failing that, below the vendor
- * configuration root, both below the semanage root.  A file that
- * neither root has is not an error.  Returns 0 on success, -1 on
- * error. */
+ * configuration root, both below the semanage root.  A
+ * file_contexts.subs that the transaction has set, see
+ * semanage_fcontext_set_subs(), comes before both: it is the one that
+ * the commit installs.  A file that none of them has is not an error.
+ * Returns 0 on success, -1 on error. */
 static int load_subs_file(semanage_handle_t *sh, bool dist,
 			  semanage_path_subs_t **rules)
 {
@@ -343,16 +345,18 @@ static int load_subs_file(semanage_handle_t *sh, bool dist,
 	const char *toplevel = semanage_final_path(SEMANAGE_FINAL_SELINUX,
 						   SEMANAGE_FINAL_TOPLEVEL);
 	const char *root = semanage_root();
+	const char *staged =
+		semanage_final_path(SEMANAGE_FINAL_TMP, SEMANAGE_FC_SUBS);
 	const char *suffix, *store;
-	char *paths[2] = { NULL, NULL };
+	char *paths[3] = { NULL, NULL, NULL };
 	FILE *fp;
 	int refused = 0;
 	int rc = -1;
-	int i;
+	int i, n = 0;
 
 	*rules = NULL;
 
-	if (!abs_path || !policy_root || !toplevel || !root)
+	if (!abs_path || !policy_root || !toplevel || !root || !staged)
 		return -1;
 
 	/* the part of the libselinux path below the policy root */
@@ -363,13 +367,18 @@ static int load_subs_file(semanage_handle_t *sh, bool dist,
 		return -1;
 	store = toplevel + strlen(root) + strlen(selinux_path());
 
-	if (asprintf(&paths[0], "%s%s", toplevel, suffix) < 0)
+	if (!dist) {
+		paths[n] = strdup(staged);
+		if (!paths[n++])
+			goto out;
+	}
+	if (asprintf(&paths[n++], "%s%s", toplevel, suffix) < 0)
 		goto out;
-	if (asprintf(&paths[1], "%s/usr/lib/selinux/%s%s", root, store,
+	if (asprintf(&paths[n++], "%s/usr/lib/selinux/%s%s", root, store,
 		     suffix) < 0)
 		goto out;
 
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < n; i++) {
 		fp = fopen(paths[i], "re");
 		if (fp)
 			break;
@@ -395,6 +404,7 @@ static int load_subs_file(semanage_handle_t *sh, bool dist,
 out:
 	free(paths[0]);
 	free(paths[1]);
+	free(paths[2]);
 	return rc;
 }
 

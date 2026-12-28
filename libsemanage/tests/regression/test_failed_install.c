@@ -5,10 +5,12 @@
 #include <errno.h>
 #include <ftw.h>
 #include <glob.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
@@ -33,6 +35,11 @@
  * does not take a file that is missing for one that was not there, nor go
  * by a record that it cannot read.  The same holds for the store of before
  * the commit, where that could not be made the active one again.
+ *
+ * The path substitutions that a transaction sets are one of these files.
+ * A transaction that sets none leaves the installed ones alone, also when
+ * its commit fails, and none begins while the files that an earlier one has
+ * made to be installed cannot be removed.
  */
 
 #define STORE "test"
@@ -47,6 +54,12 @@
 #define RECORD SAVED "/record"
 #define STORES "var/lib/selinux/" STORE
 #define ACL "system.posix_acl_access"
+#define SUBS INSTALLED "/contexts/files/file_contexts.subs"
+#define OLD_SUBS "/old /srv/old\n"
+#define NEW_SUBS "/new /srv/new\n"
+#define STAGED "var/lib/selinux/final/" STORE
+#define STAGED_SUBS \
+	"var/lib/selinux/final/" STORE "/contexts/files/file_contexts.subs"
 #define LOADED "load.sh.loaded"
 #define RUNS "load.sh.runs"
 #define HOOK "load.sh.hook"
@@ -109,6 +122,7 @@ enum failure {
 	UNREADABLE, /* as BLOCKED, then the record cannot be read */
 	STORE_STAYS, /* load_policy fails, the store cannot be moved back */
 	NO_STORE, /* load_policy fails, the store of before is not there */
+	SUBS_ONLY, /* the path substitutions without another change */
 };
 
 static const char *const names[] = {
@@ -120,6 +134,7 @@ static const char *const names[] = {
 	"the record of the files of before cannot be read",
 	"load_policy fails and the store of the commit stays",
 	"load_policy fails and the store of before is not put back",
+	"only the path substitutions are set",
 };
 
 /* A file under etc/selinux before the commit that fails. */
@@ -422,6 +437,16 @@ static int count_modules(void)
 	return num;
 }
 
+static void check_subs(const char *text)
+{
+	size_t len = 0;
+	char *data = read_file(SUBS, &len);
+
+	check(data && len == strlen(text) && !memcmp(data, text, len),
+	      "not as they were set: ", SUBS);
+	free(data);
+}
+
 static void test_failed_install(enum failure how)
 {
 	semanage_handle_t *sh;
@@ -430,6 +455,7 @@ static void test_failed_install(enum failure how)
 	if (how != FIRST) {
 		sh = begin();
 		install(sh, "base", base);
+		assert(semanage_fcontext_set_subs(sh, OLD_SUBS) >= 0);
 		assert(commit(sh) >= 0);
 		num = 1;
 		/* not the mode that a commit gives the files */
@@ -458,6 +484,7 @@ static void test_failed_install(enum failure how)
 		install(sh, "base", base);
 	install(sh, "rejected", rejected);
 	add_records(sh);
+	assert(semanage_fcontext_set_subs(sh, NEW_SUBS) >= 0);
 	assert(commit(sh) < 0);
 
 	if (how == COPY)
@@ -486,13 +513,136 @@ static void test_failed_install(enum failure how)
 		install(sh, "base", base);
 	install(sh, "rejected", rejected);
 	add_records(sh);
+	assert(semanage_fcontext_set_subs(sh, NEW_SUBS) >= 0);
 	check(commit(sh) >= 0, "the next commit: ", "fails");
 	check(count_modules() == 2, "the next commit: ", "stores no module");
 	check(access(FC_LOCAL, F_OK) == 0,
 	      "the next commit: ", "installs no file");
+	check_subs(NEW_SUBS);
 	check_loaded();
 	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
 	      "the next commit: ", "leaves the files of before");
+}
+
+/* The installed path substitutions are a link to a file that the test has
+ * made, with the first ones that it has set. */
+static void check_same_subs(const struct stat *link, const struct stat *real)
+{
+	struct stat sb;
+	size_t len = 0;
+	char *data = read_file(SUBS ".real", &len);
+
+	check(lstat(SUBS, &sb) == 0 && S_ISLNK(sb.st_mode) &&
+		      sb.st_ino == link->st_ino,
+	      "not the link that it was: ", SUBS);
+	check(stat(SUBS, &sb) == 0 && sb.st_ino == real->st_ino,
+	      "not the file that it was: ", SUBS ".real");
+	check(data && len == strlen(OLD_SUBS) && !memcmp(data, OLD_SUBS, len),
+	      "not as they were set: ", SUBS ".real");
+	free(data);
+	if (have_acl)
+		check(acl_of(SUBS ".real"), "another ACL: ", SUBS ".real");
+}
+
+/* The path substitutions go with the transaction that sets them. */
+static void test_subs(void)
+{
+	semanage_handle_t *sh;
+	unsigned int before;
+	struct rlimit limit, small;
+	struct stat link, real;
+
+	sh = begin();
+	install(sh, "base", base);
+	assert(semanage_fcontext_set_subs(sh, OLD_SUBS) >= 0);
+	check(access(SUBS, F_OK) != 0, "installed before the commit: ", SUBS);
+	assert(commit(sh) >= 0);
+	check_subs(OLD_SUBS);
+	before = runs();
+
+	/* Not those of a transaction that is abandoned. */
+	sh = begin();
+	assert(semanage_fcontext_set_subs(sh, NEW_SUBS) >= 0);
+	assert(semanage_disconnect(sh) >= 0);
+	semanage_handle_destroy(sh);
+	check_subs(OLD_SUBS);
+	sh = begin();
+	assert(commit(sh) >= 0);
+	check_subs(OLD_SUBS);
+
+	/* Alone, they are installed, and there is no policy to load. */
+	sh = begin();
+	assert(semanage_fcontext_set_subs(sh, NEW_SUBS) >= 0);
+	assert(commit(sh) >= 0);
+	check_subs(NEW_SUBS);
+	check(runs() == before, "loaded: ", "the policy, which is the same");
+
+	/* The commit works with the ones of its transaction: it fails for
+	 * a rule that it does not take, and leaves the installed ones. */
+	sh = begin();
+	assert(semanage_fcontext_set_subs(sh, "/a*b /srv/new\n") >= 0);
+	check(commit(sh) < 0, "the commit: ", "does not read what was set");
+	check_subs(NEW_SUBS);
+
+	/* A call that cannot write all of them leaves what was set before
+	 * it, which is what the commit then installs. */
+	sh = begin();
+	assert(semanage_fcontext_set_subs(sh, OLD_SUBS) >= 0);
+	assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR);
+	assert(getrlimit(RLIMIT_FSIZE, &limit) == 0);
+	small = limit;
+	small.rlim_cur = 1;
+	assert(setrlimit(RLIMIT_FSIZE, &small) == 0);
+	errno = 0;
+	check(semanage_fcontext_set_subs(sh, NEW_SUBS) < 0 && errno == EFBIG,
+	      "set: ", "path substitutions that could not be written");
+	assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+	assert(signal(SIGXFSZ, SIG_DFL) != SIG_ERR);
+	check(access(STAGED_SUBS "~new", F_OK) != 0 && errno == ENOENT,
+	      "left behind: ", STAGED_SUBS "~new");
+	assert(commit(sh) >= 0);
+	check_subs(OLD_SUBS);
+	check(access(SUBS "~new", F_OK) != 0, "installed: ", SUBS "~new");
+
+	/* A commit that sets none and fails after the files are installed
+	 * does not put back what it has not installed: the installed ones
+	 * are the same symbolic link and the same file with its ACL, and
+	 * still are when the next transaction has begun. */
+	assert(rename(SUBS, SUBS ".real") == 0);
+	assert(symlink("file_contexts.subs.real", SUBS) == 0);
+	have_acl = setxattr(SUBS ".real", ACL, acl, sizeof(acl), 0) == 0;
+	assert(lstat(SUBS, &link) == 0 && stat(SUBS, &real) == 0);
+	write_file("load.sh.refuse", "\n");
+	sh = begin();
+	install(sh, "rejected", rejected);
+	assert(commit(sh) < 0);
+	assert(unlink("load.sh.refuse") == 0);
+	check_same_subs(&link, &real);
+	sh = begin();
+	check_same_subs(&link, &real);
+	assert(commit(sh) >= 0);
+	check_same_subs(&link, &real);
+
+	/* The files that a commit which failed has made stay until the
+	 * next transaction begins, and that does not begin with them: not
+	 * where a directory beside them cannot be read, which root can. */
+	if (geteuid() == 0)
+		return;
+	write_file("load.sh.refuse", "\n");
+	sh = begin();
+	install(sh, "rejected", rejected);
+	assert(semanage_fcontext_set_subs(sh, NEW_SUBS) >= 0);
+	assert(commit(sh) < 0);
+	assert(unlink("load.sh.refuse") == 0);
+	assert(access(STAGED_SUBS, F_OK) == 0);
+	assert(mkdir(STAGED "/unreadable", 0) == 0);
+	check(!can_begin(), "a transaction begins: ",
+	      "the files of an earlier one cannot be removed");
+	assert(rmdir(STAGED "/unreadable") == 0);
+	sh = begin();
+	install(sh, "other", "(type other_t)");
+	check(commit(sh) >= 0, "the next commit: ", "fails");
+	check_same_subs(&link, &real);
 }
 
 /* The commit that fails. */
@@ -502,6 +652,7 @@ static void rejected_commit(void)
 
 	install(sh, "rejected", rejected);
 	add_records(sh);
+	assert(semanage_fcontext_set_subs(sh, NEW_SUBS) >= 0);
 	assert(commit(sh) < 0);
 }
 
@@ -516,6 +667,7 @@ static void test_incomplete(enum failure how)
 
 	sh = begin();
 	install(sh, "base", base);
+	assert(semanage_fcontext_set_subs(sh, OLD_SUBS) >= 0);
 	assert(commit(sh) >= 0);
 	save_installed();
 	check_loaded();
@@ -637,6 +789,9 @@ static void test_incomplete(enum failure how)
 	check(count_modules() == 2, "the next commit: ", "stores no module");
 	check(access(FC_LOCAL, F_OK) != 0 && errno == ENOENT,
 	      "left from the commit that failed: ", FC_LOCAL);
+	/* It sets no path substitutions: those of the commit that failed
+	 * are put back all the same. */
+	check_subs(OLD_SUBS);
 	check_loaded();
 
 	/* The same commit goes through without the failure. */
@@ -763,7 +918,9 @@ int main(void)
 			snprintf(path, sizeof(path), "%s/" INSTALLED, root);
 			assert(selinux_set_policy_root(path) == 0);
 
-			if (i >= STORE_STAYS)
+			if (i == SUBS_ONLY)
+				test_subs();
+			else if (i >= STORE_STAYS)
 				test_store(i);
 			else if (i >= LOST)
 				test_incomplete(i);

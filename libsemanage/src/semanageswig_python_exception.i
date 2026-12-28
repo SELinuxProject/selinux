@@ -1503,6 +1503,14 @@
   }
 }
 
+%exception semanage_fcontext_set_subs {
+  $action
+  if (result < 0) {
+     PyErr_SetFromErrno(PyExc_OSError);
+     SWIG_fail;
+  }
+}
+
 %exception semanage_fcontext_query {
   $action
   if (result < 0) {

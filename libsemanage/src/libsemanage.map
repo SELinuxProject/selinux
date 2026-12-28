@@ -354,3 +354,7 @@ LIBSEMANAGE_3.4 {
 LIBSEMANAGE_3.9 {
     semanage_handle_create_with_path;
 } LIBSEMANAGE_3.4;
+
+LIBSEMANAGE_3.13 {
+    semanage_fcontext_set_subs;
+} LIBSEMANAGE_3.9;
