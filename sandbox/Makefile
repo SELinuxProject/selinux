@@ -43,10 +43,10 @@ install: all
 	install -m 644 sandbox.conf $(DESTDIR)$(SYSCONFDIR)/sandbox
 	(cd po && $(MAKE) $@)
 
-tests/fail_caps.so: tests/fail_caps.c
+tests/fail_caps.so tests/fail_readdir.so: tests/%.so: tests/%.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -shared -fPIC -o $@ $< -ldl
 
-test: seunshare tests/fail_caps.so
+test: seunshare tests/fail_caps.so tests/fail_readdir.so
 	@$(PYTHON) test_sandbox.py -v
 	@$(PYTHON) tests/test_o_path.py -v
 	@$(PYTHON) tests/test_seunshare_sockets.py -v
@@ -65,6 +65,7 @@ test: seunshare tests/fail_caps.so
 	@$(PYTHON) tests/test_seunshare_signals.py -v
 	@$(PYTHON) tests/test_interrupt.py -v
 	@$(PYTHON) tests/test_seunshare_tmpdir_private.py -v
+	@$(PYTHON) tests/test_seunshare_proc.py -v
 
 clean:
 	-rm -f seunshare *.o *~ tests/*.so

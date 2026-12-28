@@ -29,6 +29,23 @@ On SIGTERM, SIGQUIT or SIGHUP,
 kills all processes of the namespace. In either case it exits once the
 namespace is empty and it has cleaned up; a signal that arrives while it
 cleans up has no effect.
+.PP
+In the sandbox, /proc is a procfs of this PID namespace: it has the processes
+of the sandbox only, under the PIDs that they have there. It is read-only if
+the /proc of the caller is, and has its hidepid, gid and subset options.
+.B seunshare
+leaves the /proc of the caller where it cannot mount a new one, which the
+policy may not allow and which the kernel refuses in a user namespace whose
+/proc is covered in part, and where the caller has something mounted in /proc
+that a new one would uncover. A PID in /proc is then not the PID that the
+process has in the sandbox, and
+.BR ps (1),
+.BR pgrep (1)
+and
+.BR pkill (1)
+work on the processes of the caller. With \fB\-v\fR,
+.B seunshare
+says why it has left it.
 
 .TP
 \fB\-h homedir\fR

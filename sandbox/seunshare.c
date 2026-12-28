@@ -1211,6 +1211,290 @@ static int wait_for_command(pid_t cmd)
 	return status;
 }
 
+/* How the caller's /proc is mounted. */
+struct proc_mount {
+	int id;
+	bool whole; /* a procfs from its root on */
+	unsigned long flags;
+	char options[128];
+};
+
+/* One line of /proc/self/mountinfo, see proc_pid_mountinfo(5). */
+struct mount_line {
+	int id;
+	int parent;
+	char *root;
+	char *point;
+	char *options;
+	char *fstype;
+	char *super_options;
+};
+
+/* Split the line, which is changed, into its fields. */
+static int parse_mount_line(char *line, struct mount_line *m)
+{
+	char *field[6], *p = line, *s, *d;
+	int i;
+
+	line[strcspn(line, "\n")] = '\0';
+	for (i = 0; i < 6; i++) {
+		field[i] = strsep(&p, " ");
+		if (!field[i])
+			return -1;
+	}
+	/* a varying number of optional fields ends with a hyphen */
+	do {
+		s = strsep(&p, " ");
+		if (!s)
+			return -1;
+	} while (strcmp(s, "-") != 0);
+	m->fstype = strsep(&p, " ");
+	if (!m->fstype || !strsep(&p, " ") || !p)
+		return -1;
+	m->super_options = p;
+
+	m->id = atoi(field[0]);
+	m->parent = atoi(field[1]);
+	m->root = field[3];
+	m->point = field[4];
+	m->options = field[5];
+
+	/* the kernel writes a space and the like in a name as \ooo */
+	for (s = d = m->point; *s; s++, d++) {
+		if (s[0] == '\\' && s[1] >= '0' && s[1] <= '3' && s[2] >= '0' &&
+		    s[2] <= '7' && s[3] >= '0' && s[3] <= '7') {
+			*d = (char)(((s[1] - '0') << 6) | ((s[2] - '0') << 3) |
+				    (s[3] - '0'));
+			s += 3;
+		} else {
+			*d = *s;
+		}
+	}
+	*d = '\0';
+	return 0;
+}
+
+/*
+ * Find the option in a list that commas separate, and return its length. A
+ * name that ends with = is the start of the option, any other name is all
+ * of it.
+ */
+static size_t find_option(const char *list, const char *name,
+			  const char **option)
+{
+	size_t len = strlen(name), n;
+
+	while (*list) {
+		n = strcspn(list, ",");
+		if (strncmp(list, name, len) == 0 &&
+		    (n == len || (len && name[len - 1] == '='))) {
+			*option = list;
+			return n;
+		}
+		list += n;
+		if (*list == ',')
+			list++;
+	}
+	return 0;
+}
+
+/* Return the ID of the mount that the name leads to, -1 if it is not known. */
+static int mount_id(const char *name)
+{
+	char fdinfo[64], *line = NULL;
+	size_t size = 0;
+	int fd, id = -1;
+	FILE *f;
+
+	fd = open(name, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	snprintf(fdinfo, sizeof(fdinfo), "/proc/self/fdinfo/%d", fd);
+	f = fopen(fdinfo, "re");
+	if (f) {
+		while (getline(&line, &size, f) > 0) {
+			if (sscanf(line, "mnt_id: %d", &id) == 1)
+				break;
+		}
+		free(line);
+		fclose(f);
+	}
+	close(fd);
+	return id;
+}
+
+/* Find out how the /proc of this mount namespace is mounted. */
+static int look_at_proc(struct proc_mount *pm)
+{
+	static const char *const kept[] = { "hidepid=", "gid=", "subset=" };
+	struct mount_line m;
+	char *line = NULL;
+	const char *option;
+	size_t size = 0, len, used, i;
+	int rc = -1;
+	FILE *f;
+
+	pm->id = mount_id("/proc");
+	if (pm->id < 0)
+		return -1;
+	f = fopen("/proc/self/mountinfo", "re");
+	if (!f)
+		return -1;
+	while (getline(&line, &size, f) > 0) {
+		if (parse_mount_line(line, &m) < 0)
+			break;
+		if (m.id != pm->id)
+			continue;
+
+		pm->whole = strcmp(m.fstype, "proc") == 0 &&
+			    strcmp(m.root, "/") == 0 &&
+			    strcmp(m.point, "/proc") == 0;
+		pm->flags = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+		if (find_option(m.options, "ro", &option) ||
+		    find_option(m.super_options, "ro", &option))
+			pm->flags |= MS_RDONLY;
+		/* in a user namespace, the kernel wants these kept as well */
+		if (find_option(m.options, "noatime", &option))
+			pm->flags |= MS_NOATIME;
+		else if (find_option(m.options, "relatime", &option))
+			pm->flags |= MS_RELATIME;
+		else
+			pm->flags |= MS_STRICTATIME;
+		if (find_option(m.options, "nodiratime", &option))
+			pm->flags |= MS_NODIRATIME;
+		used = 0;
+		pm->options[0] = '\0';
+		rc = 0;
+		for (i = 0; i < sizeof(kept) / sizeof(kept[0]); i++) {
+			len = find_option(m.super_options, kept[i], &option);
+			if (!len)
+				continue;
+			if (used + len + 2 > sizeof(pm->options)) {
+				rc = -1;
+				break;
+			}
+			if (used)
+				pm->options[used++] = ',';
+			memcpy(pm->options + used, option, len);
+			used += len;
+			pm->options[used] = '\0';
+		}
+		break;
+	}
+	free(line);
+	fclose(f);
+	return rc;
+}
+
+/* Is the name that of a directory with nothing in it? One that cannot be
+ * opened or read to its end is not known to be. */
+static bool is_empty_dir(const char *name)
+{
+	struct dirent *entry;
+	bool empty = true;
+	DIR *dir;
+	int fd;
+
+	fd = open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	dir = fdopendir(fd);
+	if (!dir) {
+		close(fd);
+		return false;
+	}
+	while (empty) {
+		/* the end of the directory or an error, which is not one */
+		errno = 0;
+		entry = readdir(dir);
+		if (!entry) {
+			empty = errno == 0;
+			break;
+		}
+		empty = strcmp(entry->d_name, ".") == 0 ||
+			strcmp(entry->d_name, "..") == 0;
+	}
+	closedir(dir);
+	return empty;
+}
+
+/*
+ * A procfs has just been mounted on the mount with this ID. Does it show
+ * anything that a mount of the caller on a name in /proc had covered? A
+ * mount on an empty directory has covered nothing, as for the kernel when
+ * a user namespace mounts a procfs.
+ */
+static int uncovers(int id)
+{
+	struct mount_line m;
+	char *line = NULL;
+	size_t size = 0;
+	int rc = 0;
+	FILE *f;
+
+	f = fopen("/proc/self/mountinfo", "re");
+	if (!f)
+		return -1;
+	while (rc == 0 && getline(&line, &size, f) > 0) {
+		if (parse_mount_line(line, &m) < 0)
+			rc = -1;
+		else if (m.parent == id && strcmp(m.point, "/proc") != 0 &&
+			 !is_empty_dir(m.point))
+			rc = 1;
+	}
+	if (ferror(f))
+		rc = -1;
+	free(line);
+	fclose(f);
+	return rc;
+}
+
+/*
+ * Give the sandbox a /proc of its PID namespace. With the one of the caller,
+ * /proc/PID is not the process which getpid() and kill() have that number
+ * for, and ps, pgrep and pkill work on the processes outside of the sandbox.
+ *
+ * The new mount is read-only if the one that it covers is, and has its
+ * access time, hidepid, gid and subset options. The /proc of the caller stays where
+ * - the mount is refused: a policy may not allow it for the domain of
+ *   seunshare, and the kernel does not allow it in a user namespace whose
+ *   /proc is covered in part, as in many containers;
+ * - the caller has something mounted in /proc that the new mount would
+ *   uncover, as a file over /proc/kcore or a read-only /proc/sys.
+ * Only a new /proc that shows too much and cannot be taken away is an error.
+ */
+static int mount_proc(void)
+{
+	struct proc_mount caller;
+	const char *reason;
+
+	if (look_at_proc(&caller) < 0) {
+		reason = _("cannot tell how it is mounted");
+		goto keep;
+	}
+	if (!caller.whole) {
+		reason = _("it is not a whole procfs");
+		goto keep;
+	}
+	if (mount("proc", "/proc", "proc", caller.flags,
+		  caller.options[0] ? caller.options : NULL) < 0) {
+		reason = strerror(errno);
+		goto keep;
+	}
+	if (uncovers(caller.id) == 0)
+		return 0;
+	if (umount2("/proc", MNT_DETACH) < 0) {
+		perror(_("Failed to unmount the /proc of the sandbox"));
+		return -1;
+	}
+	reason = _("a mount in it would be uncovered");
+keep:
+	if (verbose)
+		fprintf(stderr, _("Keeping the /proc of the caller: %s\n"),
+			reason);
+	return 0;
+}
+
 /* What the sandbox takes over from main(). */
 struct sandbox_args {
 	uid_t uid;
@@ -1310,6 +1594,9 @@ static int sandbox_init(void *arg)
 	    mount("none", "/", NULL, MS_SLAVE | MS_REC, NULL) < 0) {
 		goto childerr;
 	}
+
+	if (mount_proc() < 0)
+		goto childerr;
 
 	/* assume fsuid==ruid after this point */
 	if (setfsuid_checked(0, uid) < 0)
