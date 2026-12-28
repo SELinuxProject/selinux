@@ -62,25 +62,40 @@ class SandboxTests(unittest.TestCase):
 
     def test_cant_mkdir(self):
         "Verify that we can't mkdir within the sandbox"
-        p = Popen([sys.executable, 'sandbox', 'mkdir', '~/test'], stdout=PIPE, stderr=PIPE)
-        out, err = p.communicate()
-        self.assertFailure(p.returncode)
+        parent = mkdtemp(dir=os.path.expanduser('~'), prefix='.sandbox_test')
+        try:
+            p = Popen([sys.executable, 'sandbox', 'mkdir', parent + '/test'],
+                      stdout=PIPE, stderr=PIPE)
+            out, err = p.communicate()
+            self.assertFailure(p.returncode)
+        finally:
+            shutil.rmtree(parent)
 
     def test_cant_list_homedir(self):
         "Verify that we can't list homedir within the sandbox"
-        p = Popen([sys.executable, 'sandbox', 'ls', '~'], stdout=PIPE, stderr=PIPE)
+        p = Popen([sys.executable, 'sandbox', 'ls', os.path.expanduser('~')],
+                  stdout=PIPE, stderr=PIPE)
         out, err = p.communicate()
         self.assertFailure(p.returncode)
 
     def test_cant_send_mail(self):
         "Verify that we can't send mail within the sandbox"
-        p = Popen([sys.executable, 'sandbox', 'mail'], stdout=PIPE, stderr=PIPE)
-        out, err = p.communicate()
-        self.assertDenied(err)
+        if shutil.which('mail') is None:
+            self.skipTest("mail is not installed")
+        # Without a message to send, mail also fails outside of a sandbox when
+        # there is no mail to read. With -d it does not send the message.
+        p = Popen([sys.executable, 'sandbox', 'mail', '-d', '-s', 'test', 'root'],
+                  stdin=PIPE, stdout=PIPE, stderr=PIPE)
+        out, err = p.communicate(b'test\n')
+        # The message depends on the implementation of mail.
+        self.assertFailure(p.returncode)
 
     def test_cant_sudo(self):
         "Verify that we can't run sudo within the sandbox"
-        p = Popen([sys.executable, 'sandbox', 'sudo'], stdout=PIPE, stderr=PIPE)
+        if shutil.which('sudo') is None:
+            self.skipTest("sudo is not installed")
+        # Without arguments sudo also fails outside of a sandbox.
+        p = Popen([sys.executable, 'sandbox', 'sudo', '-V'], stdout=PIPE, stderr=PIPE)
         out, err = p.communicate()
         self.assertFailure(p.returncode)
 
