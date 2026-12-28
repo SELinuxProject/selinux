@@ -1,3 +1,4 @@
+#define _GNU_SOURCE /* vasprintf(3) */
 #include "test-ocontext.h"
 
 #include "helpers.h"
