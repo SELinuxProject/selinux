@@ -551,12 +551,15 @@ static int write_handle_unknown_to_cil(FILE *out, struct policydb *pdb)
 	return 0;
 }
 
-static char *class_or_common_perms_to_str(symtab_t *permtab)
+/* Set @perms to the permissions of @permtab, for the caller to free, or to
+ * NULL if it has none.  Return 0 on success, -1 on error.
+ */
+static int class_or_common_perms_to_str(symtab_t *permtab, char **perms)
 {
 	struct strs *strs;
-	char *perms = NULL;
 	int rc;
 
+	*perms = NULL;
 	rc = strs_init(&strs, permtab->nprim);
 	if (rc != 0) {
 		goto exit;
@@ -568,13 +571,16 @@ static char *class_or_common_perms_to_str(symtab_t *permtab)
 	}
 
 	if (strs_num_items(strs) > 0) {
-		perms = strs_to_str(strs);
+		*perms = strs_to_str(strs);
+		if (!*perms) {
+			rc = -1;
+		}
 	}
 
 exit:
 	strs_destroy(&strs);
 
-	return perms;
+	return rc;
 }
 
 static int write_class_decl_rules_to_cil(FILE *out, struct policydb *pdb)
@@ -592,7 +598,10 @@ static int write_class_decl_rules_to_cil(FILE *out, struct policydb *pdb)
 		if (!class)
 			continue;
 		name = pdb->p_class_val_to_name[i];
-		perms = class_or_common_perms_to_str(&class->permissions);
+		rc = class_or_common_perms_to_str(&class->permissions, &perms);
+		if (rc != 0) {
+			goto exit;
+		}
 		if (perms) {
 			sepol_printf(out, "(class %s (%s))\n", name, perms);
 			free(perms);
@@ -648,11 +657,10 @@ static int write_class_decl_rules_to_cil(FILE *out, struct policydb *pdb)
 			}
 			/* Only write common rule once */
 			if (!used[common->s.value - 1]) {
-				perms = class_or_common_perms_to_str(
-					&common->permissions);
-				if (!perms) {
+				rc = class_or_common_perms_to_str(
+					&common->permissions, &perms);
+				if (rc != 0 || !perms) {
 					rc = -1;
-					free(perms);
 					free(used);
 					goto exit;
 				}
@@ -2357,6 +2365,7 @@ static int write_cond_nodes_to_cil(FILE *out, struct policydb *pdb)
 		expr = cond_expr_to_str(pdb, cond->expr);
 		if (!expr) {
 			num = i;
+			rc = -1;
 			goto exit;
 		}
 		cond_data[i].expr = expr;
