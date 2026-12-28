@@ -59,8 +59,9 @@ static genhomedircon_settings_t s;
 static genhomedircon_user_entry_t *head;
 static semanage_user_t *user;
 static unsigned next_user, group_lookups, conflicts, missing_groups, labeled;
+static unsigned skipped_groups, skipped_users;
 static bool contexts_error;
-static int lookup_error;
+static int lookup_error, member_error;
 static const char *fail_user;
 
 static void fill_passwd(struct passwd *pw, const struct passwd *entry,
@@ -83,6 +84,9 @@ int __wrap_getpwnam_r(const char *name, struct passwd *pw, char *buf,
 		      size_t buflen, struct passwd **result)
 {
 	*result = NULL;
+	/* the lookup of one user fails */
+	if (member_error && strcmp(name, "bob") == 0)
+		return member_error;
 	for (size_t i = 0; i < sizeof(users) / sizeof(users[0]); i++) {
 		if (strcmp(users[i].pw_name, name) != 0)
 			continue;
@@ -316,6 +320,10 @@ static void count_msg(void *arg, semanage_handle_t *sh, const char *fmt, ...)
 		conflicts++;
 	if (strstr(fmt, "Can't find group named"))
 		missing_groups++;
+	if (strstr(fmt, "could not look up group %s, ignoring"))
+		skipped_groups++;
+	if (strstr(fmt, "could not look up user %s, ignoring"))
+		skipped_users++;
 }
 
 static int map_group(const char *sename, const char *selogin)
@@ -345,7 +353,8 @@ static void reset(void)
 	while (head)
 		pop_user_entry(&head);
 	conflicts = missing_groups = group_lookups = labeled = 0;
-	lookup_error = 0;
+	skipped_groups = skipped_users = 0;
+	lookup_error = member_error = 0;
 }
 
 int main(void)
@@ -408,6 +417,37 @@ int main(void)
 	lookup_error = EIO;
 	assert(map_group("intern_u", "%interns") != STATUS_SUCCESS);
 	assert(missing_groups == 0 && count_users() == 0);
+	reset();
+
+	/* a group that an NSS service would have to look up that is not
+	 * available may not exist: its mapping is left out with a message,
+	 * and the mappings after it are used */
+	lookup_error = ECONNREFUSED;
+	assert(map_group("staff_u", "%engineers") == STATUS_SUCCESS);
+	assert(skipped_groups == 1 && missing_groups == 0);
+	assert(count_users() == 0);
+	lookup_error = 0;
+	assert(map_group("intern_u", "%interns") == STATUS_SUCCESS);
+	assert(count_users() == 2);
+	reset();
+
+	/* some services report a group that does not exist like this */
+	lookup_error = ENOENT;
+	assert(map_group("staff_u", "%nosuchgroup") == STATUS_SUCCESS);
+	assert(missing_groups == 1 && skipped_groups == 0);
+	reset();
+
+	/* the same for a member: the others get their entries */
+	member_error = ECONNREFUSED;
+	assert(map_group("intern_u", "%interns") == STATUS_SUCCESS);
+	assert(skipped_users == 1 && count_users() == 1);
+	assert(!strcmp(login_of("zed"), "%interns"));
+	reset();
+
+	/* but a lookup of a member that really fails is an error */
+	member_error = EIO;
+	assert(map_group("intern_u", "%interns") < 0);
+	assert(skipped_users == 0);
 	reset();
 
 	/* so is a member that cannot be added, whether the group lists it

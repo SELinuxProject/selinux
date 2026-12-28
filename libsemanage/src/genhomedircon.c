@@ -1814,6 +1814,26 @@ static bool in_home_root(const semanage_list_t *roots, const char *dir)
 	return false;
 }
 
+/*
+ * Whether an error of getpwnam_r() or getgrnam_r() is a real failure.  Any
+ * other one can mean that there is no such entry, or that an NSS service is
+ * unavailable, see getpwnam(3).
+ */
+static bool lookup_failed(int error)
+{
+	switch (error) {
+	case EINTR:
+	case EIO:
+	case EMFILE:
+	case ENFILE:
+	case ENOMEM:
+	case ERANGE:
+		return true;
+	default:
+		return false;
+	}
+}
+
 static int add_user(genhomedircon_settings_t *s,
 		    genhomedircon_user_entry_t **head, semanage_user_t *user,
 		    const char *name, const char *sename, const char *selogin)
@@ -1902,28 +1922,20 @@ retry:
 		goto retry;
 	}
 	if (retval != 0 || pwent == NULL) {
-		switch (retval) {
-		case EINTR:
-		case EIO:
-		case EMFILE:
-		case ENFILE:
-		case ENOMEM:
-		case ERANGE:
+		if (lookup_failed(retval)) {
 			ERR(s->h_semanage, "could not look up user %s: %s",
 			    name, strerror(retval));
+			/* get_group_users() takes only this for an error */
+			retval = STATUS_ERR;
 			goto cleanup;
-		case 0:
-		case ENOENT:
+		}
+		if (retval == 0 || retval == ENOENT)
 			WARN(s->h_semanage, "user %s not in password file",
 			     name);
-			break;
-		default:
-			/* an NSS service is unavailable, see getpwnam(3) */
+		else
 			WARN(s->h_semanage,
 			     "could not look up user %s, ignoring: %s", name,
 			     strerror(retval));
-			break;
-		}
 
 		retval = STATUS_SUCCESS;
 		goto cleanup;
@@ -2115,8 +2127,19 @@ static int get_group_users(genhomedircon_settings_t *s,
 			goto cleanup;
 		grbuf = new_grbuf;
 	}
-	if (retval != 0)
+	if (lookup_failed(retval)) {
+		ERR(s->h_semanage, "could not look up group %s: %s", grname,
+		    strerror(retval));
 		goto cleanup;
+	}
+	if (retval != 0 && retval != ENOENT) {
+		WARN(s->h_semanage,
+		     "could not look up group %s, ignoring its login mapping: %s",
+		     grname, strerror(retval));
+		retval = STATUS_SUCCESS;
+		goto cleanup;
+	}
+	retval = STATUS_SUCCESS;
 
 	if (group == NULL) {
 		/* Only this mapping is left out. */
