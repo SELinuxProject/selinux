@@ -2002,6 +2002,34 @@ static int add_cache_from_raw(domain_t *domain, char *raw, char *trans)
 }
 
 /*
+ * Cache a raw level computed for a translated level taken from a client
+ * request. Keep noncanonical variants from consuming additional cache entries.
+ */
+static int add_cache_from_trans(domain_t *domain, const char *raw,
+				const char *trans)
+{
+	int rc = 0;
+	const char *cached;
+	char *canonical;
+
+	if (domain->cache_entries >= CACHE_MAX_ENTRIES)
+		return 0;
+
+	cached = find_in_table(domain->raw_to_trans, raw);
+	if (cached) {
+		if (!strcmp(cached, trans))
+			rc = add_cache(domain, raw, trans, TRANS_TO_RAW);
+		return rc;
+	}
+
+	canonical = compute_trans_from_raw(raw, domain);
+	if (canonical && !strcmp(canonical, trans))
+		rc = add_cache(domain, raw, trans, TRANS_TO_RAW);
+	free(canonical);
+	return rc;
+}
+
+/*
  * Compare two raw levels by value.  Return 1 if they are the same level,
  * 0 if they are different levels and -1 if either is not a raw level.
  */
@@ -2084,7 +2112,7 @@ static int level_in_domain(domain_t *domain, char *level, bool to_raw,
 		 * not be cached as a single level.
 		 */
 		if (*out && !strchr(level, '-'))
-			rc = add_cache(domain, *out, level, TRANS_TO_RAW);
+			rc = add_cache_from_trans(domain, *out, level);
 	} else {
 		*out = compute_trans_from_raw(level, domain);
 		if (*out)

@@ -11,3 +11,4 @@
 /test-whitespace
 /test-domains-range
 /test-stray-separators
+/test-trans-cache-canonical
