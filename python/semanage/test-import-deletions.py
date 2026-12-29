@@ -608,6 +608,139 @@ class ImportDeletionsTests(unittest.TestCase):
         self.assertIn("restoring the local customizations", stderr)
         self.assertEqual(command.customizations(args), exported)
 
+    def test_interrupt_while_restoring(self):
+        # The import puts back what it has deleted, and the signal
+        # arrives before all of that is added again: a second Ctrl-C,
+        # or the first one after a line of the import has failed. The
+        # rest is added all the same, and the import ends as it would
+        # have without that signal.
+        exported = self.customize()
+        args = types.SimpleNamespace(noreload=True)
+        finish = seobject.semanageRecords.finish
+        add = seobject.fcontextRecords.add
+        restore = command.restoreDeleted
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+        def interrupted(lines, first, expected):
+            commits = []
+            restoring = []
+            sent = []
+
+            def finish_and_signal(records):
+                finish(records)
+                commits.append(1)
+                if first and len(commits) == 1:
+                    os.kill(os.getpid(), signal.SIGINT)
+                    time.sleep(0)
+
+            def restore_and_note(*rest):
+                restoring.append(1)
+                return restore(*rest)
+
+            def add_and_signal(records, *rest):
+                # the first rule that is put back: the other rules, the
+                # login, the user, the port and the module are still to
+                # come
+                if restoring and not sent:
+                    sent.append(1)
+                    os.kill(os.getpid(), signal.SIGINT)
+                    time.sleep(0)
+                return add(records, *rest)
+
+            stderr = io.StringIO()
+            with mock.patch.object(sys, "stdin", io.StringIO(lines)), \
+                    mock.patch.object(sys, "stderr", stderr), \
+                    mock.patch.object(sys, "stdout", io.StringIO()), \
+                    mock.patch.object(command, "restoreDeleted", restore_and_note), \
+                    mock.patch.object(seobject.fcontextRecords, "add", add_and_signal), \
+                    mock.patch.object(seobject.semanageRecords, "finish", finish_and_signal), \
+                    self.assertRaises(expected) as cm:
+                command.handleImport(args)
+            self.assertEqual(sent, [1])
+            self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+            self.assertFalse(seobject.semanageRecords.transaction)
+            self.assertIn("restoring the local customizations", stderr.getvalue())
+            self.assertNotIn("could not be restored", stderr.getvalue())
+            self.assertEqual(command.customizations(args), exported)
+            return cm.exception
+
+        deleteall = "".join("%s -D\n" % kind for kind in command.manageditems)
+        # interrupted after the deletions, and again
+        interrupted(deleteall + SRV_DATA, True, KeyboardInterrupt)
+        # a line fails, and the interrupt comes after that: the import
+        # ends with the failure
+        failure = interrupted(deleteall + "fcontext -a -t nosuch_t /bad\n", False, SystemExit)
+        self.assertEqual(failure.code, 1)
+
+    def test_interrupt_while_restoring_loads(self):
+        # The signal arrives while the commit that puts the deletions back
+        # waits for the program that loads the policy, and that program
+        # gets it as well, as both do for Ctrl-C on a terminal. Neither
+        # the wait nor the program ends for it: the commit is made, and
+        # everything is back.
+        exported = self.customize()
+        args = types.SimpleNamespace(noreload=True)
+        restore = command.restoreDeleted
+        marker = os.path.join(self.root, "interrupt")
+        survived = os.path.join(self.root, "survived")
+        loader = os.path.join(self.root, "load.sh")
+        with open(loader) as f:
+            saved = f.read()
+
+        def put_loader_back():
+            with open(loader, "w") as f:
+                f.write(saved)
+
+        self.addCleanup(put_loader_back)
+        for name in (marker, survived):
+            self.addCleanup(lambda name=name: os.path.exists(name) and os.unlink(name))
+        with open(loader, "w") as f:
+            f.write("cd %s || exit 2\n" % self.root)
+            f.write("[ -e interrupt ] || exit 0\n")
+            f.write("rm interrupt\n")
+            # to the process that waits for this one, and to this one
+            f.write("kill -INT $PPID\n")
+            f.write("kill -INT $$\n")
+            f.write(": > survived\n")
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+        def restore_and_arm(*rest):
+            open(marker, "w").close()
+            return restore(*rest)
+
+        # libsemanage loads the policy of the store that libselinux has as
+        # the one of the system, if seobject does not turn that off
+        selinux = seobject.selinux
+        system = selinux.selinux_policy_root()
+        if system:
+            self.addCleanup(selinux.selinux_set_policy_root, system)
+        self.assertEqual(selinux.selinux_set_policy_root(
+            os.path.join(self.root, "etc", "selinux", STORE)), 0)
+        semanage.semanage_set_reload(self.sh, 1)
+        self.addCleanup(semanage.semanage_set_reload, self.sh, 0)
+        deleteall = "".join("%s -D\n" % kind for kind in command.manageditems)
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(deleteall + "fcontext -a -t nosuch_t /bad\n")), \
+                mock.patch.object(sys, "stderr", stderr), \
+                mock.patch.object(sys, "stdout", io.StringIO()), \
+                mock.patch.object(seobject, "semanage_set_reload", lambda sh, load: None), \
+                mock.patch.object(command, "restoreDeleted", restore_and_arm), \
+                self.assertRaises(SystemExit) as cm:
+            command.handleImport(args)
+        self.assertEqual(cm.exception.code, 1)
+        # the program was run for the commit that puts back, got the
+        # signal and went on
+        self.assertFalse(os.path.exists(marker))
+        self.assertTrue(os.path.exists(survived))
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+        self.assertFalse(seobject.semanageRecords.transaction)
+        self.assertIn("restoring the local customizations", stderr.getvalue())
+        self.assertNotIn("could not be restored", stderr.getvalue())
+        semanage.semanage_set_reload(self.sh, 0)
+        self.assertEqual(command.customizations(args), exported)
+
     def test_ignored_interrupt_stays_ignored(self):
         # A signal that is ignored stays ignored, as for a command that
         # a shell has started in the background: the import is not

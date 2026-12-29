@@ -862,13 +862,21 @@ def mkargv(line):
 
 
 @contextlib.contextmanager
-def interruptHeld():
+def interruptHeld(drop=False):
     # An interrupt that arrives while libsemanage makes a commit is raised
     # when the call returns, before the caller could note that the commit
     # is made. Hold it until the block is left, where that is known. That
     # is done for the handler of Python which raises the interrupt, and
     # for no other. The programs that the commit runs get the signal as
     # they always do.
+    #
+    # With drop, the interrupt is ignored: for a block that the caller ends
+    # with an exception of its own, and that is not to fail for the
+    # interrupt either. A signal that is noted still ends the wait of
+    # libsemanage for a program that it runs, and an interrupt from the
+    # terminal goes to that program as well, so that the commit fails
+    # either way. A signal that is ignored does neither: the programs
+    # inherit that.
     seen = []
     old = signal.getsignal(signal.SIGINT)
     if old is not signal.default_int_handler or threading.current_thread() is not threading.main_thread():
@@ -877,7 +885,7 @@ def interruptHeld():
         # interrupt is raised for it. Or no handler can be set here.
         yield
         return
-    signal.signal(signal.SIGINT, lambda signum, frame: seen.append(signum))
+    signal.signal(signal.SIGINT, signal.SIG_IGN if drop else lambda signum, frame: seen.append(signum))
     try:
         yield
     finally:
@@ -931,6 +939,12 @@ def handleImport(args):
     # Once the second commit is made there is nothing to put back. An
     # interrupt is held while it is made, so that this is known when the
     # interrupt is raised, and while the first one is made as well.
+    #
+    # Putting back is not interrupted either: what it has not added yet
+    # when it ends would stay deleted. An interrupt that arrives then is
+    # ignored, also by the programs that its commit runs, as the import
+    # ends in any case with what made it fail, or with the interrupt that
+    # it has got before.
     kinds = [i for i in manageditems if any(mkargv(l)[0] == i for l in deleteCommands)]
     before = customizations(args, kinds)
     removed = []
@@ -954,7 +968,8 @@ def handleImport(args):
             imported = True
     except (SystemExit, ValueError, OSError, KeyboardInterrupt):
         if not imported:
-            restoreDeleted(trans, args, kinds, before, removed)
+            with interruptHeld(drop=True):
+                restoreDeleted(trans, args, kinds, before, removed)
         raise
 
 
