@@ -93,7 +93,7 @@ test: test-restorecon-digest test-restorecon-errors test-restorecon-errno test-r
 	./test-context-check-failure
 	./test-restorecon-xattr-symlink
 	./test-setexecfilecon
-	./test-selinuxmnt-oom
+	./test-selinuxmnt-heap
 	./test-substitution-oom
 	./test-netlink-overrun
 	./test-config-mode
@@ -113,7 +113,7 @@ clean:
 	rm -f test-config-mode
 	rm -f test-netlink-overrun
 	rm -f test-substitution-oom
-	rm -f test-selinuxmnt-oom
+	rm -f test-selinuxmnt-heap
 	rm -f test-setexecfilecon
 	rm -f test-restorecon-xattr-symlink
 	rm -f test-avc-open-setenforce
@@ -347,9 +347,9 @@ test: test-setexecfilecon
 test-setexecfilecon: test_setexecfilecon.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SETEXECFILECON_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
-SELINUXMNT_WRAPS = strdup free statfs statfs64 statvfs statvfs64 access
-test: test-selinuxmnt-oom
-test-selinuxmnt-oom: test_selinuxmnt_oom.c ../src/libselinux.a
+SELINUXMNT_WRAPS = strdup free
+test: test-selinuxmnt-heap
+test-selinuxmnt-heap: test_selinuxmnt_heap.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SELINUXMNT_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-config-mode

@@ -55,7 +55,7 @@ test-restorecon-digest
 /test-context-check-failure
 /test-restorecon-xattr-symlink
 /test-setexecfilecon
-/test-selinuxmnt-oom
+/test-selinuxmnt-heap
 /test-substitution-oom
 /test-netlink-overrun
 /test-config-mode
