@@ -464,6 +464,7 @@ int main(void)
 	int loadable = security_policyvers() > max ? security_policyvers() :
 						     max;
 	unsigned int before;
+	char path[PATH_MAX];
 
 	assert(max - 2 >= sepol_policy_kern_vers_min());
 	assert(mkdtemp(root));
@@ -576,7 +577,8 @@ int main(void)
 	 * install would be loaded in its place.  The commit is refused
 	 * before anything is changed, and the file of the vendor is left.
 	 * One of the same version, a lower one or one that cannot be loaded
-	 * is not in the way.
+	 * is not in the way, nor is a file that the policy loader does not
+	 * look for: it writes the version as a plain number.
 	 */
 	assert(mkdir("usr", 0700) == 0);
 	assert(mkdir("usr/lib", 0700) == 0);
@@ -595,6 +597,8 @@ int main(void)
 	write_file(vendor_vers(max - 2), "vendor");
 	write_file(vendor_vers(loadable + 1), "vendor");
 	write_file(VENDOR_DIR "/policy.bak", "vendor");
+	snprintf(path, sizeof(path), VENDOR_DIR "/policy.0%d", max);
+	write_file(path, "vendor");
 	assert(run(root, max - 1, -1, BOOLEAN_ON));
 	assert(image_vers(policy_vers(max - 1)) == (unsigned int)max - 1);
 	assert(!exists(policy_vers(max)));

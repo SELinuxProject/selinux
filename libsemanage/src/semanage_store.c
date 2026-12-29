@@ -2035,6 +2035,27 @@ cleanup:
  */
 #define SEMANAGE_VENDOR_SELINUX "/usr/lib/selinux/"
 
+/* Tell whether @entry is the name of a kernel policy as the policy loader
+ * composes it, <name>.<version> with the version as a plain number, and set
+ * @value to the version.
+ */
+static bool semanage_is_kernel_policy(const char *entry, const char *name,
+				      size_t prefix_len, unsigned long *value)
+{
+	char number[32];
+	char *end;
+
+	if (strncmp(entry, name, prefix_len) != 0 ||
+	    !isdigit((unsigned char)entry[prefix_len]))
+		return false;
+	errno = 0;
+	*value = strtoul(entry + prefix_len, &end, 10);
+	if (errno != 0 || *end != '\0')
+		return false;
+	snprintf(number, sizeof(number), "%lu", *value);
+	return !strcmp(entry + prefix_len, number);
+}
+
 /* The policy loader goes down from the highest version that it can load,
  * and looks for policy.<version> in /etc/selinux/<store>/policy and then
  * in the directory of the vendor.  A policy of the vendor with a higher
@@ -2057,7 +2078,6 @@ static int semanage_check_vendor_policies(semanage_handle_t *sh)
 	char fn[PATH_MAX];
 	struct dirent *entry;
 	DIR *dir;
-	char *end;
 	int ret, status = 0;
 
 	name = strrchr(dst, '/');
@@ -2105,14 +2125,9 @@ static int semanage_check_vendor_policies(semanage_handle_t *sh)
 			}
 			break;
 		}
-		if (strncmp(entry->d_name, name, prefix_len) != 0)
-			continue;
-		vers = entry->d_name + prefix_len;
-		if (!isdigit((unsigned char)*vers))
-			continue;
-		errno = 0;
-		value = strtoul(vers, &end, 10);
-		if (errno != 0 || *end != '\0')
+		/* only a file that the policy loader would take */
+		if (!semanage_is_kernel_policy(entry->d_name, name, prefix_len,
+					       &value))
 			continue;
 		if (value > installed && value <= (unsigned long)loadable) {
 			ERR(sh,
@@ -2153,27 +2168,6 @@ static int semanage_kernel_policy_name(semanage_handle_t *sh, char *dir,
 	*prefix_len = vers + 1 - *name;
 	*installed = strtoul(vers + 1, NULL, 10);
 	return 0;
-}
-
-/* Tell whether @entry is the name of a kernel policy as the policy loader
- * composes it, <name>.<version> with the version as a plain number, and set
- * @value to the version.
- */
-static bool semanage_is_kernel_policy(const char *entry, const char *name,
-				      size_t prefix_len, unsigned long *value)
-{
-	char number[32];
-	char *end;
-
-	if (strncmp(entry, name, prefix_len) != 0 ||
-	    !isdigit((unsigned char)entry[prefix_len]))
-		return false;
-	errno = 0;
-	*value = strtoul(entry + prefix_len, &end, 10);
-	if (errno != 0 || *end != '\0')
-		return false;
-	snprintf(number, sizeof(number), "%lu", *value);
-	return !strcmp(entry + prefix_len, number);
 }
 
 struct semanage_prev;
