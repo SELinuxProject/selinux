@@ -61,7 +61,8 @@ static semanage_user_t *user;
 static unsigned next_user, group_lookups, conflicts, missing_groups, labeled;
 static unsigned skipped_groups, skipped_users;
 static bool contexts_error;
-static int lookup_error, member_error;
+static int lookup_error, member_error, enum_error, enum_end;
+static bool range_error, fail_malloc;
 static const char *fail_user;
 
 static void fill_passwd(struct passwd *pw, const struct passwd *entry,
@@ -87,6 +88,12 @@ int __wrap_getpwnam_r(const char *name, struct passwd *pw, char *buf,
 	/* the lookup of one user fails */
 	if (member_error && strcmp(name, "bob") == 0)
 		return member_error;
+	/* or needs a larger buffer, which there is no memory for */
+	if (range_error && strcmp(name, "bob") == 0) {
+		range_error = false;
+		fail_malloc = true;
+		return ERANGE;
+	}
 	for (size_t i = 0; i < sizeof(users) / sizeof(users[0]); i++) {
 		if (strcmp(users[i].pw_name, name) != 0)
 			continue;
@@ -114,6 +121,18 @@ int __wrap_semanage_path_subs_canonicalize(const semanage_path_subs_t *local,
 						      result);
 }
 
+void *__real_malloc(size_t size);
+void *__wrap_malloc(size_t size);
+void *__wrap_malloc(size_t size)
+{
+	if (fail_malloc) {
+		fail_malloc = false;
+		errno = ENOMEM;
+		return NULL;
+	}
+	return __real_malloc(size);
+}
+
 void __wrap_setpwent(void);
 void __wrap_endpwent(void);
 struct passwd *__wrap_getpwent(void);
@@ -129,8 +148,16 @@ struct passwd *__wrap_getpwent(void)
 	static struct passwd pw;
 	static char directory[64];
 
-	if (next_user >= sizeof(users) / sizeof(users[0]))
+	/* the enumeration fails at its second entry */
+	if (enum_error && next_user == 1) {
+		errno = enum_error;
 		return NULL;
+	}
+	/* or ends, with what an NSS service that is not there leaves */
+	if (next_user >= sizeof(users) / sizeof(users[0])) {
+		errno = enum_end;
+		return NULL;
+	}
 	fill_passwd(&pw, &users[next_user++], directory, sizeof(directory));
 	return &pw;
 }
@@ -458,6 +485,29 @@ int main(void)
 	fail_user = "dave";
 	assert(map_group("staff_u", "%contractors") != STATUS_SUCCESS);
 	fail_user = NULL;
+	reset();
+
+	/* and one whose lookup has no memory for the buffer that it needs */
+	range_error = true;
+	assert(add_user(&s, &head, user, "bob", "user_u", "bob") == STATUS_ERR);
+	assert(!range_error && !fail_malloc && count_users() == 0);
+	reset();
+	range_error = true;
+	assert(map_group("intern_u", "%interns") != STATUS_SUCCESS);
+	assert(!range_error && !fail_malloc);
+	reset();
+
+	/* The users cannot all be read: the ones that have the group as
+	 * their primary group are not known.  The end of the list is no
+	 * error, whatever it leaves in errno. */
+	enum_error = EIO;
+	assert(map_group("staff_u", "%contractors") != STATUS_SUCCESS);
+	enum_error = 0;
+	reset();
+	enum_end = ENOENT;
+	assert(map_group("staff_u", "%contractors") == STATUS_SUCCESS);
+	assert(count_users() == 1);
+	enum_end = 0;
 	reset();
 
 	/* a mapping for the user itself takes precedence: no conflict */

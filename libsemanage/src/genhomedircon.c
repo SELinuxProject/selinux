@@ -1912,8 +1912,12 @@ static int add_user(genhomedircon_settings_t *s,
 
 retry:
 	rbuf = malloc(rbuflen);
-	if (rbuf == NULL)
+	if (rbuf == NULL) {
+		/* not what an earlier try of the lookup has returned, which
+		 * get_group_users() does not take for an error */
+		retval = STATUS_ERR;
 		goto cleanup;
+	}
 
 	retval = getpwnam_r(name, &pwstorage, rbuf, rbuflen, &pwent);
 	if (retval == ERANGE &&
@@ -2175,8 +2179,18 @@ static int get_group_users(genhomedircon_settings_t *s,
 	while (1) {
 		errno = 0;
 		pw = getpwent();
-		if (pw == NULL)
+		if (pw == NULL) {
+			/* The end of the users, or they cannot all be read:
+			 * those that have the group as their primary group
+			 * would be left out. */
+			if (lookup_failed(errno)) {
+				ERR(s->h_semanage,
+				    "could not read the users for group %s: %s",
+				    grname, strerror(errno));
+				goto cleanup;
+			}
 			break;
+		}
 		// skip users who also have this group as their
 		// primary group
 		if (lfind(pw->pw_name, group->gr_mem, &nmembers, sizeof(char *),
