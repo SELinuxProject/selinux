@@ -2329,6 +2329,7 @@ cleanup:
  */
 #define SEMANAGE_FINAL_PREV "/.semanage-prev"
 #define SEMANAGE_FINAL_PREV_RECORD "/record"
+#define SEMANAGE_FINAL_PREV_LINK "/link.tmp"
 #define SEMANAGE_FINAL_PREV_HIGHER 64
 
 enum semanage_prev_file {
@@ -2585,6 +2586,11 @@ static int semanage_forget_final(semanage_handle_t *sh)
 		return -1;
 	if (semanage_prev_path(sh, "", top, sizeof(top)) < 0 ||
 	    semanage_prev_path(sh, SEMANAGE_FINAL_PREV_RECORD ".tmp", path,
+			       sizeof(path)) < 0)
+		return -1;
+	(void)unlink(path);
+	/* the link that a file was being put back by */
+	if (semanage_prev_path(sh, SEMANAGE_FINAL_PREV_LINK, path,
 			       sizeof(path)) < 0)
 		return -1;
 	(void)unlink(path);
@@ -2887,15 +2893,15 @@ static int semanage_put_back_final(semanage_handle_t *sh, const char *suffix)
 	char path[PATH_MAX];
 	char tmp[PATH_MAX];
 	struct stat kept, sb;
-	int n, m;
+	int n;
 
 	n = snprintf(dst, sizeof(dst), "%s%s",
 		     semanage_final_path(SEMANAGE_FINAL_SELINUX,
 					 SEMANAGE_FINAL_TOPLEVEL),
 		     suffix);
-	m = snprintf(tmp, sizeof(tmp), "%s~prev", dst);
-	if (n < 0 || (size_t)n >= sizeof(dst) || m < 0 ||
-	    (size_t)m >= sizeof(tmp) ||
+	if (n < 0 || (size_t)n >= sizeof(dst) ||
+	    semanage_prev_path(sh, SEMANAGE_FINAL_PREV_LINK, tmp, sizeof(tmp)) <
+		    0 ||
 	    semanage_prev_path(sh, suffix, path, sizeof(path)) < 0 ||
 	    lstat(path, &kept) < 0) {
 		ERR(sh, "Could not put %s back.", dst);
@@ -2906,7 +2912,10 @@ static int semanage_put_back_final(semanage_handle_t *sh, const char *suffix)
 	    sb.st_ino == kept.st_ino)
 		return 0;
 	/* By another link to the kept file, which stays where it is until
-	 * all files are back: this can be done again. */
+	 * all files are back: this can be done again.  The link is made in
+	 * the directory of the kept files, where every name is one of this
+	 * library: beside the installed file it would take the place of
+	 * whatever has its name there. */
 	if ((unlink(tmp) < 0 && errno != ENOENT) ||
 	    linkat(AT_FDCWD, path, AT_FDCWD, tmp, 0) < 0) {
 		ERR(sh, "Could not put %s back as %s.", path, dst);

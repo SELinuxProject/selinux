@@ -61,6 +61,7 @@
 #define OTHER INSTALLED "/contexts/netfilter_contexts"
 #define SAVED INSTALLED "/.semanage-prev"
 #define RECORD SAVED "/record"
+#define LINK SAVED "/link.tmp"
 #define STORES "var/lib/selinux/" STORE
 #define ACL "system.posix_acl_access"
 #define SUBS INSTALLED "/contexts/files/file_contexts.subs"
@@ -515,6 +516,8 @@ static void test_failed_install(enum failure how)
 		assert(symlink("seusers.real", SEUSERS) == 0);
 		write_file(OTHER ".real", "# none\n");
 		assert(symlink("netfilter_contexts.real", OTHER) == 0);
+		/* and a file that has another name beside one of them */
+		write_file(FC "~prev", "# not of a commit\n");
 	}
 	save_installed();
 	check_loaded();
@@ -726,7 +729,7 @@ static void test_incomplete(enum failure how)
 	if (how == LOST)
 		write_file(HOOK, "rm " SAVED "/contexts/files/file_contexts\n");
 	else
-		write_file(HOOK, "mkdir " FC "~prev\n");
+		write_file(HOOK, "mkdir " LINK "\n");
 	rejected_commit();
 	assert(unlink(HOOK) == 0);
 	assert(unlink("load.sh.refuse") == 0);
@@ -768,7 +771,7 @@ static void test_incomplete(enum failure how)
 		write_file(SAVED "/contexts/files/file_contexts", f->data);
 		replaced = FC;
 	} else if (how == UNREADABLE) {
-		assert(rmdir(FC "~prev") == 0);
+		assert(rmdir(LINK) == 0);
 		data = read_file(RECORD, &len);
 		assert(data);
 
@@ -819,7 +822,7 @@ static void test_incomplete(enum failure how)
 		      "put back, with a record that cannot be read: ", FC);
 		free(data);
 	} else {
-		assert(rmdir(FC "~prev") == 0);
+		assert(rmdir(LINK) == 0);
 	}
 
 	/* The next transaction puts the files back before it does anything

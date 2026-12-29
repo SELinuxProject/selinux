@@ -274,9 +274,16 @@ static bool names_policy(const char *path, int vers, const char *after)
 static int test_linkat(int olddirfd, const char *oldpath, int newdirfd,
 		       const char *newpath, int flags)
 {
-	/* into the directory of the kept files, and back from there */
+	char kept[PATH_MAX];
+	size_t len, plen = strlen(oldpath);
+
+	/* into the directory of the kept files, and from the file there to
+	 * the link that is renamed to the installed one */
+	len = snprintf(kept, sizeof(kept), "/" SAVED "/policy/policy.%d",
+		       fail_link);
 	if (names_policy(oldpath, fail_keep, "") ||
-	    names_policy(newpath, fail_link, "~prev")) {
+	    (fail_link && plen >= len && !strcmp(oldpath + plen - len, kept) &&
+	     strstr(newpath, "/" SAVED "/link.tmp"))) {
 		errno = EPERM;
 		return -1;
 	}
