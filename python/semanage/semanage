@@ -918,7 +918,7 @@ def handleImport(args):
         importHelper(commands)
         trans.finish()
     except (SystemExit, ValueError, OSError, KeyboardInterrupt):
-        restoreDeleted(trans, args, kinds, removed)
+        restoreDeleted(trans, args, kinds, before, removed)
         raise
 
 
@@ -955,7 +955,69 @@ def recordKey(parser, line):
     return tuple(key)
 
 
-def restoreDeleted(trans, args, kinds, removed):
+def fcontextOrder(parser, before, current, missing):
+    # Of two local file context rules that match a path, the later one
+    # gives it its label, and a rule that is added comes after all the
+    # others. For a rule that the import has removed to get its place
+    # back, the ones behind that place are removed and added again as
+    # well, as they are now and in the order that they have now: that
+    # order may be the work of somebody else since, and is not changed.
+    #
+    # The place of a rule is behind the last of the rules that it came
+    # behind before the import. What is there now and was not there
+    # before was added since and stays behind it. If one of the rules
+    # that it came before is not behind that place any more, there is no
+    # place for it that is right for both: it is added as the last rule,
+    # which is what adding a rule does.
+    #
+    # Returns the lines of the rules to remove, the lines to add in their
+    # order, and the lines of the rules that have no place.
+    #
+    # An import can delete every local rule of a large set, and this is
+    # done under the transaction lock: each list is gone through once.
+    def rules(lines):
+        keys = [(recordKey(parser, l), l) for l in lines]
+        return [(k, l) for k, l in keys if k[0] == "fcontext" and k[-1] is False]
+
+    have = rules(current)
+    old = rules(before)
+    missing = set(missing)
+    # where each rule that is there is now
+    place = {k: i for i, (k, l) in enumerate(have)}
+    # for each rule of before, the first place that a rule which came
+    # behind it has now
+    first = [len(have)] * (len(old) + 1)
+    for i in range(len(old) - 1, -1, -1):
+        first[i] = min(first[i + 1], place.get(old[i][0], len(have)))
+    # The missing rules by the rule that they are added before, in the
+    # order of before: a rule that was missing before it comes before it
+    # there as well. Without a rule that was there before, that is all of
+    # them in their order, before what was added since.
+    ahead = [[] for i in range(len(have) + 1)]
+    last = []
+    seen = set()
+    # one behind the last of the rules that came before
+    behind = 0
+    for i, (k, l) in enumerate(old):
+        if k in place:
+            behind = max(behind, place[k] + 1)
+        elif l in missing and k not in seen:
+            seen.add(k)
+            if first[i + 1] < behind:
+                last.append(l)
+            else:
+                ahead[behind].append(l)
+    kept = 0
+    while kept < len(have) and not ahead[kept]:
+        kept += 1
+    add = []
+    for i in range(kept, len(have)):
+        add += ahead[i]
+        add.append(have[i][1])
+    return [l for k, l in have[kept:]], add + ahead[len(have)] + last, last
+
+
+def restoreDeleted(trans, args, kinds, before, removed):
     # Add the customizations again that a failed import has removed
     if seobject.semanageRecords.transaction:
         trans.abort()
@@ -964,6 +1026,8 @@ def restoreDeleted(trans, args, kinds, removed):
     removed = set(removed)
     announced = False
     changed = []
+    unplaced = []
+    ordered = True
     parser = createCommandParser(importing=True)
 
     # A line can need what another one adds, so the lines that fail are
@@ -1003,18 +1067,40 @@ def restoreDeleted(trans, args, kinds, removed):
             announced = True
 
         failed = []
+        lost = False
         # The messages of the commands are those of the restoring
         with contextlib.redirect_stdout(io.StringIO()):
-            for l in lines:
+            # First the file context rules, with the ones that have to
+            # move for them. A rule that is there is not given up for the
+            # order: if it cannot be added again, nothing is moved.
+            remove, add, noplace = fcontextOrder(parser, before, current, lines) if ordered else ([], [], [])
+            try:
+                for l in remove:
+                    cmd = parser.parse_args(mkargv(l))
+                    object_dict["fcontext"](args).delete(cmd.file_spec, cmd.ftype)
+            except (ValueError, OSError, SystemExit):
+                lost = True
+            added = set(add)
+            for l in (add + [l for l in lines if l not in added]) if not lost else []:
                 try:
                     cmd = createCommandParser(importing=True).parse_args(mkargv(l))
                     cmd.func(cmd)
                 except (ValueError, OSError, SystemExit):
+                    if l in left:
+                        lost = True
+                        break
                     failed.append(l)
+        if lost:
+            trans.abort()
+            sys.stderr.write(_("The file context rules that the import has deleted cannot be put back in their places among the others\n"))
+            ordered = False
+            continue
         try:
             trans.finish()
         except (ValueError, OSError):
             failed = lines
+        told = set(failed).union(unplaced)
+        unplaced += [l for l in noplace if l not in told]
         if len(failed) == len(lines):
             break
         lines = failed
@@ -1022,6 +1108,10 @@ def restoreDeleted(trans, args, kinds, removed):
     if changed:
         sys.stderr.write(_("These local customizations have been set again since the import began to delete them. They are left as they are now:\n"))
         for l in changed:
+            sys.stderr.write(l + "\n")
+    if unplaced:
+        sys.stderr.write(_("These file context rules came behind some of the others and before some, which are in another order now. They are added as the last rules:\n"))
+        for l in unplaced:
             sys.stderr.write(l + "\n")
     if lines:
         sys.stderr.write(_("These local customizations could not be restored:\n"))

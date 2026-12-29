@@ -290,12 +290,13 @@ class ImportDeletionsTests(unittest.TestCase):
         self.assertEqual(self.logins(), {"www-data": "test_u"})
         self.assertEqual(self.disabled(), [MODULE])
 
-        # Only what was removed is added again, behind what was kept
+        # What was removed gets its place back: the rule that came after
+        # it is behind it again
         commits, code, stderr = self.fail_import(
             "fcontext -d -f a '/srv(/.*)?'\nport -D\nport -a -t nosuch_t -r 's0' -p tcp 8090\n")
         self.assertEqual((commits, code), (2, 1))
-        self.assertEqual(self.specs(), ["/opt(/.*)?", "/srv(/.*)?"])
-        self.assertEqual(sorted(command.customizations(args)), sorted(exported))
+        self.assertEqual(self.specs(), ["/srv(/.*)?", "/opt(/.*)?"])
+        self.assertEqual(command.customizations(args), exported)
 
         # A line that lacks an option is only refused when it is run
         commits, code, stderr = self.fail_import(
@@ -324,6 +325,165 @@ class ImportDeletionsTests(unittest.TestCase):
         seen = self.do_import(deleteall + "".join(line + "\n" for line in exported), self.logins)
         self.assertEqual(seen, [{}, {"www-data": "test_u"}])
         self.assertEqual(sorted(command.customizations(args)), sorted(exported))
+
+    def label(self, path):
+        # The type that the installed file contexts of the store give to
+        # a path
+        selinux = seobject.selinux
+        system = selinux.selinux_policy_root()
+        if system:
+            self.addCleanup(selinux.selinux_set_policy_root, system)
+        self.assertEqual(selinux.selinux_set_policy_root(
+            os.path.join(self.root, "etc", "selinux", STORE)), 0)
+        handle = selinux.selabel_open(selinux.SELABEL_CTX_FILE, None, 0)
+        self.assertIsNotNone(handle)
+        try:
+            return selinux.selabel_lookup_raw(handle, path, 0)[1].split(":")[2]
+        finally:
+            selinux.selabel_close(handle)
+
+    def test_failed_import_restores_order(self):
+        # Of two rules that match a path the later one gives it its label.
+        # An import that removes the earlier one and then fails must not
+        # leave it as the later one.
+        args = types.SimpleNamespace(noreload=True)
+        lines = ("fcontext -a -f a -t test_t -r 's0' '/svc/.*'\n"
+                 "fcontext -a -f a -t test_data_t -r 's0' '/svc/item.*'\n"
+                 "fcontext -a -f a -t test_t -r 's0' '/svc/item/www(/.*)?'\n"
+                 "fcontext -a -e /svc /mnt\n")
+        self.do_import(lines, self.specs)
+        exported = command.customizations(args)
+
+        def check():
+            self.assertEqual(command.customizations(args), exported)
+            self.assertEqual(self.specs(), ["/svc/.*", "/svc/item.*", "/svc/item/www(/.*)?"])
+            self.assertEqual(self.label("/svc/item1"), "test_data_t")
+            self.assertEqual(self.label("/svc/other"), "test_t")
+            self.assertEqual(self.label("/mnt/item/www"), "test_t")
+
+        check()
+        for deletion in ("fcontext -d -f a '/svc/.*'\n", "fcontext -d -f a '/svc/item.*'\n",
+                         "fcontext -d -f a '/svc/.*'\nfcontext -d -e /svc /mnt\n"
+                         "fcontext -d -f a '/svc/item/www(/.*)?'\n"):
+            commits, code, stderr = self.fail_import(deletion + "fcontext -a -t nosuch_t /bad\n")
+            self.assertEqual((commits, code), (2, 1))
+            self.assertIn("nosuch_t", stderr)
+            self.assertNotIn("could not be restored", stderr)
+            self.assertNotIn("cannot be put back", stderr)
+            check()
+
+        # Somebody else has added a rule since: it stays the last one
+        def other():
+            with mock.patch.object(sys, "stdout", io.StringIO()):
+                seobject.fcontextRecords().add("/svc/item1", "test_t", "a", "s0", "system_u")
+
+        commits, code, stderr = self.fail_import(
+            "fcontext -d -f a '/svc/.*'\nfcontext -a -t nosuch_t /bad\n", other)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.specs(), ["/svc/.*", "/svc/item.*", "/svc/item/www(/.*)?", "/svc/item1"])
+        self.assertEqual(self.label("/svc/item1"), "test_t")
+        self.assertEqual(self.label("/svc/item2"), "test_data_t")
+
+    def test_restoring_keeps_the_order_of_others(self):
+        # Somebody else changes the order of the rules that the import
+        # has left, by removing one and adding it again, between the
+        # deletions of the import and its failure. What they have
+        # committed stays: the deleted rule is put back without moving
+        # their rule to where it was before.
+        lines = ("fcontext -a -f a -t test_t -r 's0' '/svc/.*'\n"
+                 "fcontext -a -f a -t test_data_t -r 's0' '/svc/item.*'\n"
+                 "fcontext -a -f a -t test_t -r 's0' '/other(/.*)?'\n")
+        self.do_import(lines, self.specs)
+        self.assertEqual(self.label("/svc/item1"), "test_data_t")
+
+        def again(spec):
+            def other():
+                with mock.patch.object(sys, "stdout", io.StringIO()):
+                    seobject.fcontextRecords().delete(spec, "a")
+                    seobject.fcontextRecords().add(spec, "test_t", "a", "s0", "system_u")
+            return other
+
+        # The deleted rule was the last one and matches nothing that the
+        # others match.
+        commits, code, stderr = self.fail_import(
+            "fcontext -d -f a '/other(/.*)?'\nfcontext -a -t nosuch_t /bad\n", again("/svc/.*"))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.specs(), ["/svc/item.*", "/svc/.*", "/other(/.*)?"])
+        self.assertEqual(self.label("/svc/item1"), "test_t")
+        self.assertNotIn("another order", stderr)
+
+        # The deleted rule was between two that are the other way round
+        # now: it becomes the last rule, and the import says so.
+        self.do_import("fcontext -D\n" + lines, self.specs)
+        commits, code, stderr = self.fail_import(
+            "fcontext -d -f a '/svc/item.*'\nfcontext -a -t nosuch_t /bad\n", again("/svc/.*"))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.specs(), ["/other(/.*)?", "/svc/.*", "/svc/item.*"])
+        self.assertEqual(self.label("/svc/item1"), "test_data_t")
+        told = stderr[stderr.index("another order"):]
+        self.assertIn("'/svc/item.*'", told)
+        self.assertNotIn("could not be restored", stderr)
+
+    def test_order_of_restored_file_contexts(self):
+        def rule(path, setype="test_t"):
+            return "fcontext -a -f a -t %s -s system_u '%s'" % (setype, path)
+
+        parser = command.createCommandParser(importing=True)
+        a, b, c, x = (rule(path) for path in ("/a", "/b", "/c", "/x"))
+        port = "port -a -t test_t -r 's0' -p tcp 8088"
+        e = "fcontext -a -e /srv /mnt/e"
+        # the last one is missing: nothing has to move
+        self.assertEqual(command.fcontextOrder(parser, [a, b, c], [a, b], [c]), ([], [c], []))
+        # the first one is: the others follow it again, and behind them
+        # comes what was added since. Other records are not moved.
+        self.assertEqual(command.fcontextOrder(parser, [a, port, e, b, c], [e, b, x, port], [a, c]),
+                         ([b, x], [a, b, c, x], []))
+        # a rule that somebody else has removed since is not put back
+        self.assertEqual(command.fcontextOrder(parser, [a, b, c], [c], [a]), ([c], [a, c], []))
+        # one that somebody else has changed keeps its place as it is
+        changed = rule("/b", "test_data_t")
+        self.assertEqual(command.fcontextOrder(parser, [a, b], [changed], [a]), ([changed], [a, changed], []))
+        # The rules that are there keep the order that they have now,
+        # whatever it was before: somebody else has made /a the last
+        # rule, and the missing one came behind both.
+        self.assertEqual(command.fcontextOrder(parser, [a, b, c], [b, a], [c]), ([], [c], []))
+        self.assertEqual(command.fcontextOrder(parser, [a, b, c], [b, x, a], [c]), ([], [c], []))
+        # It goes behind the rule that it came behind, and what was added
+        # since stays behind it.
+        self.assertEqual(command.fcontextOrder(parser, [a, b, c], [a, x], [b]), ([x], [b, x], []))
+        # With nothing left that it came behind, it is the first rule
+        self.assertEqual(command.fcontextOrder(parser, [a, b], [x], [a, b]), ([x], [a, b, x], []))
+        # /b came behind /a and before /c, and /c is before /a now: no
+        # place is behind the one and before the other. It is added as
+        # the last rule, and returned as one without a place.
+        self.assertEqual(command.fcontextOrder(parser, [a, b, c], [c, a], [b]), ([], [b], [b]))
+        # A rule that has its place, /x behind the others, comes before it
+        self.assertEqual(command.fcontextOrder(parser, [a, b, c, x], [c, a], [b, x]), ([], [x, b], [b]))
+
+        # An import can delete all the rules of a large set. They are put
+        # back in their order, and the lists are not searched for each
+        # of them: the rules are compared with one another a number of
+        # times that grows with their number, and not with its square.
+        class Key(tuple):
+            compared = 0
+            __hash__ = tuple.__hash__
+
+            def __eq__(self, other):
+                Key.compared += 1
+                return tuple.__eq__(self, other)
+
+        key = command.recordKey
+        many = [rule("/many/%d" % i) for i in range(300)]
+        with mock.patch.object(command, "recordKey", lambda parser, line: Key(key(parser, line))):
+            self.assertEqual(command.fcontextOrder(parser, many, [], many), ([], many, []))
+            self.assertLessEqual(Key.compared, 4 * len(many))
+            # and with rules that are left, among what was added since
+            Key.compared = 0
+            left = [x, many[100], many[200], a]
+            gone = [line for line in many if line not in left]
+            self.assertEqual(command.fcontextOrder(parser, many, left, gone),
+                             (left, many[:100] + [x] + many[100:] + [a], []))
+            self.assertLessEqual(Key.compared, 4 * len(many))
 
     def fcontexts(self):
         # The types of the local file context rules
