@@ -654,10 +654,12 @@ int main(void)
 
 	/*
 	 * With the kept policy where it was, the next transaction puts it
-	 * back and loads the policy of before when it begins.
+	 * back and loads the policy of before when it begins.  It has the
+	 * policy-version of before the commit that failed again: the record
+	 * names the files of that commit, not those of this transaction.
 	 */
 	assert(rename("away", policy_kept(max)) == 0);
-	assert(run(root, max - 1, -1, NOTHING));
+	assert(run(root, 0, -1, NOTHING));
 	assert(runs() == before + 2);
 	assert(has_text(policy_vers(max), "current"));
 	assert(has_text(LOADED, "current"));

@@ -2338,6 +2338,10 @@ struct semanage_prev {
 	int old;
 	int new; /* commit number of the store that replaces it */
 	enum semanage_prev_file file[SEMANAGE_FINAL_PATH_NUM];
+	/* The version in the name of the kernel policy that the commit
+	 * installs.  The record is read by a later process as well, which
+	 * has another name for its own if policy-version was changed. */
+	unsigned long kernel;
 	/* the versions of the kernel policies with a higher version than the
 	 * one that the commit installs, which are kept as well */
 	unsigned long higher[SEMANAGE_FINAL_PREV_HIGHER];
@@ -2358,6 +2362,35 @@ static int semanage_higher_suffix(semanage_handle_t *sh, unsigned long vers,
 	ret = dot ? snprintf(suffix, size, "%.*s%lu", (int)(dot + 1 - kernel),
 			     kernel, vers) :
 		    -1;
+	if (ret < 0 || (size_t)ret >= size) {
+		errno = ENAMETOOLONG;
+		ERR(sh, "Unable to compose the final paths.");
+		return -1;
+	}
+	return 0;
+}
+
+/* The version in the name of the kernel policy that this process installs. */
+static unsigned long semanage_kernel_suffix_version(void)
+{
+	const char *dot = strrchr(semanage_final_suffix[SEMANAGE_KERNEL], '.');
+
+	return dot ? strtoul(dot + 1, NULL, 10) : 0;
+}
+
+/* Compose in @suffix what the installed file @i of the commit that @prev
+ * is the record of has after the directory of the installed files.  Return
+ * 0 on success, -1 on error.
+ */
+static int semanage_prev_suffix(semanage_handle_t *sh,
+				const struct semanage_prev *prev, int i,
+				char *suffix, size_t size)
+{
+	int ret;
+
+	if (i == SEMANAGE_KERNEL)
+		return semanage_higher_suffix(sh, prev->kernel, suffix, size);
+	ret = snprintf(suffix, size, "%s", semanage_final_suffix[i]);
 	if (ret < 0 || (size_t)ret >= size) {
 		errno = ENAMETOOLONG;
 		ERR(sh, "Unable to compose the final paths.");
@@ -2407,6 +2440,7 @@ static int semanage_prev_read(semanage_handle_t *sh, struct semanage_prev *prev)
 
 	memset(prev, 0, sizeof(*prev));
 	prev->old = -1;
+	prev->kernel = semanage_kernel_suffix_version();
 	if (semanage_prev_path(sh, SEMANAGE_FINAL_PREV_RECORD, path,
 			       sizeof(path)) < 0)
 		return -1;
@@ -2437,13 +2471,13 @@ static int semanage_prev_read(semanage_handle_t *sh, struct semanage_prev *prev)
 			continue;
 		}
 		if (!strncmp(line, "higher ", 7)) {
-			/* a kernel policy, with a higher version than the
-			 * installed one and named once */
+			/* a kernel policy, named once: that its version
+			 * is higher than the one of the policy that the
+			 * commit installs is looked at below */
 			name = line + 7;
 			if (!dot || strncmp(name, kernel, dot + 1 - kernel) ||
 			    !semanage_is_kernel_policy(
 				    name, kernel, dot + 1 - kernel, &vers) ||
-			    vers <= strtoul(dot + 1, NULL, 10) ||
 			    prev->num_higher == SEMANAGE_FINAL_PREV_HIGHER)
 				goto invalid;
 			for (j = 0; j < prev->num_higher; j++)
@@ -2464,6 +2498,16 @@ static int semanage_prev_read(semanage_handle_t *sh, struct semanage_prev *prev)
 		for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++)
 			if (!strcmp(name, semanage_final_suffix[i]))
 				break;
+		/* The kernel policy of a commit that was made with another
+		 * policy-version than this process has: the files to put
+		 * back are those of that commit. */
+		if (i == SEMANAGE_FINAL_PATH_NUM && dot &&
+		    semanage_is_kernel_policy(name, kernel, dot + 1 - kernel,
+					      &vers)) {
+			i = SEMANAGE_KERNEL;
+			if (prev->file[i] == PREV_UNTOUCHED)
+				prev->kernel = vers;
+		}
 		if (i == SEMANAGE_FINAL_PATH_NUM ||
 		    prev->file[i] != PREV_UNTOUCHED)
 			goto invalid;
@@ -2475,6 +2519,11 @@ static int semanage_prev_read(semanage_handle_t *sh, struct semanage_prev *prev)
 	}
 	if (!end)
 		goto invalid;
+	/* the policies that were in the way of the one of the commit */
+	for (j = 0; j < prev->num_higher; j++)
+		if (prev->file[SEMANAGE_KERNEL] == PREV_UNTOUCHED ||
+		    prev->higher[j] <= prev->kernel)
+			goto invalid;
 	status = 1;
 	goto out;
 
@@ -2811,6 +2860,7 @@ static int semanage_save_final(semanage_handle_t *sh, const bool *exists,
 	memset(prev, 0, sizeof(*prev));
 	prev->old = old;
 	prev->new = new;
+	prev->kernel = semanage_kernel_suffix_version();
 	if (semanage_find_higher_policies(sh, exists, prev) < 0)
 		return -1;
 	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
@@ -2942,15 +2992,19 @@ static int semanage_put_back_final(semanage_handle_t *sh, const char *suffix)
 static int semanage_restore_final(semanage_handle_t *sh,
 				  const struct semanage_prev *prev)
 {
-	const char *dst;
+	const char *toplevel = semanage_final_path(SEMANAGE_FINAL_SELINUX,
+						   SEMANAGE_FINAL_TOPLEVEL);
+	char dst[PATH_MAX];
 	char suffix[PATH_MAX];
 	unsigned int j;
-	int i, status = 0;
+	int i, n, status = 0;
 
 	/* every file has to be known before any of them is touched */
 	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
 		if (prev->file[i] == PREV_KEPT &&
-		    !semanage_kept_final(sh, semanage_final_suffix[i]))
+		    (semanage_prev_suffix(sh, prev, i, suffix, sizeof(suffix)) <
+			     0 ||
+		     !semanage_kept_final(sh, suffix)))
 			return -1;
 	}
 	for (j = 0; j < prev->num_higher; j++) {
@@ -2961,17 +3015,26 @@ static int semanage_restore_final(semanage_handle_t *sh,
 	}
 
 	for (i = 1; i < SEMANAGE_FINAL_PATH_NUM; i++) {
-		dst = semanage_final_path(SEMANAGE_FINAL_SELINUX, i);
-
-		if (prev->file[i] == PREV_ABSENT) {
+		if (prev->file[i] == PREV_UNTOUCHED)
+			continue;
+		/* the name that the commit has installed the file by */
+		if (semanage_prev_suffix(sh, prev, i, suffix, sizeof(suffix)) <
+		    0) {
+			status = -1;
+			continue;
+		}
+		n = snprintf(dst, sizeof(dst), "%s%s", toplevel, suffix);
+		if (n < 0 || (size_t)n >= sizeof(dst)) {
+			errno = ENAMETOOLONG;
+			ERR(sh, "Unable to compose the final paths.");
+			status = -1;
+		} else if (prev->file[i] == PREV_ABSENT) {
 			/* dst didn't exist before the install */
 			if (unlink(dst) < 0 && errno != ENOENT) {
 				ERR(sh, "Could not remove %s.", dst);
 				status = -1;
 			}
-		} else if (prev->file[i] == PREV_KEPT &&
-			   semanage_put_back_final(
-				   sh, semanage_final_suffix[i]) < 0) {
+		} else if (semanage_put_back_final(sh, suffix) < 0) {
 			status = -1;
 		}
 	}
