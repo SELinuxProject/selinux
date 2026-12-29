@@ -36,6 +36,10 @@
  * by a record that it cannot read.  The same holds for the store of before
  * the commit, where that could not be made the active one again.
  *
+ * With a read-only store, the first commit to the writable one continues
+ * from the commit number of the read-only store, which the writable store
+ * of before does not have: it is found again all the same.
+ *
  * The path substitutions that a transaction sets are one of these files.
  * A transaction that sets none leaves the installed ones alone, also when
  * its commit fails, and none begins while the files that an earlier one has
@@ -64,6 +68,7 @@
 #define RUNS "load.sh.runs"
 #define HOOK "load.sh.hook"
 #define CONTEXT "system_u:object_r:test_t:s0"
+#define VENDOR_ROOT "/usr/lib/selinux"
 
 /* Keep what is to be loaded and count the runs; run load.sh.hook if there
  * is one; fail while load.sh.refuse exists. */
@@ -81,6 +86,8 @@ static const char conf[] =
 	"usepasswd = false\n"
 	"[load_policy]\npath = /bin/sh\nargs = load.sh\n[end]\n"
 	"[sefcontext_compile]\npath = /bin/cp\nargs = $@ $@.bin\n[end]\n";
+
+static const char vendor_conf[] = "ro-store-root = " VENDOR_ROOT "\n";
 
 static const char base[] =
 	"(mls true)"
@@ -122,6 +129,8 @@ enum failure {
 	UNREADABLE, /* as BLOCKED, then the record cannot be read */
 	STORE_STAYS, /* load_policy fails, the store cannot be moved back */
 	NO_STORE, /* load_policy fails, the store of before is not there */
+	VENDOR, /* as BLOCKED, for the first commit after a read-only store */
+	VENDOR_STORE, /* as STORE_STAYS, for that commit */
 	SUBS_ONLY, /* the path substitutions without another change */
 };
 
@@ -134,6 +143,8 @@ static const char *const names[] = {
 	"the record of the files of before cannot be read",
 	"load_policy fails and the store of the commit stays",
 	"load_policy fails and the store of before is not put back",
+	"the files are not put back after the first commit to a writable store",
+	"the store of the first commit to a writable store stays",
 	"only the path substitutions are set",
 };
 
@@ -160,6 +171,7 @@ static bool saving;
 static const char *replaced;
 static bool have_acl;
 static int failures;
+static const char *store_root;
 
 static void check(bool ok, const char *what, const char *name)
 {
@@ -320,6 +332,8 @@ static semanage_handle_t *connect_store(void)
 	if (!getenv("VERBOSE"))
 		semanage_msg_set_callback(sh, NULL, NULL);
 	semanage_select_store(sh, STORE, SEMANAGE_CON_DIRECT);
+	if (store_root)
+		semanage_set_store_root(sh, store_root);
 	semanage_set_create_store(sh, 1);
 	semanage_set_reload(sh, 1);
 	semanage_set_check_contexts(sh, 0);
@@ -878,6 +892,87 @@ static void test_store(enum failure how)
 	check_loaded();
 }
 
+/* The vendor: one commit to the store that becomes the read-only one.  The
+ * paths of a store are set once in a process, so this is one of its own. */
+static void commit_vendor_store(void)
+{
+	semanage_handle_t *sh;
+	int status;
+	pid_t pid;
+
+	fflush(stdout);
+	pid = fork();
+	assert(pid >= 0);
+	if (!pid) {
+		store_root = VENDOR_ROOT;
+		sh = begin();
+		install(sh, "base", base);
+		assert(semanage_fcontext_set_subs(sh, OLD_SUBS) >= 0);
+		assert(commit(sh) >= 0);
+		_exit(0);
+	}
+	assert(waitpid(pid, &status, 0) == pid);
+	assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+/* The first commit to the writable store, where the policy is that of a
+ * read-only store, has the number after the one of that store.  The
+ * writable store of before the commit has none. */
+static void test_vendor(enum failure how)
+{
+	semanage_handle_t *sh;
+	unsigned int before;
+	char text[sizeof(conf) + sizeof(vendor_conf)];
+
+	commit_vendor_store();
+	snprintf(text, sizeof(text), "%s%s", conf, vendor_conf);
+	write_file("etc/selinux/semanage.conf", text);
+	check(count_modules() == 1, "the read-only store: ", "is not read");
+	check(serial() == -1, "the writable store: ", "has a commit number");
+	save_installed();
+	check_loaded();
+	before = runs();
+
+	/* Neither the policy of the commit nor the one of before is loaded,
+	 * so the files of before stay where they are kept; or the store of
+	 * the commit cannot be moved out of the way again. */
+	write_file("load.sh.refuse", "\n");
+	if (how == VENDOR_STORE)
+		write_file(HOOK, "mkdir -p " STORES "/tmp/taken\n");
+	rejected_commit();
+	if (how == VENDOR_STORE)
+		assert(unlink(HOOK) == 0);
+	assert(unlink("load.sh.refuse") == 0);
+	check(access(RECORD, F_OK) == 0,
+	      "the record of the files of before: ", "removed");
+	if (how == VENDOR_STORE)
+		check(serial() == 2, "the active store: ",
+		      "is not the one of the commit that failed");
+	else
+		check(serial() == -1 && runs() == before + 2,
+		      "the active store: ", "is not the one of before");
+
+	/* The next transaction puts the store and the files back. */
+	check(can_begin(), "no transaction begins: ",
+	      "the store of before has no commit number");
+	if (failures)
+		return;
+	check_installed();
+	check_loaded();
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "the next transaction: ", "leaves the files of before");
+	check(count_modules() == 1, "the store: ", "its modules changed");
+	sh = begin();
+	install(sh, "other", "(type other_t)");
+	check(commit(sh) >= 0, "the next commit: ", "fails");
+	check(count_modules() == 2, "the next commit: ", "stores no module");
+	check(serial() > 1,
+	      "the next commit: ", "has a number of the read-only store");
+	check(access(FC_LOCAL, F_OK) != 0 && errno == ENOENT,
+	      "left from the commit that failed: ", FC_LOCAL);
+	check_loaded();
+}
+
 static int remove_entry(const char *name, const struct stat *sb, int flag,
 			struct FTW *ftw)
 {
@@ -920,6 +1015,8 @@ int main(void)
 
 			if (i == SUBS_ONLY)
 				test_subs();
+			else if (i >= VENDOR)
+				test_vendor(i);
 			else if (i >= STORE_STAYS)
 				test_store(i);
 			else if (i >= LOST)

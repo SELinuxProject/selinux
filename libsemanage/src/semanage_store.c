@@ -2320,8 +2320,8 @@ cleanup:
  * they were: see semanage_find_higher_policies().
  *
  * The record names the files that are kept and those that were not there,
- * and has the commit number of the store that they belong to and the one
- * that the store gets with the commit.  It is written last and by a rename,
+ * and has the commit number of the store that they belong to, as its own
+ * directory has it, and the one that the store gets with the commit.  It is written last and by a rename,
  * and is removed first: the kept files count if and only if it is there,
  * and the commit is made when it is gone.  The number of the active store
  * does not tell: it is that of the commit while its files are installed,
@@ -2338,7 +2338,9 @@ enum semanage_prev_file {
 };
 
 struct semanage_prev {
-	int old; /* commit number of the store that the kept files are of */
+	/* The commit number that the store which the kept files are of has in
+	 * its own directory: 0 if it has none, as before the first commit. */
+	int old;
 	int new; /* commit number of the store that replaces it */
 	enum semanage_prev_file file[SEMANAGE_FINAL_PATH_NUM];
 	/* the versions of the kernel policies with a higher version than the
@@ -3140,7 +3142,7 @@ int semanage_recover_final(semanage_handle_t *sh)
  * values on error. */
 static int semanage_commit_sandbox(semanage_handle_t *sh)
 {
-	int commit_number, fd, retval;
+	int commit_number, fd, retval, before = 0;
 	char write_buf[32];
 	const char *commit_filename =
 		semanage_path(SEMANAGE_TMP, SEMANAGE_COMMIT_NUM_FILE);
@@ -3209,9 +3211,19 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 
 	retval = commit_number;
 
+	/* The number that the active store has in its own directory, which
+	 * is what tells it from the store of the commit when one of them
+	 * has to be put back.  It is not always the number that the commit
+	 * counts from: the first commit to a writable store continues from
+	 * the number of a read-only store, see semanage_direct_get_serial(),
+	 * and the writable store of before has none. */
+	if (semanage_store_serial(sh, SEMANAGE_ACTIVE, &before) < 0) {
+		return -1;
+	}
+
 	/* keep the installed files, to put them back if the install fails */
-	if (semanage_save_final(sh, final_exists, commit_number - 1,
-				commit_number, &prev) < 0) {
+	if (semanage_save_final(sh, final_exists, before, commit_number,
+				&prev) < 0) {
 		return -1;
 	}
 	if (semanage_get_active_lock(sh) < 0) {
