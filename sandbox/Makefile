@@ -43,10 +43,10 @@ install: all
 	install -m 644 sandbox.conf $(DESTDIR)$(SYSCONFDIR)/sandbox
 	(cd po && $(MAKE) $@)
 
-tests/fail_caps.so tests/fail_readdir.so: tests/%.so: tests/%.c
+tests/fail_caps.so tests/fail_readdir.so tests/fail_getline.so: tests/%.so: tests/%.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -shared -fPIC -o $@ $< -ldl
 
-test: seunshare tests/fail_caps.so tests/fail_readdir.so
+test: seunshare tests/fail_caps.so tests/fail_readdir.so tests/fail_getline.so
 	@$(PYTHON) test_sandbox.py -v
 	@$(PYTHON) tests/test_o_path.py -v
 	@$(PYTHON) tests/test_seunshare_sockets.py -v

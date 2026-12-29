@@ -1442,7 +1442,10 @@ static int uncovers(int id)
 			 !is_empty_dir(m.point))
 			rc = 1;
 	}
-	if (ferror(f))
+	/* Nothing is uncovered only if every mount was looked at: getline()
+	 * can fail without an error of the stream, as when it has no memory
+	 * for the line. */
+	if (ferror(f) || (rc == 0 && !feof(f)))
 		rc = -1;
 	free(line);
 	fclose(f);

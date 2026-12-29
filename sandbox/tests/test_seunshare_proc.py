@@ -216,6 +216,21 @@ class SeunshareProcTests(unittest.TestCase):
         self.assertKept(report)
         self.assertTrue(report["sys read-only"])
 
+    def test_mounts_unreadable(self):
+        "Verify that mounts which cannot be read are not taken for none"
+        shim = "tests/fail_getline.so"
+        if not os.path.exists(shim):
+            self.skipTest("%s is not built" % shim)
+        # seunshare reads the mounts once to see how /proc is mounted, and
+        # again for what its own /proc uncovers: there getline() fails, and
+        # the stream has neither an error nor its end
+        report = seunshare("mount --bind /proc/sys/kernel/ostype "
+                           "/proc/version",
+                           env=dict(os.environ, LD_PRELOAD=shim,
+                                    FAIL_GETLINE="2"))
+        self.assertKept(report)
+        self.assertEqual(report["version"], report["sys"])
+
     def test_mount_refused(self):
         "Verify that the command runs where the kernel refuses a new /proc"
         # in one more user namespace, this mount cannot be taken away
