@@ -311,6 +311,8 @@ Notes:
 
 -   It is not possible to bind the parent to more than one child.
 
+-   A user can have at most three users above it: the kernel does not load a policy with deeper bounds, and it is an error to compile one.
+
 -   While this is added to the binary policy, it is not enforced by the SELinux kernel services.
 
 **Statement definition:**

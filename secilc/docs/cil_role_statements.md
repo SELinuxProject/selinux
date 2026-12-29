@@ -301,6 +301,8 @@ Notes:
 
 -   It is not possible to bind the parent role to more than one child role.
 
+-   A role can have at most three roles above it: the kernel does not load a policy with deeper bounds, and it is an error to compile one.
+
 -   While this is added to the binary policy, it is not enforced by the SELinux kernel services.
 
 **Statement definition:**

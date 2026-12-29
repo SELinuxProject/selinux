@@ -297,6 +297,8 @@ This defines a hierarchical relationship between domains where the bounded domai
 
 Requires kernel 2.6.28 and above to control the security context associated to threads in multi-threaded applications. Note that an [`allow`](cil_access_vector_rules.md#allow) rule must be used to authorise the bounding.
 
+A type can have at most three types above it: the kernel does not load a policy with deeper bounds, and it is an error to compile one.
+
 **Statement definition:**
 
 ```secil

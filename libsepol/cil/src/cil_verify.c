@@ -35,6 +35,7 @@
 #include <ctype.h>
 
 #include <sepol/policydb/polcaps.h>
+#include <sepol/policydb/policydb.h>
 #include <sepol/errcodes.h>
 
 #include "cil_internal.h"
@@ -958,6 +959,25 @@ exit:
 	return rc;
 }
 
+/*
+ * The kernel follows the bounds of a user, a role or a type when it loads a
+ * policy, and refuses the policy at step POLICYDB_BOUNDS_MAXDEPTH, as libsepol
+ * does for a type when it reads one: at most three others can be above it.
+ * @depth is the number of those that are, counted where the bounds do not
+ * loop.
+ */
+static int __cil_verify_bounds_depth(const char *kind, const char *name,
+				     int depth)
+{
+	if (depth >= POLICYDB_BOUNDS_MAXDEPTH) {
+		cil_log(CIL_ERR,
+			"The bounds of %s %s are too deep: it has %d above it and can have %d\n",
+			kind, name, depth, POLICYDB_BOUNDS_MAXDEPTH - 1);
+		return SEPOL_ERR;
+	}
+	return SEPOL_OK;
+}
+
 static int __cil_verify_user_pre_eval(struct cil_tree_node *node)
 {
 	int rc = SEPOL_ERR;
@@ -974,6 +994,7 @@ static int __cil_verify_user_pre_eval(struct cil_tree_node *node)
 	} else if (user->bounds != NULL) {
 		int steps = 0;
 		int limit = 2;
+		int depth = 0;
 		struct cil_user *u1 = user;
 		struct cil_user *u2 = user->bounds;
 
@@ -984,6 +1005,7 @@ static int __cil_verify_user_pre_eval(struct cil_tree_node *node)
 					u1->datum.name);
 				goto exit;
 			}
+			depth++;
 
 			if (steps == limit) {
 				if (__builtin_smul_overflow(limit, 2, &limit)) {
@@ -997,6 +1019,9 @@ static int __cil_verify_user_pre_eval(struct cil_tree_node *node)
 			u2 = u2->bounds;
 			steps++;
 		}
+		if (__cil_verify_bounds_depth("user", user->datum.name,
+					      depth) != SEPOL_OK)
+			goto exit;
 	}
 
 	return SEPOL_OK;
@@ -1078,6 +1103,7 @@ static int __cil_verify_role(struct cil_tree_node *node)
 	struct cil_role *role = node->data;
 	int steps = 0;
 	int limit = 2;
+	int depth = 0;
 	struct cil_role *r1 = role;
 	struct cil_role *r2 = role->bounds;
 
@@ -1087,6 +1113,7 @@ static int __cil_verify_role(struct cil_tree_node *node)
 				r1->datum.name);
 			goto exit;
 		}
+		depth++;
 
 		if (steps == limit) {
 			if (__builtin_smul_overflow(limit, 2, &limit)) {
@@ -1100,6 +1127,9 @@ static int __cil_verify_role(struct cil_tree_node *node)
 		r2 = r2->bounds;
 		steps++;
 	}
+	if (__cil_verify_bounds_depth("role", role->datum.name, depth) !=
+	    SEPOL_OK)
+		goto exit;
 
 	return SEPOL_OK;
 exit:
@@ -1113,6 +1143,7 @@ static int __cil_verify_type(struct cil_tree_node *node)
 	struct cil_type *type = node->data;
 	int steps = 0;
 	int limit = 2;
+	int depth = 0;
 	struct cil_type *t1 = type;
 	struct cil_type *t2 = type->bounds;
 
@@ -1122,6 +1153,7 @@ static int __cil_verify_type(struct cil_tree_node *node)
 				t1->datum.name);
 			goto exit;
 		}
+		depth++;
 
 		if (steps == limit) {
 			if (__builtin_smul_overflow(limit, 2, &limit)) {
@@ -1135,6 +1167,9 @@ static int __cil_verify_type(struct cil_tree_node *node)
 		t2 = t2->bounds;
 		steps++;
 	}
+	if (__cil_verify_bounds_depth("type", type->datum.name, depth) !=
+	    SEPOL_OK)
+		goto exit;
 
 	return SEPOL_OK;
 exit:

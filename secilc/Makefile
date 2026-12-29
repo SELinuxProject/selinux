@@ -46,6 +46,7 @@ test: $(SECILC) $(SECIL2CONF) $(SECIL2TREE) $(SECILCHECK)
 	sh ./test/test_pipe_input.sh
 	CHECKPOLICY="$(CHECKPOLICY)" sh ./test/test_expanded_attribute.sh
 	sh ./test/test_read_failure.sh
+	CHECKPOLICY="$(CHECKPOLICY)" sh ./test/test_bounds_depth.sh
 
 $(SECIL2CONF): $(SECIL2CONF_OBJS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
