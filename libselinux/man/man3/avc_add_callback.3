@@ -193,6 +193,8 @@ nor the userspace AVC functions that check for status updates themselves:
 .BR avc_compute_create (3)
 and
 .BR avc_compute_member (3).
+A callback that calls one of them can deadlock: its thread tries to take
+the status lock again.
 
 .SH "AUTHOR"
 Eamon Walsh <ewalsh@tycho.nsa.gov>

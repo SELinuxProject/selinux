@@ -144,7 +144,12 @@ with the status lock held and must not call
 .BR selinux_status_updated (3),
 .BR selinux_status_getenforce (3)
 or
-.BR selinux_status_policyload (3);
+.BR selinux_status_policyload (3),
+nor a function that checks for status updates itself, as those of the
+userspace AVC do (e.g.
+.BR avc_has_perm (3),
+.BR selinux_check_access (3)):
+the thread can deadlock trying to take the status lock again;
 .B SELINUX_CB_VALIDATE
 is invoked from
 .BR selabel_lookup (3)
