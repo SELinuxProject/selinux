@@ -892,11 +892,21 @@ def handleImport(args):
 
     # The deletions are committed before the rest is applied. If the
     # import fails after that, what they removed is put back: take the
-    # customizations of the kinds of records that have a deletion.
+    # customizations of the kinds of records that have a deletion, and
+    # take them again when the deletions are made, before anybody else
+    # can change a record. What is not there the second time is what
+    # this import removes with the commit. That is known before the
+    # commit and not after it: an interrupt that arrives while the
+    # commit is made is raised when it returns, before anything here
+    # could note that it was made. Whether it was is found in the store,
+    # where restoreDeleted() looks for the records.
     kinds = [i for i in manageditems if any(mkargv(l)[0] == i for l in deleteCommands)]
     before = customizations(args, kinds)
+    removed = []
     try:
         importHelper(deleteCommands)
+        kept = set(customizations(args, kinds))
+        removed = [l for l in before if l not in kept]
         trans.finish()
         trans.start()
         # The policy has the default values of the booleans only now
@@ -908,17 +918,53 @@ def handleImport(args):
         importHelper(commands)
         trans.finish()
     except (SystemExit, ValueError, OSError, KeyboardInterrupt):
-        restoreDeleted(trans, args, kinds, before)
+        restoreDeleted(trans, args, kinds, removed)
         raise
 
 
-def restoreDeleted(trans, args, kinds, before):
+# What tells one record of a kind from another, as the command parser names
+# it. The other options of a line of semanage export are what the record
+# is set to.
+recordNames = {
+    "boolean": ("boolean",),
+    "login": ("login",),
+    "interface": ("interface",),
+    "user": ("selinux_name",),
+    "port": ("proto", "port"),
+    "node": ("node", "netmask", "proto"),
+    "fcontext": ("file_spec", "ftype"),
+    "module": ("action_disable",),
+    "ibendport": ("ibdev_name", "ibendport"),
+    "ibpkey": ("subnet_prefix", "ibpkey"),
+    "permissive": ("type",),
+}
+
+
+def recordKey(parser, line):
+    # The record that a line of semanage export sets
+    try:
+        argv = mkargv(line)
+        cmd = parser.parse_args(argv)
+        key = [argv[0]] + [str(getattr(cmd, name)) for name in recordNames[argv[0]]]
+    except (SystemExit, ValueError, KeyError, IndexError):
+        # not a line to take apart: it is only like itself
+        return (line,)
+    if argv[0] == "fcontext":
+        # a path can have a file context rule and an equivalence
+        key.append(bool(cmd.equal))
+    return tuple(key)
+
+
+def restoreDeleted(trans, args, kinds, removed):
     # Add the customizations again that a failed import has removed
     if seobject.semanageRecords.transaction:
         trans.abort()
     seobject.booleanRecords.reset_pending = []
-    lines = before
+    lines = removed
+    removed = set(removed)
     announced = False
+    changed = []
+    parser = createCommandParser(importing=True)
 
     # A line can need what another one adds, so the lines that fail are
     # tried again, in a transaction of their own, as long as others
@@ -932,7 +978,13 @@ def restoreDeleted(trans, args, kinds, before):
         try:
             trans.start()
             try:
-                left = set(customizations(args, kinds))
+                current = customizations(args, kinds)
+                # Adding a record that is there sets it: one that somebody
+                # has added again since, with other values, is theirs.
+                left = set(current)
+                theirs = {recordKey(parser, l): l for l in current if l not in removed}
+                changed += [theirs[k] for k in (recordKey(parser, l) for l in lines) if k in theirs]
+                lines = [l for l in lines if l not in left and recordKey(parser, l) not in theirs]
             except BaseException:
                 trans.abort()
                 raise
@@ -943,10 +995,9 @@ def restoreDeleted(trans, args, kinds, before):
                 break
             sys.stderr.write(_("The import failed: the local customizations that it has deleted could not be restored\n"))
             return
-        lines = [l for l in lines if l not in left]
         if not lines:
             trans.abort()
-            return
+            break
         if not announced:
             sys.stderr.write(_("The import failed: restoring the local customizations that it has deleted\n"))
             announced = True
@@ -968,9 +1019,14 @@ def restoreDeleted(trans, args, kinds, before):
             break
         lines = failed
 
-    sys.stderr.write(_("These local customizations could not be restored:\n"))
-    for l in lines:
-        sys.stderr.write(l + "\n")
+    if changed:
+        sys.stderr.write(_("These local customizations have been set again since the import began to delete them. They are left as they are now:\n"))
+        for l in changed:
+            sys.stderr.write(l + "\n")
+    if lines:
+        sys.stderr.write(_("These local customizations could not be restored:\n"))
+        for l in lines:
+            sys.stderr.write(l + "\n")
 
 
 def importHelper(commands):

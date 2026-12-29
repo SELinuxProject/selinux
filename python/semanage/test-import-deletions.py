@@ -235,15 +235,18 @@ class ImportDeletionsTests(unittest.TestCase):
             command.handleImport(args)
         return seen
 
-    def fail_import(self, lines):
+    def fail_import(self, lines, between=None):
         # Returns the commits of an import that fails, its exit status and
-        # what it writes to standard error
+        # what it writes to standard error. between() is what somebody
+        # else does after the first commit of the import, the deletions.
         commits = []
         finish = seobject.semanageRecords.finish
 
         def finish_and_count(records):
             finish(records)
             commits.append(1)
+            if between and len(commits) == 1:
+                between()
 
         args = types.SimpleNamespace(noreload=True)
         stderr = io.StringIO()
@@ -321,6 +324,77 @@ class ImportDeletionsTests(unittest.TestCase):
         seen = self.do_import(deleteall + "".join(line + "\n" for line in exported), self.logins)
         self.assertEqual(seen, [{}, {"www-data": "test_u"}])
         self.assertEqual(sorted(command.customizations(args)), sorted(exported))
+
+    def fcontexts(self):
+        # The types of the local file context rules
+        return {spec[0]: context[2] for spec, context in seobject.fcontextRecords().get_all(True).items()}
+
+    def test_restores_only_what_it_deleted(self):
+        # Somebody else changes records between the deletions of an import
+        # and its failure. What the import puts back is what it has
+        # deleted, and not a record that has been set again since.
+        self.do_import("fcontext -a -f a -t test_t -r 's0' /prior\n"
+                       "fcontext -a -f a -t test_t -r 's0' /unrelated\n"
+                       "fcontext -a -f a -t test_t -r 's0' /again\n"
+                       "port -a -t test_t -r 's0' -p tcp 8088\n"
+                       "port -a -t test_t -r 's0' -p tcp 8089\n", self.specs)
+
+        def others():
+            with mock.patch.object(sys, "stdout", io.StringIO()):
+                seobject.fcontextRecords().modify("/unrelated", "test_data_t", "a", "", "")
+                seobject.fcontextRecords().add("/again", "test_data_t", "a", "s0", "system_u")
+                seobject.portRecords().modify("8088", "tcp", "", "test_data_t")
+                seobject.portRecords().add("8089", "tcp", "s0", "test_data_t")
+
+        commits, code, stderr = self.fail_import(
+            "fcontext -d -f a /prior\nfcontext -d -f a /again\nport -d -p tcp 8089\n"
+            "fcontext -a -t nosuch_t /bad\n", others)
+        self.assertEqual(code, 1)
+        self.assertIn("nosuch_t", stderr)
+        # /prior is back, the changed records are as they were changed
+        self.assertEqual(self.fcontexts(), {"/prior": "test_t", "/unrelated": "test_data_t",
+                                            "/again": "test_data_t"})
+        ports = {str(port[0]): context[0] for port, context in seobject.portRecords().get_all(True).items()}
+        self.assertEqual(ports, {"8088": "test_data_t", "8089": "test_data_t"})
+        # and the import says which of its deletions it has not undone
+        told = stderr[stderr.index("have been set again since"):]
+        self.assertIn("'/again'", told)
+        self.assertIn("-p tcp 8089", told)
+        self.assertNotIn("/unrelated", told)
+        self.assertNotIn("8088", told)
+        self.assertNotIn("could not be restored", stderr)
+
+    def test_interrupt_as_the_deletions_are_committed(self):
+        # An interrupt that arrives while libsemanage commits the
+        # deletions is raised when the call returns: the commit is made
+        # and the import has not gone on to anything after it. What it
+        # has deleted is put back, in its place.
+        exported = self.customize()
+        args = types.SimpleNamespace(noreload=True)
+        specs = self.specs()
+        commits = []
+        finish = seobject.semanageRecords.finish
+
+        def finish_and_interrupt(records):
+            finish(records)
+            commits.append(1)
+            if len(commits) == 1:
+                raise KeyboardInterrupt
+
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO("fcontext -D\nlogin -D\n" + SRV_DATA)), \
+                mock.patch.object(sys, "stderr", stderr), \
+                mock.patch.object(sys, "stdout", io.StringIO()), \
+                mock.patch.object(seobject.semanageRecords, "finish", finish_and_interrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            command.handleImport(args)
+        # the deletions, and what puts them back
+        self.assertEqual(len(commits), 2)
+        self.assertIn("restoring the local customizations", stderr.getvalue())
+        self.assertNotIn("could not be restored", stderr.getvalue())
+        self.assertEqual(command.customizations(args), exported)
+        self.assertEqual(self.specs(), specs)
+        self.assertEqual(self.logins(), {"www-data": "test_u"})
 
     def test_failed_load_restores(self):
         # The policy with what the import adds is refused when it is
