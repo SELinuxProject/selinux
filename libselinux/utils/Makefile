@@ -45,15 +45,19 @@ endif
 
 override CFLAGS += -I../include -D_GNU_SOURCE $(DISABLE_FLAGS) $(PCRE_CFLAGS)
 override LDFLAGS += -L../src
-override LDLIBS += -lselinux $(FTS_LDLIBS)
+override LDLIBS += $(LIBSELINUX_LDLIBS) $(FTS_LDLIBS)
+
+# sefcontext_compile uses functions that libselinux.so does not export, so it
+# is linked with libselinux.a, and with that alone: a program linked with both
+# has two copies of the library, which share selinux_mnt and little else.
+LIBSELINUX_LDLIBS = -lselinux
+sefcontext_compile: LIBSELINUX_LDLIBS = ../src/libselinux.a -lsepol
 
 ifeq ($(ANDROID_HOST),y)
 TARGETS=sefcontext_compile
 else
 TARGETS=$(patsubst %.c,%,$(sort $(wildcard *.c)))
 endif
-
-sefcontext_compile: LDLIBS += ../src/libselinux.a -lsepol
 
 PCRE_USERS = matchpathcon sefcontext_compile selabel_compare \
 	selabel_digest selabel_get_digests_all_partial_matches \
