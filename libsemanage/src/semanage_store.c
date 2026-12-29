@@ -3292,7 +3292,7 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 	struct stat buf;
 	struct selabel_handle *sehandle;
 	struct semanage_prev prev;
-	bool undo = false;
+	bool undo = false, installed, no_policy;
 	bool final_exists[SEMANAGE_FINAL_PATH_NUM] = { false };
 
 	/* look at the final files before anything is changed: an error
@@ -3364,6 +3364,10 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 				&prev) < 0) {
 		return -1;
 	}
+	/* Whether there is no policy to load again once the one of this
+	 * commit is loaded.  It is noted here: the record is read again
+	 * when the commit fails, and that need not work. */
+	no_policy = prev.file[SEMANAGE_KERNEL] != PREV_KEPT && !prev.num_higher;
 	if (semanage_get_active_lock(sh) < 0) {
 		(void)semanage_forget_final(sh);
 		return -1;
@@ -3409,8 +3413,8 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 	/* The commit is made when the record of the kept files is removed,
 	 * and not before: until then the store of before and its files are
 	 * to be put back, here or by the next transaction. */
-	if (semanage_install_final_tmp(sh, final_exists, &prev) != 0 ||
-	    semanage_prev_discard(sh) != 0) {
+	installed = semanage_install_final_tmp(sh, final_exists, &prev) == 0;
+	if (!installed || semanage_prev_discard(sh) != 0) {
 		int errsv = errno;
 		if (semanage_rename(sh, active, sandbox) < 0)
 			ERR(sh, "Error while renaming %s back to %s.", active,
@@ -3424,6 +3428,16 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 		if (undo)
 			ERR(sh,
 			    "Could not put back the store and load all the files that were installed in %s before.  The next transaction tries again.",
+			    semanage_final_path(SEMANAGE_FINAL_SELINUX,
+						SEMANAGE_FINAL_TOPLEVEL));
+		/* The policy of the commit was loaded and there is none to
+		 * load in its place, now or in the next transaction: the
+		 * one that is running is not the one that is installed, if
+		 * one is.  That is so whether or not the files could be
+		 * put back. */
+		if (installed && sh->do_reload && no_policy)
+			ERR(sh,
+			    "The policy of the commit that failed may still be loaded: there was no policy in %s before it to load again.",
 			    semanage_final_path(SEMANAGE_FINAL_SELINUX,
 						SEMANAGE_FINAL_TOPLEVEL));
 		errno = errsv;

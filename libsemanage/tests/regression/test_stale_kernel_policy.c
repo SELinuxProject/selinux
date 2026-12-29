@@ -26,6 +26,7 @@
 #include <errno.h>
 #include <ftw.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -111,11 +112,23 @@ static char base[] =
 
 static char extra[] = "(allow kernel_t self (file (write)))\n";
 
-static void mute(void *arg, semanage_handle_t *sh, const char *fmt, ...)
+#define MESSAGES "messages"
+
+/* The messages are not shown, but kept for the test to look at. */
+__attribute__((format(printf, 3, 4))) static void
+mute(void *arg, semanage_handle_t *sh, const char *fmt, ...)
 {
+	FILE *fp = fopen(MESSAGES, "ae");
+	va_list ap;
+
 	(void)arg;
 	(void)sh;
-	(void)fmt;
+	assert(fp);
+	va_start(ap, fmt);
+	vfprintf(fp, fmt, ap);
+	va_end(ap);
+	fputc('\n', fp);
+	assert(fclose(fp) == 0);
 }
 
 static int remove_entry(const char *path, const struct stat *sb, int type,
@@ -230,6 +243,8 @@ static int fail_scan; /* an error at this call of readdir(), once */
 static bool fail_header; /* a policy to install that cannot be read, once */
 static int fail_keep; /* the policy of this version cannot be kept */
 static int fail_unlink; /* nor can this one be removed once it is kept */
+static int fail_record; /* an error at this removal of the record, once */
+static bool fail_record_on; /* and at each one after it */
 static int fail_link; /* nor can this one be put back */
 
 static bool is_policy_dir(int fd)
@@ -292,11 +307,34 @@ static int test_linkat(int olddirfd, const char *oldpath, int newdirfd,
 
 static int test_unlink(const char *path)
 {
+	size_t len = strlen(path);
+
 	if (names_policy(path, fail_unlink, "")) {
 		errno = EPERM;
 		return -1;
 	}
+	if (fail_record && len >= sizeof(RECORD) &&
+	    !strcmp(path + len - (sizeof(RECORD) - 1), RECORD)) {
+		if (fail_record == 1) {
+			if (!fail_record_on)
+				fail_record = 0;
+			errno = EPERM;
+			return -1;
+		}
+		fail_record--;
+	}
 	return unlink(path);
+}
+
+/* Whether a message with this text was written. */
+static bool has_message(const char *text)
+{
+	size_t len = 0;
+	char *data = read_file(MESSAGES, &len);
+	bool found = data && memmem(data, len, text, strlen(text));
+
+	free(data);
+	return found;
 }
 
 /* How often load_policy was run. */
@@ -476,8 +514,44 @@ int main(void)
 	assert(mkdir("var/lib/selinux", 0700) == 0);
 	write_file("load.sh", loader);
 
+	/*
+	 * The first policy of a store is loaded, and then the commit cannot
+	 * be completed: the record of the files of before, which it looks
+	 * for when it begins, cannot be removed when it is through.  Nothing
+	 * of it stays installed, and there is no policy of before to load in
+	 * its place: the commit says that the policy which is running may
+	 * not be the installed one.
+	 */
+	fail_record = 2;
+	assert(!run(root, 0, -1, BASE));
+	fail_record = 0;
+	assert(runs() == 1);
+	assert(!exists(policy_vers(max)));
+	assert(!exists(SAVED));
+	assert(has_message("may still be loaded"));
+	assert(!has_message("The next transaction tries again."));
+
+	/*
+	 * The same when the record cannot be removed at all.  The commit
+	 * cannot say then that nothing of it stays installed, which the next
+	 * transaction looks at, but it still says what it knows of the
+	 * policy that is running.
+	 */
+	assert(unlink(MESSAGES) == 0);
+	fail_record = 2;
+	fail_record_on = true;
+	assert(!run(root, 0, -1, BASE));
+	fail_record = 0;
+	fail_record_on = false;
+	assert(runs() == 2);
+	assert(!exists(policy_vers(max)));
+	assert(exists(RECORD));
+	assert(has_message("The next transaction tries again."));
+	assert(has_message("may still be loaded"));
+
 	/* The default policy-version installs the highest version. */
 	assert(run(root, 0, -1, BASE));
+	assert(!exists(SAVED));
 	assert(image_vers(policy_vers(max)) == (unsigned int)max);
 	assert(same_file(LOADED, policy_vers(max)));
 
