@@ -36,6 +36,11 @@
  * by a record that it cannot read.  The same holds for the store of before
  * the commit, where that could not be made the active one again.
  *
+ * While the store of a commit that failed is the active one, a connection
+ * can read it.  The store that is put back gets a commit number that is
+ * higher than the one of the commit, so that no later commit has the number
+ * under which such a connection has the records that were not committed.
+ *
  * With a read-only store, the first commit to the writable one continues
  * from the commit number of the read-only store, which the writable store
  * of before does not have: it is found again all the same.
@@ -129,6 +134,8 @@ enum failure {
 	UNREADABLE, /* as BLOCKED, then the record cannot be read */
 	STORE_STAYS, /* load_policy fails, the store cannot be moved back */
 	NO_STORE, /* load_policy fails, the store of before is not there */
+	READER, /* as STORE_STAYS, and a connection reads that store */
+	FIRST_READER, /* as READER, for the first commit of the store */
 	VENDOR, /* as BLOCKED, for the first commit after a read-only store */
 	VENDOR_STORE, /* as STORE_STAYS, for that commit */
 	SUBS_ONLY, /* the path substitutions without another change */
@@ -143,6 +150,8 @@ static const char *const names[] = {
 	"the record of the files of before cannot be read",
 	"load_policy fails and the store of the commit stays",
 	"load_policy fails and the store of before is not put back",
+	"the store of the commit stays and is read",
+	"the store of the first commit stays and is read",
 	"the files are not put back after the first commit to a writable store",
 	"the store of the first commit to a writable store stays",
 	"only the path substitutions are set",
@@ -403,14 +412,47 @@ static void install(semanage_handle_t *sh, const char *name, const char *cil)
 				       "cil") >= 0);
 }
 
+static void add_fcontext(semanage_handle_t *sh, const char *expr)
+{
+	semanage_fcontext_key_t *fkey;
+	semanage_fcontext_t *fcontext;
+	semanage_context_t *con;
+
+	assert(semanage_fcontext_key_create(sh, expr, SEMANAGE_FCONTEXT_ALL,
+					    &fkey) >= 0);
+	assert(semanage_fcontext_create(sh, &fcontext) >= 0);
+	assert(semanage_fcontext_set_expr(sh, fcontext, expr) >= 0);
+	semanage_fcontext_set_type(fcontext, SEMANAGE_FCONTEXT_ALL);
+	assert(semanage_context_from_string(sh, CONTEXT, &con) >= 0);
+	assert(semanage_fcontext_set_con(sh, fcontext, con) >= 0);
+	assert(semanage_fcontext_modify_local(sh, fkey, fcontext) >= 0);
+	semanage_context_free(con);
+	semanage_fcontext_free(fcontext);
+	semanage_fcontext_key_free(fkey);
+}
+
+/* Whether a connection finds a local file context. */
+static bool has_fcontext(semanage_handle_t *sh, const char *expr)
+{
+	semanage_fcontext_t **list = NULL;
+	unsigned int i, count = 0;
+	bool found = false;
+
+	assert(semanage_fcontext_list_local(sh, &list, &count) >= 0);
+	for (i = 0; i < count; i++) {
+		if (!strcmp(semanage_fcontext_get_expr(list[i]), expr))
+			found = true;
+		semanage_fcontext_free(list[i]);
+	}
+	free(list);
+	return found;
+}
+
 /* A login and a file context: seusers and a new file_contexts.local. */
 static void add_records(semanage_handle_t *sh)
 {
 	semanage_seuser_key_t *skey;
 	semanage_seuser_t *seuser;
-	semanage_fcontext_key_t *fkey;
-	semanage_fcontext_t *fcontext;
-	semanage_context_t *con;
 
 	assert(semanage_seuser_key_create(sh, "rejected", &skey) >= 0);
 	assert(semanage_seuser_create(sh, &seuser) >= 0);
@@ -421,17 +463,7 @@ static void add_records(semanage_handle_t *sh)
 	semanage_seuser_free(seuser);
 	semanage_seuser_key_free(skey);
 
-	assert(semanage_fcontext_key_create(sh, "/local", SEMANAGE_FCONTEXT_ALL,
-					    &fkey) >= 0);
-	assert(semanage_fcontext_create(sh, &fcontext) >= 0);
-	assert(semanage_fcontext_set_expr(sh, fcontext, "/local") >= 0);
-	semanage_fcontext_set_type(fcontext, SEMANAGE_FCONTEXT_ALL);
-	assert(semanage_context_from_string(sh, CONTEXT, &con) >= 0);
-	assert(semanage_fcontext_set_con(sh, fcontext, con) >= 0);
-	assert(semanage_fcontext_modify_local(sh, fkey, fcontext) >= 0);
-	semanage_context_free(con);
-	semanage_fcontext_free(fcontext);
-	semanage_fcontext_key_free(fkey);
+	add_fcontext(sh, "/local");
 }
 
 /* The number of modules in the store. */
@@ -876,6 +908,10 @@ static void test_store(enum failure how)
 	/* The next transaction puts the store and the files back before it
 	 * does anything else. */
 	assert(rename(STORES "/away", STORES "/previous") == 0);
+	/* One that was stopped when it had given the store of before its
+	 * new number is done again from there. */
+	if (how == STORE_STAYS)
+		write_file(STORES "/previous/commit_num", "3");
 	sh = begin();
 	check_installed();
 	check_loaded();
@@ -886,10 +922,154 @@ static void test_store(enum failure how)
 	check(commit(sh) >= 0, "the next commit: ", "fails");
 	check(count_modules() == 2,
 	      "the next commit: ", "is not made on the store of before");
-	check(serial() == 2, "the next commit: ", "has another number");
+	/* The number of the commit that failed is not used again where its
+	 * store could be read. */
+	check(serial() == (how == STORE_STAYS ? 4 : 2),
+	      "the next commit: ", "has another number");
 	check(access(FC_LOCAL, F_OK) != 0 && errno == ENOENT,
 	      "left from the commit that failed: ", FC_LOCAL);
 	check_loaded();
+}
+
+/* The store of the commit that failed is the active one until the next
+ * transaction begins, and connections read it. */
+static void test_reader(void)
+{
+	semanage_handle_t *sh, *reader, *writer;
+
+	sh = begin();
+	install(sh, "base", base);
+	add_fcontext(sh, "/prior");
+	assert(commit(sh) >= 0);
+	assert(serial() == 1);
+
+	write_file("load.sh.refuse", "\n");
+	write_file(HOOK, "mkdir -p " STORES "/tmp/taken\n");
+	rejected_commit();
+	assert(unlink(HOOK) == 0);
+	assert(unlink("load.sh.refuse") == 0);
+	assert(serial() == 2);
+
+	/* What they find there is the store of that commit. */
+	reader = connect_store();
+	writer = connect_store();
+	assert(has_fcontext(reader, "/local"));
+	assert(has_fcontext(writer, "/local"));
+
+	/* The next transaction is made on the store of before. */
+	sh = begin();
+	add_fcontext(sh, "/good");
+	check(commit(sh) >= 0, "the next commit: ", "fails");
+	check(serial() == 4, "the next commit: ", "has another number");
+
+	/* A connection that has read the other store finds its records. */
+	check(has_fcontext(reader, "/good") && has_fcontext(reader, "/prior"),
+	      "a connection that has read the commit that failed: ",
+	      "does not find the records of the next commit");
+	check(!has_fcontext(reader, "/local"),
+	      "a connection that has read the commit that failed: ",
+	      "still finds its records");
+	assert(semanage_disconnect(reader) >= 0);
+	semanage_handle_destroy(reader);
+
+	/* Nor does a transaction of such a connection write what it has
+	 * read then, in the place of what was committed since. */
+	assert(semanage_begin_transaction(writer) >= 0);
+	add_fcontext(writer, "/mine");
+	check(commit(writer) >= 0, "the commit of that connection: ", "fails");
+	reader = connect_store();
+	check(has_fcontext(reader, "/prior") && has_fcontext(reader, "/mine"),
+	      "the commit of that connection: ", "loses its records");
+	check(has_fcontext(reader, "/good"), "the commit of that connection: ",
+	      "loses the records of the commit before it");
+	check(!has_fcontext(reader, "/local"),
+	      "the commit of that connection: ",
+	      "writes the records of the commit that failed");
+	assert(semanage_disconnect(reader) >= 0);
+	semanage_handle_destroy(reader);
+}
+
+/* Fail the next move of the store of before to its place, once. */
+static bool fail_back;
+
+int __real_rename(const char *from, const char *to);
+int __wrap_rename(const char *from, const char *to);
+int __wrap_rename(const char *from, const char *to)
+{
+	size_t len = strlen(from), suffix = strlen("/previous");
+
+	if (fail_back && len > suffix &&
+	    !strcmp(from + len - suffix, "/previous")) {
+		fail_back = false;
+		errno = EIO;
+		return -1;
+	}
+	return __real_rename(from, to);
+}
+
+/* The first commit of a store is the one that fails and stays, and the store
+ * of before it has no commit number.  The transaction that puts it back is
+ * stopped when it has given that store its new number and has moved the
+ * store of the commit away. */
+static void test_first_reader(void)
+{
+	semanage_handle_t *sh, *reader, *writer;
+
+	write_file("load.sh.refuse", "\n");
+	write_file(HOOK, "mkdir -p " STORES "/tmp/taken\n");
+	sh = begin();
+	install(sh, "base", base);
+	add_fcontext(sh, "/local");
+	assert(commit(sh) < 0);
+	assert(unlink(HOOK) == 0);
+	assert(unlink("load.sh.refuse") == 0);
+	assert(serial() == 1);
+
+	reader = connect_store();
+	writer = connect_store();
+	assert(has_fcontext(reader, "/local"));
+	assert(has_fcontext(writer, "/local"));
+
+	fail_back = true;
+	check(!can_begin(),
+	      "a transaction begins: ", "the store of before is not put back");
+	assert(!fail_back);
+	check(access(STORES "/previous", F_OK) == 0,
+	      "the store of before: ", "is gone");
+
+	/* The next one takes that store, and not the empty one that is
+	 * made where there is no active store. */
+	sh = begin();
+	install(sh, "base", base);
+	add_fcontext(sh, "/good");
+	check(commit(sh) >= 0, "the next commit: ", "fails");
+	check(serial() == 3,
+	      "the next commit: ", "has the number of the one that failed");
+	check(access(STORES "/previous", F_OK) != 0 && errno == ENOENT,
+	      "the store of before: ", "is left where it was moved");
+
+	check(has_fcontext(reader, "/good"),
+	      "a connection that has read the commit that failed: ",
+	      "does not find the records of the next commit");
+	check(!has_fcontext(reader, "/local"),
+	      "a connection that has read the commit that failed: ",
+	      "still finds its records");
+	assert(semanage_disconnect(reader) >= 0);
+	semanage_handle_destroy(reader);
+
+	assert(semanage_begin_transaction(writer) >= 0);
+	add_fcontext(writer, "/mine");
+	check(commit(writer) >= 0, "the commit of that connection: ", "fails");
+	reader = connect_store();
+	check(has_fcontext(reader, "/mine"),
+	      "the commit of that connection: ", "loses its records");
+	check(has_fcontext(reader, "/good"), "the commit of that connection: ",
+	      "loses the records of the commit before it");
+	check(!has_fcontext(reader, "/local"),
+	      "the commit of that connection: ",
+	      "writes the records of the commit that failed");
+	assert(semanage_disconnect(reader) >= 0);
+	semanage_handle_destroy(reader);
 }
 
 /* The vendor: one commit to the store that becomes the read-only one.  The
@@ -966,8 +1146,8 @@ static void test_vendor(enum failure how)
 	install(sh, "other", "(type other_t)");
 	check(commit(sh) >= 0, "the next commit: ", "fails");
 	check(count_modules() == 2, "the next commit: ", "stores no module");
-	check(serial() > 1,
-	      "the next commit: ", "has a number of the read-only store");
+	check(serial() == (how == VENDOR_STORE ? 4 : 2),
+	      "the next commit: ", "has another number");
 	check(access(FC_LOCAL, F_OK) != 0 && errno == ENOENT,
 	      "left from the commit that failed: ", FC_LOCAL);
 	check_loaded();
@@ -1017,6 +1197,10 @@ int main(void)
 				test_subs();
 			else if (i >= VENDOR)
 				test_vendor(i);
+			else if (i == READER)
+				test_reader();
+			else if (i == FIRST_READER)
+				test_first_reader();
 			else if (i >= STORE_STAYS)
 				test_store(i);
 			else if (i >= LOST)

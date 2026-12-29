@@ -3036,11 +3036,61 @@ static int semanage_store_serial(semanage_handle_t *sh,
 	return 0;
 }
 
+/* Write @serial as the commit number of a store directory, by a rename.
+ * Return 0 on success, -1 on error.
+ */
+static int semanage_store_set_serial(semanage_handle_t *sh,
+				     enum semanage_store_defs store, int serial)
+{
+	const char *name = semanage_path(store, SEMANAGE_COMMIT_NUM_FILE);
+	char tmp[PATH_MAX];
+	char buf[32];
+	int fd, n;
+
+	n = snprintf(tmp, sizeof(tmp), "%s.tmp", name);
+	if (n < 0 || (size_t)n >= sizeof(tmp)) {
+		errno = ENAMETOOLONG;
+		ERR(sh, "Could not write commit number file %s.", name);
+		return -1;
+	}
+	/* as semanage_commit_sandbox() writes it */
+	memset(buf, 0, sizeof(buf));
+	snprintf(buf, sizeof(buf), "%d", serial);
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+		  S_IRUSR | S_IWUSR);
+	if (fd < 0) {
+		ERR(sh, "Could not write commit number file %s.", name);
+		return -1;
+	}
+	if (write_full(fd, buf, sizeof(buf)) < 0 || fsync(fd) < 0) {
+		ERR(sh, "Could not write commit number file %s.", name);
+		close(fd);
+		(void)unlink(tmp);
+		return -1;
+	}
+	if (close(fd) < 0 || rename(tmp, name) < 0) {
+		ERR(sh, "Could not write commit number file %s.", name);
+		(void)unlink(tmp);
+		return -1;
+	}
+	return 0;
+}
+
 /* Make the store of before a commit that failed the active one again, if
  * the commit could not do that: the active store is then the one that was
  * not installed, or there is none but an empty one that was made since, and
- * the one of before is still where the commit has moved it.  Return 0 if the active store is the one that the
- * kept files belong to, -1 if it is not or if that cannot be told.
+ * the one of before is still where the commit has moved it.
+ *
+ * A store that was not installed has been the active one without the lock
+ * that keeps the readers out, with the number of the commit.  A connection
+ * that has read it then has its records under that number, and takes them
+ * for current as long as the active store has it.  No store gets that
+ * number again: the store of before is put back with the number after it,
+ * which it is given before it is moved, so that this can be done again
+ * from where it stopped.  The next commit counts from there.
+ *
+ * Return 0 if the active store is the one that the kept files belong to,
+ * -1 if it is not or if that cannot be told.
  */
 static int semanage_recover_store(semanage_handle_t *sh,
 				  const struct semanage_prev *prev)
@@ -3050,28 +3100,50 @@ static int semanage_recover_store(semanage_handle_t *sh,
 		semanage_path(SEMANAGE_PREVIOUS, SEMANAGE_TOPLEVEL);
 	const char *sandbox = semanage_path(SEMANAGE_TMP, SEMANAGE_TOPLEVEL);
 	struct stat sb;
-	int rc, serial = 0, previous = 0;
+	int rc, prc, serial = 0, previous = 0;
+	/* the number of a store that was put back as above */
+	int after = prev->new < INT_MAX ? prev->new + 1 : -1;
 
 	rc = semanage_store_serial(sh, SEMANAGE_ACTIVE, &serial);
 	if (rc < 0)
 		return -1;
-	if (rc == 0 && serial == prev->old)
-		return 0;
-	/* A directory without a commit number is no store that was ever
-	 * committed: semanage_create_store() makes one where none is. */
-	if (rc == 0 && serial != prev->new && (serial != 0 || prev->old == 0)) {
-		ERR(sh,
-		    "%s has commit number %d, which is neither the one of before the commit that failed nor its own.",
-		    active, serial);
-		return -1;
+	if (rc == 0 && serial != 0) {
+		if (serial == prev->old || serial == after)
+			return 0;
+		if (serial != prev->new) {
+			ERR(sh,
+			    "%s has commit number %d, which is neither the one of before the commit that failed nor its own.",
+			    active, serial);
+			return -1;
+		}
 	}
 
-	if (semanage_store_serial(sh, SEMANAGE_PREVIOUS, &previous) != 0 ||
-	    previous != prev->old) {
+	/* The active store is the one of the commit, or there is none, or it
+	 * is a directory without a commit number.  Such a directory is the
+	 * store of before a first commit, in its place, only if there is no
+	 * other: semanage_create_store() makes an empty one where none is,
+	 * and the store of before, with or without its new number, is then
+	 * still where the commit has moved it. */
+	prc = semanage_store_serial(sh, SEMANAGE_PREVIOUS, &previous);
+	if (prc < 0)
+		return -1;
+	if (prc > 0 && rc == 0 && serial == 0 && prev->old == 0)
+		return 0;
+	if (prc != 0 || (previous != prev->old && previous != after)) {
 		ERR(sh,
 		    "The store of before the commit that failed is neither %s nor %s.",
 		    active, backup);
 		return -1;
+	}
+	if (rc == 0 && serial == prev->new && previous != after) {
+		if (after < 0) {
+			errno = EOVERFLOW;
+			ERR(sh, "There is no commit number after %d.",
+			    prev->new);
+			return -1;
+		}
+		if (semanage_store_set_serial(sh, SEMANAGE_PREVIOUS, after) < 0)
+			return -1;
 	}
 	if (rc == 0) {
 		/* out of the way with the store that was not installed */
