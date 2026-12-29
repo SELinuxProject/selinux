@@ -3056,31 +3056,22 @@ static int semanage_restore_final(semanage_handle_t *sh,
 	return status;
 }
 
-/* Read the commit number of a store directory into @serial.  Return 0 on
- * success, 1 if the directory is not there, and -1 on error.
+/* Read the commit number in the file @name into @serial, 0 if it has none,
+ * as semanage_direct_get_serial() has it.  Return 0 on success, 1 if the
+ * file is not there, and -1 on error.
  */
-static int semanage_store_serial(semanage_handle_t *sh,
-				 enum semanage_store_defs store, int *serial)
+static int semanage_read_serial(semanage_handle_t *sh, const char *name,
+				int *serial)
 {
-	const char *dir = semanage_path(store, SEMANAGE_TOPLEVEL);
-	const char *name = semanage_path(store, SEMANAGE_COMMIT_NUM_FILE);
-	struct stat sb;
 	char buf[32];
 	ssize_t len;
 	int fd;
 
-	if (stat(dir, &sb) < 0) {
-		if (errno == ENOENT)
-			return 1;
-		ERR(sh, "Could not stat directory %s.", dir);
-		return -1;
-	}
 	*serial = 0;
 	fd = open(name, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) {
-		/* as semanage_direct_get_serial() has it */
 		if (errno == ENOENT)
-			return 0;
+			return 1;
 		ERR(sh, "Could not open commit number file %s.", name);
 		return -1;
 	}
@@ -3100,6 +3091,63 @@ static int semanage_store_serial(semanage_handle_t *sh,
 		return -1;
 	}
 	return 0;
+}
+
+/* Read the commit number of a store directory into @serial.  Return 0 on
+ * success, 1 if the directory is not there, and -1 on error.
+ */
+static int semanage_store_serial(semanage_handle_t *sh,
+				 enum semanage_store_defs store, int *serial)
+{
+	const char *dir = semanage_path(store, SEMANAGE_TOPLEVEL);
+	struct stat sb;
+
+	if (stat(dir, &sb) < 0) {
+		if (errno == ENOENT)
+			return 1;
+		ERR(sh, "Could not stat directory %s.", dir);
+		return -1;
+	}
+	/* a store without the file has no commit number */
+	return semanage_read_serial(
+		       sh, semanage_path(store, SEMANAGE_COMMIT_NUM_FILE),
+		       serial) < 0 ?
+		       -1 :
+		       0;
+}
+
+/* Read into @serial the commit number that the first commit to the writable
+ * store counts from, see semanage_direct_get_serial(): the one of the first
+ * read-only store that has one.  Return 0 on success, 1 if there is none,
+ * and -1 on error.
+ */
+static int semanage_ro_serial(semanage_handle_t *sh, int *serial)
+{
+	unsigned int i;
+	int rc;
+
+	for (i = 0; i < semanage_n_ro_roots; i++) {
+		const char *name =
+			semanage_ro_active_path(i, SEMANAGE_COMMIT_NUM_FILE);
+
+		if (!name)
+			continue;
+		rc = semanage_read_serial(sh, name, serial);
+		if (rc <= 0)
+			return rc;
+	}
+	return 1;
+}
+
+/* Say in @text what is known of a store directory, for a message. */
+static void semanage_describe_store(char *text, size_t size, int rc, int serial)
+{
+	if (rc > 0)
+		snprintf(text, size, "is not there");
+	else if (serial == 0)
+		snprintf(text, size, "has no commit number");
+	else
+		snprintf(text, size, "has commit number %d", serial);
 }
 
 /* Write @serial as the commit number of a store directory, by a rename.
@@ -3166,7 +3214,10 @@ static int semanage_recover_store(semanage_handle_t *sh,
 		semanage_path(SEMANAGE_PREVIOUS, SEMANAGE_TOPLEVEL);
 	const char *sandbox = semanage_path(SEMANAGE_TMP, SEMANAGE_TOPLEVEL);
 	struct stat sb;
-	int rc, prc, serial = 0, previous = 0;
+	char has[2][64];
+	int rc, prc, rorc, serial = 0, previous = 0, ro = 0;
+	/* the number that the store of before has in its directory */
+	int old = prev->old;
 	/* the number of a store that was put back as above */
 	int after = prev->new < INT_MAX ? prev->new + 1 : -1;
 
@@ -3193,12 +3244,31 @@ static int semanage_recover_store(semanage_handle_t *sh,
 	prc = semanage_store_serial(sh, SEMANAGE_PREVIOUS, &previous);
 	if (prc < 0)
 		return -1;
-	if (prc > 0 && rc == 0 && serial == 0 && prev->old == 0)
+	/* The record of 3.12.2 has the number that the commit counted from
+	 * in the place of the one of the store.  They differ for the first
+	 * commit to a writable store, which counts from the number of a
+	 * read-only store while the writable store of before has none.  The
+	 * commit that the record is of was that one if the store of before
+	 * can only be one without a number, and the record has the number
+	 * of the read-only store. */
+	if (old != 0 && old < INT_MAX && prev->new == old + 1 &&
+	    (prc > 0 ? rc == 0 && serial == 0 : previous == 0)) {
+		rorc = semanage_ro_serial(sh, &ro);
+		if (rorc < 0)
+			return -1;
+		if (rorc == 0 && ro == old)
+			old = 0;
+	}
+	if (prc > 0 && rc == 0 && serial == 0 && old == 0)
 		return 0;
-	if (prc != 0 || (previous != prev->old && previous != after)) {
+	if (prc != 0 || (previous != old && previous != after)) {
+		semanage_describe_store(has[0], sizeof(has[0]), rc, serial);
+		semanage_describe_store(has[1], sizeof(has[1]), prc, previous);
+		/* nothing has failed: what was found is not what was expected */
+		errno = 0;
 		ERR(sh,
-		    "The store of before the commit that failed is neither %s nor %s.",
-		    active, backup);
+		    "The commit that failed was to replace the store with commit number %d by the one with number %d.  %s %s and %s %s: neither is known to be the store of before.",
+		    prev->old, prev->new, active, has[0], backup, has[1]);
 		return -1;
 	}
 	if (rc == 0 && serial == prev->new && previous != after) {
@@ -3247,7 +3317,7 @@ static int semanage_recover_store(semanage_handle_t *sh,
 int semanage_recover_final(semanage_handle_t *sh)
 {
 	struct semanage_prev prev;
-	int status;
+	int status, errsv;
 
 	status = semanage_prev_read(sh, &prev);
 	if (status == 0)
@@ -3269,6 +3339,16 @@ int semanage_recover_final(semanage_handle_t *sh)
 		    semanage_final_path(SEMANAGE_FINAL_SELINUX,
 					SEMANAGE_FINAL_TOPLEVEL),
 		    SEMANAGE_FINAL_PREV);
+		/* what is left to do when that stays so */
+		errsv = errno;
+		errno = 0;
+		ERR(sh,
+		    "If the next transaction fails in the same way, this can be put right by hand: move the directory of the store to go on with to %s if it is not there, remove %s%s, and build the policy again with semodule -B.",
+		    semanage_path(SEMANAGE_ACTIVE, SEMANAGE_TOPLEVEL),
+		    semanage_final_path(SEMANAGE_FINAL_SELINUX,
+					SEMANAGE_FINAL_TOPLEVEL),
+		    SEMANAGE_FINAL_PREV);
+		errno = errsv;
 		return -1;
 	}
 	return 0;

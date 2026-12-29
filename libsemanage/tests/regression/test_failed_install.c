@@ -6,6 +6,7 @@
 #include <ftw.h>
 #include <glob.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -139,6 +140,9 @@ enum failure {
 	FIRST_READER, /* as READER, for the first commit of the store */
 	VENDOR, /* as BLOCKED, for the first commit after a read-only store */
 	VENDOR_STORE, /* as STORE_STAYS, for that commit */
+	VENDOR_OLD, /* as VENDOR, with the record that 3.12.2 has written */
+	VENDOR_STORE_OLD, /* as VENDOR_STORE, with that record */
+	VENDOR_CHANGED, /* as VENDOR_OLD, the read-only store has changed */
 	SUBS_ONLY, /* the path substitutions without another change */
 };
 
@@ -155,6 +159,9 @@ static const char *const names[] = {
 	"the store of the first commit stays and is read",
 	"the files are not put back after the first commit to a writable store",
 	"the store of the first commit to a writable store stays",
+	"the files are not put back and the record is one of 3.12.2",
+	"the store stays and the record is one of 3.12.2",
+	"the record is one of 3.12.2 for another read-only store",
 	"only the path substitutions are set",
 };
 
@@ -333,13 +340,34 @@ static void check_loaded(void)
 	free(installed);
 }
 
+/* The messages of the library while the test wants to look at them. */
+static char told[4096];
+static bool listening;
+
+__attribute__((format(printf, 3, 4))) static void
+listen(void *arg, semanage_handle_t *sh, const char *fmt, ...)
+{
+	size_t len = strlen(told);
+	va_list ap;
+
+	(void)arg;
+	(void)sh;
+	va_start(ap, fmt);
+	vsnprintf(told + len, sizeof(told) - len, fmt, ap);
+	va_end(ap);
+	len = strlen(told);
+	snprintf(told + len, sizeof(told) - len, "\n");
+}
+
 static semanage_handle_t *connect_store(void)
 {
 	semanage_handle_t *sh = semanage_handle_create();
 
 	assert(sh);
 	/* The commits that fail report it; the test says what it finds. */
-	if (!getenv("VERBOSE"))
+	if (listening)
+		semanage_msg_set_callback(sh, listen, NULL);
+	else if (!getenv("VERBOSE"))
 		semanage_msg_set_callback(sh, NULL, NULL);
 	semanage_select_store(sh, STORE, SEMANAGE_CON_DIRECT);
 	if (store_root)
@@ -1098,6 +1126,71 @@ static void commit_vendor_store(void)
 	assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+/* Make the record of a commit that failed the one that 3.12.2 has written
+ * for it: the store of before is named by the number of the read-only store,
+ * which the commit has counted from, and has none itself. */
+static void write_old_record(void)
+{
+	size_t len;
+	char *data = read_file(RECORD, &len);
+	FILE *fp;
+
+	assert(data && !strncmp(data, "commit 0 2\n", 11));
+	data[7] = '1';
+	fp = fopen(RECORD, "w");
+	assert(fp);
+	assert(fwrite(data, 1, len, fp) == len);
+	assert(fclose(fp) == 0);
+	free(data);
+}
+
+static int remove_entry(const char *name, const struct stat *sb, int flag,
+			struct FTW *ftw)
+{
+	(void)sb;
+	(void)flag;
+	(void)ftw;
+	return remove(name);
+}
+
+/* The record names a store that is not found, and the library cannot tell
+ * that it is one of 3.12.2: no transaction begins, the messages say what
+ * is there and what to do, and doing that works. */
+static void test_by_hand(void)
+{
+	semanage_handle_t *sh;
+	bool begins;
+
+	told[0] = '\0';
+	listening = true;
+	begins = can_begin();
+	listening = false;
+	check(!begins,
+	      "a transaction begins: ", "the store of before is not known");
+	check(strstr(told, "commit number 1 by the one with number 2") &&
+		      strstr(told, STORES "/active has no commit number") &&
+		      strstr(told, STORES "/previous is not there"),
+	      "the messages: ", "do not say what the stores are");
+	check(strstr(told, "by hand") && strstr(told, SAVED) &&
+		      strstr(told, STORES "/active if it is not there") &&
+		      strstr(told, "semodule -B"),
+	      "the messages: ", "do not say what to do");
+	check(access(RECORD, F_OK) == 0,
+	      "the record of the files of before: ", "removed");
+	if (failures)
+		return;
+
+	/* The active store is the one to go on with. */
+	assert(nftw(SAVED, remove_entry, 16, FTW_DEPTH | FTW_PHYS) == 0);
+	sh = begin();
+	semanage_set_rebuild(sh, 1);
+	check(commit(sh) >= 0,
+	      "the commit that builds the policy again: ", "fails");
+	check(serial() == 6, "that commit: ", "has another number");
+	check(count_modules() == 1, "the store: ", "its modules changed");
+	check_loaded();
+}
+
 /* The first commit to the writable store, where the policy is that of a
  * read-only store, has the number after the one of that store.  The
  * writable store of before the commit has none. */
@@ -1106,6 +1199,7 @@ static void test_vendor(enum failure how)
 	semanage_handle_t *sh;
 	unsigned int before;
 	char text[sizeof(conf) + sizeof(vendor_conf)];
+	bool stays = how == VENDOR_STORE || how == VENDOR_STORE_OLD;
 
 	commit_vendor_store();
 	snprintf(text, sizeof(text), "%s%s", conf, vendor_conf);
@@ -1120,20 +1214,32 @@ static void test_vendor(enum failure how)
 	 * so the files of before stay where they are kept; or the store of
 	 * the commit cannot be moved out of the way again. */
 	write_file("load.sh.refuse", "\n");
-	if (how == VENDOR_STORE)
+	if (stays)
 		write_file(HOOK, "mkdir -p " STORES "/tmp/taken\n");
 	rejected_commit();
-	if (how == VENDOR_STORE)
+	if (stays)
 		assert(unlink(HOOK) == 0);
 	assert(unlink("load.sh.refuse") == 0);
 	check(access(RECORD, F_OK) == 0,
 	      "the record of the files of before: ", "removed");
-	if (how == VENDOR_STORE)
+	if (stays)
 		check(serial() == 2, "the active store: ",
 		      "is not the one of the commit that failed");
 	else
 		check(serial() == -1 && runs() == before + 2,
 		      "the active store: ", "is not the one of before");
+	if (failures)
+		return;
+
+	/* The record of 3.12.2 is known by the number of the read-only
+	 * store, unless that store has another one by now. */
+	if (how >= VENDOR_OLD)
+		write_old_record();
+	if (how == VENDOR_CHANGED) {
+		write_file("usr/lib/selinux/" STORE "/active/commit_num", "5");
+		test_by_hand();
+		return;
+	}
 
 	/* The next transaction puts the store and the files back. */
 	check(can_begin(), "no transaction begins: ",
@@ -1149,20 +1255,11 @@ static void test_vendor(enum failure how)
 	install(sh, "other", "(type other_t)");
 	check(commit(sh) >= 0, "the next commit: ", "fails");
 	check(count_modules() == 2, "the next commit: ", "stores no module");
-	check(serial() == (how == VENDOR_STORE ? 4 : 2),
+	check(serial() == (stays ? 4 : 2),
 	      "the next commit: ", "has another number");
 	check(access(FC_LOCAL, F_OK) != 0 && errno == ENOENT,
 	      "left from the commit that failed: ", FC_LOCAL);
 	check_loaded();
-}
-
-static int remove_entry(const char *name, const struct stat *sb, int flag,
-			struct FTW *ftw)
-{
-	(void)sb;
-	(void)flag;
-	(void)ftw;
-	return remove(name);
 }
 
 int main(void)
