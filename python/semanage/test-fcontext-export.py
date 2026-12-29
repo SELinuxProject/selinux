@@ -161,8 +161,12 @@ class FcontextExportTests(unittest.TestCase):
 
         # seobject defines is_mls_enabled only once it has connected, and
         # has the audit module only where python-audit is installed.
+        # A transaction reads the path equivalences again when it begins:
+        # give it a file of the test, not the one of the running system.
+        subs = os.path.join(self.root, "file_contexts.subs")
         replaced = [(seobject, "is_mls_enabled", semanage.semanage_mls_enabled(self.sh)),
-                    (seobject.sepolicy, "get_real_type_name", lambda name: name)]
+                    (seobject.sepolicy, "get_real_type_name", lambda name: name),
+                    (seobject.selinux, "selinux_file_context_subs_path", lambda: subs)]
         if not hasattr(seobject, "audit"):
             replaced.append((seobject, "audit", types.SimpleNamespace(
                 audit_encode_nv_string=lambda name, value, length: "%s=%s" % (name, value))))
