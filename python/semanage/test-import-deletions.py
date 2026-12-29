@@ -12,8 +12,10 @@ import importlib.util
 import io
 import os
 import shutil
+import signal
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -555,6 +557,75 @@ class ImportDeletionsTests(unittest.TestCase):
         self.assertEqual(command.customizations(args), exported)
         self.assertEqual(self.specs(), specs)
         self.assertEqual(self.logins(), {"www-data": "test_u"})
+
+    def test_interrupt_as_a_commit_is_made(self):
+        # The signal arrives while libsemanage makes a commit of the
+        # import. Python would raise the interrupt as the call returns.
+        # It is raised when the import knows that the commit is made:
+        # after the first commit the deletions are put back, and after
+        # the second one nothing is, as the import is through.
+        exported = self.customize()
+        args = types.SimpleNamespace(noreload=True)
+        finish = seobject.semanageRecords.finish
+        # The handler of Python that raises the interrupt is set here:
+        # the tests can have been started with the signal ignored. The
+        # one that was there is put back afterwards.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+        def interrupted(at):
+            commits = []
+
+            def finish_and_signal(records):
+                finish(records)
+                commits.append(1)
+                if len(commits) == at:
+                    os.kill(os.getpid(), signal.SIGINT)
+                    # where a handler of Python runs
+                    time.sleep(0)
+
+            stderr = io.StringIO()
+            with mock.patch.object(sys, "stdin", io.StringIO("fcontext -D\nlogin -D\n" + SRV_DATA)), \
+                    mock.patch.object(sys, "stderr", stderr), \
+                    mock.patch.object(sys, "stdout", io.StringIO()), \
+                    mock.patch.object(seobject.semanageRecords, "finish", finish_and_signal), \
+                    self.assertRaises(KeyboardInterrupt):
+                command.handleImport(args)
+            self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+            return len(commits), stderr.getvalue()
+
+        commits, stderr = interrupted(2)
+        self.assertEqual(commits, 2)
+        self.assertNotIn("restoring the local customizations", stderr)
+        self.assertEqual(self.specs(), ["/srv/pg-data(/.*)?"])
+        self.assertEqual(self.logins(), {})
+
+        deleteall = "".join("%s -D\n" % kind for kind in command.manageditems)
+        self.do_import(deleteall + "".join(line + "\n" for line in exported), self.specs)
+        self.assertEqual(command.customizations(args), exported)
+        commits, stderr = interrupted(1)
+        self.assertEqual(commits, 2)
+        self.assertIn("restoring the local customizations", stderr)
+        self.assertEqual(command.customizations(args), exported)
+
+    def test_ignored_interrupt_stays_ignored(self):
+        # A signal that is ignored stays ignored, as for a command that
+        # a shell has started in the background: the import is not
+        # interrupted by it, and the signal is ignored afterwards.
+        self.customize()
+        finish = seobject.semanageRecords.finish
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+        def finish_and_signal(records):
+            finish(records)
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(0)
+
+        with mock.patch.object(seobject.semanageRecords, "finish", finish_and_signal):
+            seen = self.do_import("fcontext -D\nlogin -D\n" + SRV_DATA, self.specs)
+        self.assertEqual(seen, [[], ["/srv/pg-data(/.*)?"]])
+        self.assertEqual(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
 
     def test_failed_load_restores(self):
         # The policy with what the import adds is refused when it is

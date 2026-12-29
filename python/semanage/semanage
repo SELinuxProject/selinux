@@ -29,7 +29,9 @@ import io
 import os
 import re
 import seobject
+import signal
 import sys
+import threading
 import traceback
 
 PROGNAME = "selinux-python"
@@ -859,6 +861,31 @@ def mkargv(line):
     return ret
 
 
+@contextlib.contextmanager
+def interruptHeld():
+    # An interrupt that arrives while libsemanage makes a commit is raised
+    # when the call returns, before the caller could note that the commit
+    # is made. Hold it until the block is left, where that is known. That
+    # is done for the handler of Python which raises the interrupt, and
+    # for no other. The programs that the commit runs get the signal as
+    # they always do.
+    seen = []
+    old = signal.getsignal(signal.SIGINT)
+    if old is not signal.default_int_handler or threading.current_thread() is not threading.main_thread():
+        # The signal is ignored, as for a command that a shell runs in
+        # the background, or the caller has a handler of its own: no
+        # interrupt is raised for it. Or no handler can be set here.
+        yield
+        return
+    signal.signal(signal.SIGINT, lambda signum, frame: seen.append(signum))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, old)
+    if seen:
+        raise KeyboardInterrupt
+
+
 def handleImport(args):
     trans = seobject.semanageRecords(args)
 
@@ -900,14 +927,20 @@ def handleImport(args):
     # commit is made is raised when it returns, before anything here
     # could note that it was made. Whether it was is found in the store,
     # where restoreDeleted() looks for the records.
+    #
+    # Once the second commit is made there is nothing to put back. An
+    # interrupt is held while it is made, so that this is known when the
+    # interrupt is raised, and while the first one is made as well.
     kinds = [i for i in manageditems if any(mkargv(l)[0] == i for l in deleteCommands)]
     before = customizations(args, kinds)
     removed = []
+    imported = False
     try:
         importHelper(deleteCommands)
         kept = set(customizations(args, kinds))
         removed = [l for l in before if l not in kept]
-        trans.finish()
+        with interruptHeld():
+            trans.finish()
         trans.start()
         # The policy has the default values of the booleans only now
         # that the removal of their customizations is committed. A
@@ -916,9 +949,12 @@ def handleImport(args):
             seobject.booleanRecords(args).reset_deleted()
 
         importHelper(commands)
-        trans.finish()
+        with interruptHeld():
+            trans.finish()
+            imported = True
     except (SystemExit, ValueError, OSError, KeyboardInterrupt):
-        restoreDeleted(trans, args, kinds, before, removed)
+        if not imported:
+            restoreDeleted(trans, args, kinds, before, removed)
         raise
 
 
