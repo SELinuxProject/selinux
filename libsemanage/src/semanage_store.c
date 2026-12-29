@@ -3316,6 +3316,8 @@ static int semanage_recover_store(semanage_handle_t *sh,
  */
 int semanage_recover_final(semanage_handle_t *sh)
 {
+	const char *top = semanage_final_path(SEMANAGE_FINAL_SELINUX,
+					      SEMANAGE_FINAL_TOPLEVEL);
 	struct semanage_prev prev;
 	int status, errsv;
 
@@ -3334,20 +3336,26 @@ int semanage_recover_final(semanage_handle_t *sh)
 	if (status < 0) {
 		ERR(sh,
 		    "A commit has failed, and the store or the files that were installed in %s before it could not be put back.  The files are kept in %s%s.",
-		    semanage_final_path(SEMANAGE_FINAL_SELINUX,
-					SEMANAGE_FINAL_TOPLEVEL),
-		    semanage_final_path(SEMANAGE_FINAL_SELINUX,
-					SEMANAGE_FINAL_TOPLEVEL),
-		    SEMANAGE_FINAL_PREV);
-		/* what is left to do when that stays so */
+		    top, top, SEMANAGE_FINAL_PREV);
+		/* What is left to do when that stays so.  Where the store and
+		 * the files are back and only the policy of before is not
+		 * loaded, as when the kernel refuses every load, a
+		 * transaction that does not load the policy completes this,
+		 * and one that loads it never begins.
+		 *
+		 * Otherwise the installed files can still be those of the
+		 * commit that failed, and building the policy again makes
+		 * only the ones that the store has: the path substitutions
+		 * are not in it, and a file that the store of before does not
+		 * have is left as it is.  To go on with that store, its files
+		 * are put back as well. */
 		errsv = errno;
 		errno = 0;
 		ERR(sh,
-		    "If the next transaction fails in the same way, this can be put right by hand: move the directory of the store to go on with to %s if it is not there, remove %s%s, and build the policy again with semodule -B.",
-		    semanage_path(SEMANAGE_ACTIVE, SEMANAGE_TOPLEVEL),
-		    semanage_final_path(SEMANAGE_FINAL_SELINUX,
-					SEMANAGE_FINAL_TOPLEVEL),
-		    SEMANAGE_FINAL_PREV);
+		    "If the next transaction fails in the same way and the only problem is that the previous policy cannot be reloaded, run a transaction that does not reload the policy, such as semodule -n -B; the installed policy is then loaded by load_policy or at the next boot.  Otherwise this can be fixed by hand.  The store to continue with must be the directory %s: if another directory is there, move it away first, then move the store to continue with there.  If you continue with the store from before the failed commit, restore its installed files as well: %s%s%s lists them by their paths relative to %s.  Move the files on its \"kept\" and \"higher\" lines there from %s%s (if mv says that they are the same file, that file is already restored), and remove the files on its \"absent\" lines.  Then remove %s%s and rebuild the policy with semodule -B, or with semodule -n -B if the policy cannot be loaded.",
+		    semanage_path(SEMANAGE_ACTIVE, SEMANAGE_TOPLEVEL), top,
+		    SEMANAGE_FINAL_PREV, SEMANAGE_FINAL_PREV_RECORD, top, top,
+		    SEMANAGE_FINAL_PREV, top, SEMANAGE_FINAL_PREV);
 		errno = errsv;
 		return -1;
 	}

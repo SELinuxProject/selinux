@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <ftw.h>
 #include <glob.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -143,7 +144,9 @@ enum failure {
 	VENDOR_OLD, /* as VENDOR, with the record that 3.12.2 has written */
 	VENDOR_STORE_OLD, /* as VENDOR_STORE, with that record */
 	VENDOR_CHANGED, /* as VENDOR_OLD, the read-only store has changed */
+	VENDOR_STORE_CHANGED, /* as VENDOR_STORE_OLD, with that change */
 	SUBS_ONLY, /* the path substitutions without another change */
+	REFUSED, /* every load fails, also that of the policy of before */
 };
 
 static const char *const names[] = {
@@ -162,7 +165,9 @@ static const char *const names[] = {
 	"the files are not put back and the record is one of 3.12.2",
 	"the store stays and the record is one of 3.12.2",
 	"the record is one of 3.12.2 for another read-only store",
+	"the store stays and the record is for another read-only store",
 	"only the path substitutions are set",
+	"load_policy refuses every load",
 };
 
 /* A file under etc/selinux before the commit that fails. */
@@ -341,7 +346,7 @@ static void check_loaded(void)
 }
 
 /* The messages of the library while the test wants to look at them. */
-static char told[4096];
+static char told[8192];
 static bool listening;
 
 __attribute__((format(printf, 3, 4))) static void
@@ -1153,10 +1158,38 @@ static int remove_entry(const char *name, const struct stat *sb, int flag,
 	return remove(name);
 }
 
+/* What the message says to do for the installed files, to go on with the
+ * store of before the commit: the record names them. */
+static void put_back_by_hand(void)
+{
+	size_t len;
+	char *data = read_file(RECORD, &len);
+	char *line, *next = NULL;
+	char from[PATH_MAX], to[PATH_MAX];
+
+	assert(data);
+	for (line = strtok_r(data, "\n", &next); line;
+	     line = strtok_r(NULL, "\n", &next)) {
+		if (!strncmp(line, "kept ", 5) ||
+		    !strncmp(line, "higher ", 7)) {
+			line = strchr(line, ' ') + 1;
+			snprintf(from, sizeof(from), SAVED "%s", line);
+			snprintf(to, sizeof(to), INSTALLED "%s", line);
+			assert(rename(from, to) == 0);
+		} else if (!strncmp(line, "absent ", 7)) {
+			snprintf(to, sizeof(to), INSTALLED "%s", line + 7);
+			assert(unlink(to) == 0 || errno == ENOENT);
+		}
+	}
+	free(data);
+}
+
 /* The record names a store that is not found, and the library cannot tell
  * that it is one of 3.12.2: no transaction begins, the messages say what
- * is there and what to do, and doing that works. */
-static void test_by_hand(void)
+ * is there and what to do, and doing that works.  The store of before is
+ * the one to go on with.  With @stays, the store of the commit is still the
+ * active one and its files are the installed ones. */
+static void test_by_hand(bool stays)
 {
 	semanage_handle_t *sh;
 	bool begins;
@@ -1168,26 +1201,110 @@ static void test_by_hand(void)
 	check(!begins,
 	      "a transaction begins: ", "the store of before is not known");
 	check(strstr(told, "commit number 1 by the one with number 2") &&
-		      strstr(told, STORES "/active has no commit number") &&
-		      strstr(told, STORES "/previous is not there"),
+		      strstr(told,
+			     stays ? STORES "/active has commit number 2" :
+				     STORES "/active has no commit number") &&
+		      strstr(told, stays ? STORES
+					   "/previous has no commit number" :
+					   STORES "/previous is not there"),
 	      "the messages: ", "do not say what the stores are");
 	check(strstr(told, "by hand") && strstr(told, SAVED) &&
-		      strstr(told, STORES "/active if it is not there") &&
-		      strstr(told, "semodule -B"),
+		      strstr(told, STORES
+			     "/active: if another directory is there, move it away first") &&
+		      strstr(told, "semodule -B") &&
+		      strstr(told, "semodule -n -B"),
 	      "the messages: ", "do not say what to do");
+	check(strstr(told, RECORD " lists them") && strstr(told, "\"kept\"") &&
+		      strstr(told, "\"higher\"") && strstr(told, "\"absent\""),
+	      "the messages: ", "do not say how to put the files back");
 	check(access(RECORD, F_OK) == 0,
 	      "the record of the files of before: ", "removed");
 	if (failures)
 		return;
 
-	/* The active store is the one to go on with. */
+	/* The store of before is the one to go on with: its files are the
+	 * installed ones again, the files themselves, before anything is
+	 * built. */
+	if (stays) {
+		assert(rename(STORES "/active", STORES "/failed") == 0);
+		assert(rename(STORES "/previous", STORES "/active") == 0);
+	}
+	put_back_by_hand();
 	assert(nftw(SAVED, remove_entry, 16, FTW_DEPTH | FTW_PHYS) == 0);
+	check_installed();
 	sh = begin();
 	semanage_set_rebuild(sh, 1);
 	check(commit(sh) >= 0,
 	      "the commit that builds the policy again: ", "fails");
 	check(serial() == 6, "that commit: ", "has another number");
 	check(count_modules() == 1, "the store: ", "its modules changed");
+	check_subs(OLD_SUBS);
+	check(access(FC_LOCAL, F_OK) != 0 && errno == ENOENT,
+	      "left from the commit that failed: ", FC_LOCAL);
+	check_loaded();
+}
+
+/* load_policy refuses every load, as the kernel does once
+ * secure_mode_policyload is set.  The commit fails, the store and the files
+ * of before are back, and the policy of before cannot be loaded again: that
+ * is all that is left, and no transaction that loads the policy begins.
+ * The messages name the one that does, and it is made. */
+static void test_refused(void)
+{
+	semanage_handle_t *sh;
+	unsigned int before;
+	bool begins;
+
+	sh = begin();
+	install(sh, "base", base);
+	assert(semanage_fcontext_set_subs(sh, OLD_SUBS) >= 0);
+	assert(commit(sh) >= 0);
+	save_installed();
+
+	write_file("load.sh.refuse", "\n");
+	rejected_commit();
+	check(count_modules() == 1, "the store: ", "its modules changed");
+	check_installed();
+
+	told[0] = '\0';
+	listening = true;
+	begins = can_begin();
+	listening = false;
+	check(!begins,
+	      "a transaction begins: ", "the policy of before is not loaded");
+	check(strstr(told, "does not reload the policy") &&
+		      strstr(told, "semodule -n -B"),
+	      "the messages: ", "do not name a transaction without a load");
+	check_installed();
+	if (failures)
+		return;
+
+	/* That transaction: it has nothing to load when it begins, and
+	 * its commit loads nothing either. */
+	before = runs();
+	sh = connect_store();
+	semanage_set_reload(sh, 0);
+	begins = semanage_begin_transaction(sh) >= 0;
+	check(begins, "a transaction without a load: ", "does not begin");
+	if (!begins) {
+		assert(semanage_disconnect(sh) >= 0);
+		semanage_handle_destroy(sh);
+		return;
+	}
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "that transaction: ", "leaves the files of before");
+	check_installed();
+	semanage_set_rebuild(sh, 1);
+	check(commit(sh) >= 0, "the commit without a load: ", "fails");
+	check(runs() == before, "the commit without a load: ", "loads");
+	check(count_modules() == 1, "the store: ", "its modules changed");
+	check_subs(OLD_SUBS);
+
+	/* Loads work again, as after the next boot. */
+	assert(unlink("load.sh.refuse") == 0);
+	sh = begin();
+	semanage_set_rebuild(sh, 1);
+	check(commit(sh) >= 0, "the next commit: ", "fails");
 	check_loaded();
 }
 
@@ -1199,7 +1316,8 @@ static void test_vendor(enum failure how)
 	semanage_handle_t *sh;
 	unsigned int before;
 	char text[sizeof(conf) + sizeof(vendor_conf)];
-	bool stays = how == VENDOR_STORE || how == VENDOR_STORE_OLD;
+	bool stays = how == VENDOR_STORE || how == VENDOR_STORE_OLD ||
+		     how == VENDOR_STORE_CHANGED;
 
 	commit_vendor_store();
 	snprintf(text, sizeof(text), "%s%s", conf, vendor_conf);
@@ -1235,9 +1353,9 @@ static void test_vendor(enum failure how)
 	 * store, unless that store has another one by now. */
 	if (how >= VENDOR_OLD)
 		write_old_record();
-	if (how == VENDOR_CHANGED) {
+	if (how == VENDOR_CHANGED || how == VENDOR_STORE_CHANGED) {
 		write_file("usr/lib/selinux/" STORE "/active/commit_num", "5");
-		test_by_hand();
+		test_by_hand(stays);
 		return;
 	}
 
@@ -1293,7 +1411,9 @@ int main(void)
 			snprintf(path, sizeof(path), "%s/" INSTALLED, root);
 			assert(selinux_set_policy_root(path) == 0);
 
-			if (i == SUBS_ONLY)
+			if (i == REFUSED)
+				test_refused();
+			else if (i == SUBS_ONLY)
 				test_subs();
 			else if (i >= VENDOR)
 				test_vendor(i);
