@@ -112,6 +112,20 @@ class ImportDeletionsTests(unittest.TestCase):
             f.write("path = /bin/true\n")
             f.write("args = $@\n")
             f.write("[end]\n")
+            f.write("[load_policy]\n")
+            f.write("path = /bin/sh\n")
+            f.write("args = %s\n" % os.path.join(cls.root, "load.sh"))
+            f.write("[end]\n")
+        # The program that loads the policy, for the tests that have one
+        # loaded: it refuses once when the file "refuse" is there, and then
+        # also leaves a directory where libsemanage moves the store that
+        # it has to take back.
+        with open(os.path.join(cls.root, "load.sh"), "w") as f:
+            f.write("cd %s || exit 2\n" % cls.root)
+            f.write("[ -e refuse ] || exit 0\n")
+            f.write("rm refuse\n")
+            f.write("mkdir -p %s/tmp/in-the-way\n" % STORE)
+            f.write("exit 1\n")
         semanage.semanage_set_root(cls.root)
 
     @classmethod
@@ -308,6 +322,80 @@ class ImportDeletionsTests(unittest.TestCase):
         self.assertEqual(seen, [{}, {"www-data": "test_u"}])
         self.assertEqual(sorted(command.customizations(args)), sorted(exported))
 
+    def test_failed_load_restores(self):
+        # The policy with what the import adds is refused when it is
+        # loaded, and libsemanage cannot move its store out of the way:
+        # until the next transaction takes it back, the active store has
+        # the records of the import, the one that the import deleted and
+        # added again among them.
+        self.assertEqual(self.do_import(SRV, self.specs), [["/srv(/.*)?"]])
+        args = types.SimpleNamespace(noreload=True)
+        refuse = os.path.join(self.root, "refuse")
+        commits = []
+        finish = seobject.semanageRecords.finish
+
+        def finish_and_refuse(records):
+            # the second commit of the import is the one that is refused
+            if len(commits) == 1:
+                open(refuse, "w").close()
+            commits.append(1)
+            finish(records)
+
+        # libsemanage loads the policy of the store that libselinux has as
+        # the one of the system, if seobject does not turn that off
+        selinux = seobject.selinux
+        system = selinux.selinux_policy_root()
+        if system:
+            self.addCleanup(selinux.selinux_set_policy_root, system)
+        self.assertEqual(selinux.selinux_set_policy_root(
+            os.path.join(self.root, "etc", "selinux", STORE)), 0)
+        semanage.semanage_set_reload(self.sh, 1)
+        self.addCleanup(semanage.semanage_set_reload, self.sh, 0)
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO("fcontext -D\n" + SRV + OPT)), \
+                mock.patch.object(sys, "stderr", stderr), \
+                mock.patch.object(sys, "stdout", io.StringIO()), \
+                mock.patch.object(seobject, "semanage_set_reload", lambda sh, load: None), \
+                mock.patch.object(seobject.semanageRecords, "finish", finish_and_refuse), \
+                self.assertRaises((ValueError, OSError)):
+            command.handleImport(args)
+        self.assertFalse(os.path.exists(refuse))
+        self.assertFalse(seobject.semanageRecords.transaction)
+        # the deletion, the commit that was refused, and the one that puts
+        # back what the deletion removed
+        self.assertEqual(len(commits), 3)
+        self.assertIn("restoring the local customizations", stderr.getvalue())
+        self.assertNotIn("could not be restored", stderr.getvalue())
+        self.assertEqual(self.specs(), ["/srv(/.*)?"])
+
+        # and so it stays with the next transaction
+        semanage.semanage_set_reload(self.sh, 0)
+        self.assertEqual(self.do_import(OPT, self.specs), [["/srv(/.*)?", "/opt(/.*)?"]])
+
+    def test_restoring_cannot_start(self):
+        # The transaction that puts back cannot begin: the import still
+        # ends with its own failure, and says what was not done.
+        self.assertEqual(self.do_import(SRV, self.specs), [["/srv(/.*)?"]])
+        start = seobject.semanageRecords.start
+        starts = []
+
+        def start_twice(records):
+            starts.append(1)
+            if len(starts) > 2:
+                raise ValueError("Could not start semanage transaction")
+            start(records)
+
+        with mock.patch.object(seobject.semanageRecords, "start", start_twice):
+            commits, code, stderr = self.fail_import(
+                "fcontext -D\nport -a -t nosuch_t -r 's0' -p tcp 8090\n")
+        self.assertEqual((commits, code, len(starts)), (1, 1, 3))
+        self.assertIn("nosuch_t", stderr)
+        self.assertIn("Could not start semanage transaction", stderr)
+        self.assertIn("could not be restored", stderr)
+        self.assertNotIn("restoring the local customizations", stderr)
+        self.assertFalse(seobject.semanageRecords.transaction)
+        self.assertEqual(self.specs(), [])
+
     def test_failed_deletion_changes_nothing(self):
         exported = self.customize()
         args = types.SimpleNamespace(noreload=True)
@@ -319,6 +407,11 @@ class ImportDeletionsTests(unittest.TestCase):
         self.assertEqual((commits, code), (0, 1))
         self.assertNotIn("restoring the local customizations", stderr)
         self.assertEqual(sorted(command.customizations(args)), sorted(exported))
+        # The transaction in which that was found is ended: the next
+        # import has its own.
+        self.assertFalse(seobject.semanageRecords.transaction)
+        specs = self.specs()
+        self.assertEqual(self.do_import(SRV_DATA, self.specs), [specs + ["/srv/pg-data(/.*)?"]])
 
     def test_line_that_cannot_be_parsed(self):
         exported = self.customize()

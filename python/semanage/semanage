@@ -917,17 +917,41 @@ def restoreDeleted(trans, args, kinds, before):
     if seobject.semanageRecords.transaction:
         trans.abort()
     seobject.booleanRecords.reset_pending = []
-    left = set(customizations(args, kinds))
-    lines = [l for l in before if l not in left]
-    if not lines:
-        return
-    sys.stderr.write(_("The import failed: restoring the local customizations that it has deleted\n"))
+    lines = before
+    announced = False
 
     # A line can need what another one adds, so the lines that fail are
-    # tried again as long as others succeed.
-    while lines:
+    # tried again, in a transaction of their own, as long as others
+    # succeed.
+    while True:
+        # What is missing is looked up in the transaction that adds it. A
+        # commit that failed and could not be undone has left its records
+        # in the active store, and the next transaction takes them back
+        # when it begins: only then is the store the one to compare with,
+        # and nobody else changes it before the lines are added.
+        try:
+            trans.start()
+            try:
+                left = set(customizations(args, kinds))
+            except BaseException:
+                trans.abort()
+                raise
+        except (ValueError, OSError) as e:
+            # The failure of the import is the one to end with
+            sys.stderr.write("%s: %s\n" % (e.__class__.__name__, str(e)))
+            if announced:
+                break
+            sys.stderr.write(_("The import failed: the local customizations that it has deleted could not be restored\n"))
+            return
+        lines = [l for l in lines if l not in left]
+        if not lines:
+            trans.abort()
+            return
+        if not announced:
+            sys.stderr.write(_("The import failed: restoring the local customizations that it has deleted\n"))
+            announced = True
+
         failed = []
-        trans.start()
         # The messages of the commands are those of the restoring
         with contextlib.redirect_stdout(io.StringIO()):
             for l in lines:
@@ -944,10 +968,9 @@ def restoreDeleted(trans, args, kinds, before):
             break
         lines = failed
 
-    if lines:
-        sys.stderr.write(_("These local customizations could not be restored:\n"))
-        for l in lines:
-            sys.stderr.write(l + "\n")
+    sys.stderr.write(_("These local customizations could not be restored:\n"))
+    for l in lines:
+        sys.stderr.write(l + "\n")
 
 
 def importHelper(commands):
