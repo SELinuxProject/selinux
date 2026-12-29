@@ -3448,14 +3448,16 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 	/* the kept files are of no use any more */
 	(void)semanage_forget_final(sh);
 
+	/* The commit is made: the store, the installed files and the policy
+	 * that is loaded are those of the transaction.  What is left of the
+	 * store of before does not make it fail, and the next commit
+	 * removes that before it changes anything. */
 	if (!sh->conf->save_previous) {
 		int errsv = errno;
-		if (semanage_remove_directory(backup) != 0) {
-			ERR(sh, "Could not delete previous directory %s.",
-			    backup);
-			retval = -1;
-			goto cleanup;
-		}
+		if (semanage_remove_directory(backup) != 0)
+			WARN(sh,
+			     "Could not delete previous directory %s.  The commit is made all the same.",
+			     backup);
 		errno = errsv;
 	}
 

@@ -43,6 +43,8 @@ static FILE *test_fopen(const char *path, const char *mode);
 static int test_linkat(int olddirfd, const char *oldpath, int newdirfd,
 		       const char *newpath, int flags);
 static int test_unlink(const char *path);
+static int test_rmdir(const char *path);
+#define rmdir test_rmdir
 #define readdir test_readdir
 #define fopen test_fopen
 #define linkat test_linkat
@@ -52,6 +54,7 @@ static int test_unlink(const char *path);
 #undef fopen
 #undef linkat
 #undef unlink
+#undef rmdir
 
 #define STORE "test"
 #define POLICY_DIR "etc/selinux/" STORE "/policy"
@@ -246,6 +249,7 @@ static int fail_unlink; /* nor can this one be removed once it is kept */
 static int fail_record; /* an error at this removal of the record, once */
 static bool fail_record_on; /* and at each one after it */
 static int fail_link; /* nor can this one be put back */
+static const char *fail_rmdir; /* this directory cannot be removed */
 
 static bool is_policy_dir(int fd)
 {
@@ -324,6 +328,17 @@ static int test_unlink(const char *path)
 		fail_record--;
 	}
 	return unlink(path);
+}
+
+static int test_rmdir(const char *path)
+{
+	size_t len = strlen(path), flen = fail_rmdir ? strlen(fail_rmdir) : 0;
+
+	if (flen && len >= flen && !strcmp(path + len - flen, fail_rmdir)) {
+		errno = EBUSY;
+		return -1;
+	}
+	return rmdir(path);
 }
 
 /* Whether a message with this text was written. */
@@ -744,6 +759,25 @@ int main(void)
 	assert(same_file(LOADED, policy_vers(max - 1)));
 	assert(run(root, 0, -1, BOOLEAN_ON));
 	assert(same_file(LOADED, policy_vers(max)));
+
+	/*
+	 * What a commit leaves behind when it is made cannot be removed: the
+	 * store of before, or the directory that the files were installed
+	 * from.  The commit is made all the same, and says so.
+	 */
+	assert(unlink(MESSAGES) == 0);
+	fail_rmdir = "/var/lib/selinux/" STORE "/previous";
+	assert(run(root, 0, -1, BOOLEAN_OFF));
+	assert(has_message("The commit is made all the same."));
+	assert(unlink(MESSAGES) == 0);
+	fail_rmdir = "/var/lib/selinux/final/" STORE;
+	assert(run(root, 0, -1, BOOLEAN_ON));
+	assert(has_message("The commit is made all the same."));
+	fail_rmdir = NULL;
+	assert(!exists(SAVED));
+	assert(same_file(LOADED, policy_vers(max)));
+	assert(run(root, 0, -1, BOOLEAN_OFF));
+	assert(run(root, 0, -1, BOOLEAN_ON));
 
 	/*
 	 * A process keeps the paths of its first handle, so a second handle

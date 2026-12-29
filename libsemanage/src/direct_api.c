@@ -2080,8 +2080,11 @@ cleanup:
 			sh->dbase[i].dtable->drop_cache(sh->dbase[i].dbase);
 	}
 
-	if (semanage_remove_tmps(sh) != 0)
-		retval = -1;
+	/* A commit that was made is not one that failed because of what it
+	 * has left behind: the next transaction removes that when it
+	 * begins, or does not begin. */
+	if (semanage_remove_tmps(sh) != 0 && retval >= 0)
+		WARN(sh, "The commit is made all the same.");
 
 	semanage_release_trans_lock(sh);
 	umask(mask);
