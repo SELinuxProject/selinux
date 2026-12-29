@@ -4718,12 +4718,35 @@ log_callback_mute(__attribute__((unused)) int type,
 	return 0;
 }
 
+/* Whether a path can be the name that its file has: one from the root
+ * directory with no "." and no ".." on the way.  A path of another kind is
+ * not what the file contexts are written for, wherever it leads. */
+static bool semanage_path_is_plain(const char *path)
+{
+	if (*path != '/')
+		return false;
+	while (*path) {
+		size_t len;
+
+		path += strspn(path, "/");
+		len = strcspn(path, "/");
+		if (path[0] == '.' &&
+		    (len == 1 || (len == 2 && path[1] == '.')))
+			return false;
+		path += len;
+	}
+	return true;
+}
+
 /* Make sure the file context and ownership of files in the policy
  * store does not change */
 void semanage_setfiles(semanage_handle_t *sh, const char *path)
 {
 	struct stat sb;
 	int fd;
+	bool resolve = !semanage_path_is_plain(path);
+	const unsigned int flags = SELINUX_RESTORECON_SET_SPECFILE_CTX |
+				   SELINUX_RESTORECON_IGNORE_NOENTRY;
 
 	union selinux_callback cb_orig = selinux_get_callback(SELINUX_CB_LOG);
 	union selinux_callback cb = { .func_log = log_callback_mute };
@@ -4735,10 +4758,20 @@ void semanage_setfiles(semanage_handle_t *sh, const char *path)
 	 * since this is not a critical operation. A directory on the way to
 	 * the store or to the policy can be a symbolic link, which libselinux
 	 * follows only if it is asked to. The file is then labeled as
-	 * restorecon labels it, by the path of the place where it is. */
-	selinux_restorecon(path, SELINUX_RESTORECON_SET_SPECFILE_CTX |
-					 SELINUX_RESTORECON_IGNORE_NOENTRY |
-					 SELINUX_RESTORECON_REALPATH);
+	 * restorecon labels it, by the path of the place where it is.
+	 *
+	 * To follow them libselinux resolves the directory of each path it
+	 * is given, one readlink() per directory on the way, and this is
+	 * called for every file of the store. So ask for that only where
+	 * it is needed. That is so for a path that is not plain, as the
+	 * root or the store given by the caller can make it: libselinux
+	 * looks up the path as it is spelled, finds no label for it or
+	 * the label of another place, and neither is an error. A plain
+	 * path is the place where the file is unless it has such a link,
+	 * and with one libselinux fails. */
+	if (resolve || selinux_restorecon(path, flags) < 0)
+		(void)selinux_restorecon(path,
+					 flags | SELINUX_RESTORECON_REALPATH);
 	/* restore log_logging */
 	selinux_set_callback(SELINUX_CB_LOG, cb_orig);
 	/* Make sure "path" is owned by root */

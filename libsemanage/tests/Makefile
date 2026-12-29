@@ -301,7 +301,7 @@ test-port-legacy-range: regression/test_port_legacy_range.c ../src/libsemanage.a
 
 test: test-setfiles-link
 test-setfiles-link: regression/test_setfiles_link.c ../src/libsemanage.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=selinux_restorecon -o $@ $^ $(LDLIBS)
 
 test: test-cache-serial-error
 test-cache-serial-error: regression/test_cache_serial_error.c ../src/libsemanage.a
