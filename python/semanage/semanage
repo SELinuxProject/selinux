@@ -995,7 +995,10 @@ def recordKey(parser, line):
     # The record that a line of semanage export sets
     try:
         argv = mkargv(line)
-        cmd = parser.parse_args(argv)
+        # It is a line of the store, not one of the import: what the
+        # parser has to say about it is not for the user.
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            cmd = parser.parse_args(argv)
         key = [argv[0]] + [str(getattr(cmd, name)) for name in recordNames[argv[0]]]
     except (SystemExit, ValueError, KeyError, IndexError):
         # not a line to take apart: it is only like itself
@@ -1024,11 +1027,18 @@ def fcontextOrder(parser, before, current, missing):
     # Returns the lines of the rules to remove, the lines to add in their
     # order, and the lines of the rules that have no place.
     #
+    # A rule whose line cannot be taken apart, as one with a double quote
+    # in its expression or with an expression that begins with "-", has
+    # its place like the others, but it cannot be removed and added
+    # again. Nothing is moved past it: None is returned if it is behind
+    # the place of a rule to add.
+    #
     # An import can delete every local rule of a large set, and this is
     # done under the transaction lock: each list is gone through once.
     def rules(lines):
         keys = [(recordKey(parser, l), l) for l in lines]
-        return [(k, l) for k, l in keys if k[0] == "fcontext" and k[-1] is False]
+        return [(k, l) for k, l in keys
+                if (k[0] == "fcontext" and k[-1] is False) or (len(k) == 1 and l.split()[:1] == ["fcontext"])]
 
     have = rules(current)
     old = rules(before)
@@ -1061,6 +1071,8 @@ def fcontextOrder(parser, before, current, missing):
     kept = 0
     while kept < len(have) and not ahead[kept]:
         kept += 1
+    if any(len(k) == 1 for k, l in have[kept:]):
+        return None
     add = []
     for i in range(kept, len(have)):
         add += ahead[i]
@@ -1124,7 +1136,10 @@ def restoreDeleted(trans, args, kinds, before, removed):
             # First the file context rules, with the ones that have to
             # move for them. A rule that is there is not given up for the
             # order: if it cannot be added again, nothing is moved.
-            remove, add, noplace = fcontextOrder(parser, before, current, lines) if ordered else ([], [], [])
+            order = fcontextOrder(parser, before, current, lines) if ordered else ([], [], [])
+            if order is None:
+                lost = True
+            remove, add, noplace = order or ([], [], [])
             try:
                 for l in remove:
                     cmd = parser.parse_args(mkargv(l))

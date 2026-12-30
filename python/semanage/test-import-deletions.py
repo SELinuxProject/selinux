@@ -426,6 +426,46 @@ class ImportDeletionsTests(unittest.TestCase):
         self.assertIn("'/svc/item.*'", told)
         self.assertNotIn("could not be restored", stderr)
 
+    def test_restoring_moves_nothing_past_a_rule_that_cannot_be_read(self):
+        # The line that semanage export writes for a rule whose expression
+        # begins with "-" cannot be taken apart: the expression is taken
+        # for an option. So the rule cannot be removed and added again.
+        # It is not left out when a deleted rule is put back: the rules
+        # behind it stay behind it, and nothing is said about its line.
+        records = seobject.fcontextRecords()
+        with mock.patch.object(sys, "stdout", io.StringIO()):
+            records.add("/prior", "test_t", "a", "s0", "system_u")
+            records.add("/srv/.*", "test_t", "a", "s0", "system_u")
+            records.add("-?/srv/a+", "test_data_t", "a", "s0", "system_u")
+            records.add("/later", "test_t", "a", "s0", "system_u")
+        specs = ["/prior", "/srv/.*", "-?/srv/a+", "/later"]
+        self.assertEqual(self.specs(), specs)
+        self.assertEqual(self.label("/srv/a"), "test_data_t")
+        line = [l for l in command.customizations(types.SimpleNamespace(noreload=True)) if "-?" in l]
+        self.assertEqual(len(line), 1)
+        self.assertEqual(command.recordKey(command.createCommandParser(importing=True), line[0]), (line[0],))
+
+        # The deleted rule came before it: it is added as the last rule,
+        # and the import says that it is not where it was.
+        commits, code, stderr = self.fail_import(
+            "fcontext -d -f a /prior\nfcontext -a -t nosuch_t /bad\n")
+        self.assertEqual((commits, code), (2, 1))
+        self.assertIn("cannot be put back in their places", stderr)
+        self.assertNotIn("could not be restored", stderr)
+        self.assertNotIn("unrecognized arguments", stderr)
+        self.assertEqual(self.specs(), specs[1:] + ["/prior"])
+        self.assertEqual(self.label("/srv/a"), "test_data_t")
+        self.assertEqual(self.label("/prior"), "test_t")
+
+        # The deleted rule came behind it: only what is behind that
+        # place is moved, and nothing is said.
+        commits, code, stderr = self.fail_import(
+            "fcontext -d -f a /later\nfcontext -a -t nosuch_t /bad\n")
+        self.assertEqual((commits, code), (2, 1))
+        self.assertNotIn("cannot be put back", stderr)
+        self.assertEqual(self.specs(), specs[1:] + ["/prior"])
+        self.assertEqual(self.label("/srv/a"), "test_data_t")
+
     def test_order_of_restored_file_contexts(self):
         def rule(path, setype="test_t"):
             return "fcontext -a -f a -t %s -s system_u '%s'" % (setype, path)
