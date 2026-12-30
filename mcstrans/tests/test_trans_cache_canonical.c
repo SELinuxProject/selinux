@@ -63,6 +63,33 @@ static void write_setrans(void)
 	assert(fclose(fp) == 0);
 }
 
+/*
+ * Two modifier groups share the word TK, and a blank may stand between the
+ * words of the first one: the label of s5:c21,c202,c203 is read back as
+ * s5:c203, whose own label is another one.
+ */
+static void write_shared_word_setrans(void)
+{
+	FILE *fp = fopen(trans_path, "w");
+
+	assert(fp);
+	fprintf(fp, "s0=LOW\n"
+		    "s9=HIGH\n"
+		    "Base=Levels\n"
+		    "s5:c200.c203=SECRET\n"
+		    "ModifierGroup=Release\n"
+		    "Whitespace=- ,/\n"
+		    "Join=/\n"
+		    "Prefix=REL\n"
+		    "Default=c200.c203\n"
+		    "~c200,~c201=AUS\n"
+		    "~c200,~c202=TK\n"
+		    "ModifierGroup=Codewords\n"
+		    "c21=TK\n"
+		    "c22=HCS\n");
+	assert(fclose(fp) == 0);
+}
+
 static void expect_untrans(const char *in, const char *expected,
 			   int expect_cache_hit)
 {
@@ -167,6 +194,47 @@ int main(void)
 		free(out);
 	}
 
+	/*
+	 * An end of a range that no domain can translate is displayed as the
+	 * client has written it.  When the label is read back, that end is
+	 * the text of the client and not one that trans_context() has made:
+	 * a spelling of a translated level there must not be cached either,
+	 * as the low end, as the high end or as both.
+	 */
+	expect_trans("u:r:t:s0-secret rel to aa",
+		     "u:r:t:SystemLow-secret rel to aa", 0);
+	expect_trans("u:r:t:s0-secret rel to aa",
+		     "u:r:t:SystemLow-secret rel to aa", 0);
+	expect_trans("u:r:t:secret rel to bb-s15:c0.c1023",
+		     "u:r:t:secret rel to bb-SystemHigh", 0);
+	expect_trans("u:r:t:secret rel to bb-s15:c0.c1023",
+		     "u:r:t:secret rel to bb-SystemHigh", 0);
+	expect_trans("u:r:t:secret rel to cc-secret rel to cc",
+		     "u:r:t:secret rel to cc", 0);
+	expect_trans("u:r:t:secret rel to cc-secret rel to cc",
+		     "u:r:t:secret rel to cc", 0);
+	expect_untrans("u:r:t:secret rel to aa", "u:r:t:s2:c0,c11.c20", 0);
+
+	/* Nor can such ends exhaust the cache. */
+	for (i = 0; i < EXHAUST_VARIANTS; i++) {
+		char suffix[17];
+		unsigned int x = i;
+		unsigned int j;
+		char *out = NULL;
+
+		for (j = 0; j < 16; j++) {
+			suffix[j] = (x & 1U) ? '!' : '@';
+			x >>= 1;
+		}
+		suffix[16] = '\0';
+		snprintf(buf, sizeof(buf), "u:r:t:s0-SECRET REL TO AA %s",
+			 suffix);
+		assert(trans_context(buf, &out) == 0);
+		assert(out != NULL);
+		assert(!strncmp(out, "u:r:t:SystemLow-SECRET REL TO AA ", 33));
+		free(out);
+	}
+
 	/* Subsequent canonical raw level must still enter raw_to_trans cache. */
 	expect_trans("u:r:t:s3:c0,c11.c20", "u:r:t:TOP SECRET REL TO AA", 0);
 	expect_trans("u:r:t:s3:c0,c11.c20", "u:r:t:TOP SECRET REL TO AA", 1);
@@ -176,6 +244,48 @@ int main(void)
 		       0);
 	expect_untrans("u:r:t:TOP SECRET REL TO BB", "u:r:t:s3:c0,c10,c12.c20",
 		       1);
+
+	/*
+	 * trans_context() reads back every label that it makes, and does not
+	 * display one that is read as another level.  Such a label is not
+	 * the canonical translation of the level that it is read as, but it
+	 * is no spelling of a client either: there is one for a level.  It
+	 * is cached, so that the level is displayed from the cache from then
+	 * on, alone and as an end of a range.
+	 */
+	finish_context_translations();
+	write_shared_word_setrans();
+	assert(init_translations() == 0);
+	expect_trans("u:r:t:s5:c203", "u:r:t:SECRET REL AUS/TK", 0);
+	expect_trans("u:r:t:s5:c203", "u:r:t:SECRET REL AUS/TK", 1);
+	expect_trans("u:r:t:s5:c21,c202,c203", "u:r:t:s5:c21,c202,c203", 0);
+	expect_trans("u:r:t:s5:c21,c202,c203", "u:r:t:s5:c21,c202,c203", 1);
+	expect_trans("u:r:t:s0-s5:c21,c202,c203", "u:r:t:s0-s5:c21,c202,c203",
+		     1);
+	expect_trans("u:r:t:s5:c21,c202,c203-s9", "u:r:t:s5:c21,c202,c203-s9",
+		     1);
+
+	/* The spelling of a client for the same text is still not cached. */
+	expect_untrans("u:r:t:secret rel aus tk", "u:r:t:s5:c203", 0);
+	expect_untrans("u:r:t:secret rel aus tk", "u:r:t:s5:c203", 0);
+
+	/*
+	 * The label that is read back is cached as well when it is one end
+	 * of a range whose other end is the text of the client, and that
+	 * text is not.
+	 */
+	finish_context_translations();
+	assert(init_translations() == 0);
+	expect_trans("u:r:t:s5:c21,c202,c203-secret rel aus tk",
+		     "u:r:t:s5:c21,c202,c203-secret rel aus tk", 0);
+	expect_trans("u:r:t:s5:c21,c202,c203", "u:r:t:s5:c21,c202,c203", 1);
+	expect_untrans("u:r:t:secret rel aus tk", "u:r:t:s5:c203", 0);
+	finish_context_translations();
+	assert(init_translations() == 0);
+	expect_trans("u:r:t:secret rel aus tk-s5:c21,c202,c203",
+		     "u:r:t:secret rel aus tk-s5:c21,c202,c203", 0);
+	expect_trans("u:r:t:s5:c21,c202,c203", "u:r:t:s5:c21,c202,c203", 1);
+	expect_untrans("u:r:t:secret rel aus tk", "u:r:t:s5:c203", 0);
 
 	finish_context_translations();
 	assert(unlink(trans_path) == 0);

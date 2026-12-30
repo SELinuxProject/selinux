@@ -2004,6 +2004,8 @@ static int add_cache_from_raw(domain_t *domain, char *raw, char *trans)
 /*
  * Cache a raw level computed for a translated level taken from a client
  * request. Keep noncanonical variants from consuming additional cache entries.
+ * Text that trans_context() has made itself is not such a variant, see
+ * level_in_domain().
  */
 static int add_cache_from_trans(domain_t *domain, const char *raw,
 				const char *trans)
@@ -2056,19 +2058,31 @@ static int same_level(const char *raw1, const char *raw2)
 	return same;
 }
 
+/* The ends of a range whose text trans_context() has made itself */
+#define OWN_LOW 1U
+#define OWN_HIGH 2U
+#define OWN_BOTH (OWN_LOW | OWN_HIGH)
+
+static int untrans(const char *incon, char **rcon, unsigned int own);
+
 /*
  * A label is chosen by level but read by text, and one text may stand for
  * more than one level, e.g. when two modifier groups share a word.  Tell
  * whether untrans_context() reads the translated context as another low or
  * high level than those of range.  Text that it does not read as a raw
- * level at all is not another level.
+ * level at all is not another level.  own: the ends of the range in con
+ * that were made here, see range_in_domains().
  */
-static bool reads_as_other_range(const char *con, char *range)
+static bool reads_as_other_range(const char *con, char *range, unsigned int own)
 {
 	char *rawcon = NULL, *raw = NULL, *dashp, *rawdashp;
 	bool other;
 
-	if (untrans_context(con, &rawcon) == 0 && rawcon)
+	/* An end of con that is made here, from a raw level, is no spelling
+	 * of the client: there is one such text for a level, however the
+	 * client spells the raw level.  An end that no domain could
+	 * translate is the text of the client, and is read like one. */
+	if (untrans(con, &rawcon, own) == 0 && rawcon)
 		raw = extract_range(rawcon);
 	free(rawcon);
 	/* not known: do not display the label */
@@ -2094,8 +2108,14 @@ static bool reads_as_other_range(const char *con, char *range)
  * Translate a level with one domain, by its table or else by its rules:
  * to a raw level if to_raw, else from one.  Returns -1 on an error, and 0
  * with *out NULL when the domain has no translation.
+ *
+ * own says that the text to take back is one that trans_context() has made
+ * and now reads back, not the text of a client.  It is cached as it is,
+ * also where it is read as another level than the one it was made for and
+ * so is not the translation of the level that it is read as: that label is
+ * read back whenever its level is displayed.
  */
-static int level_in_domain(domain_t *domain, char *level, bool to_raw,
+static int level_in_domain(domain_t *domain, char *level, bool to_raw, bool own,
 			   char **out)
 {
 	int rc = 0;
@@ -2112,7 +2132,9 @@ static int level_in_domain(domain_t *domain, char *level, bool to_raw,
 		 * not be cached as a single level.
 		 */
 		if (*out && !strchr(level, '-'))
-			rc = add_cache_from_trans(domain, *out, level);
+			rc = own ? add_cache(domain, *out, level,
+					     TRANS_TO_RAW) :
+				   add_cache_from_trans(domain, *out, level);
 	} else {
 		*out = compute_trans_from_raw(level, domain);
 		if (*out)
@@ -2126,13 +2148,13 @@ static int level_in_domain(domain_t *domain, char *level, bool to_raw,
 }
 
 /* Translate a level with the first domain that can. */
-static int level_in_domains(char *level, bool to_raw, char **out)
+static int level_in_domains(char *level, bool to_raw, bool own, char **out)
 {
 	domain_t *domain;
 
 	*out = NULL;
 	for (domain = domains; domain && !*out; domain = domain->next)
-		if (level_in_domain(domain, level, to_raw, out) < 0)
+		if (level_in_domain(domain, level, to_raw, own, out) < 0)
 			return -1;
 	return 0;
 }
@@ -2142,15 +2164,24 @@ static int level_in_domains(char *level, bool to_raw, char **out)
  * range as a whole, or that can translate both of its levels, does it.
  * If there is none, each level is translated by the first domain that
  * can, and a level that no domain can translate is left as it is.
+ *
+ * own: the ends of a range to take back that trans_context() has made, see
+ * level_in_domain().  made, if not NULL, is set to the ends of *out that
+ * are a translation: an end that is left as it is, is the text of the
+ * caller's range.
  */
-static int range_in_domains(char *range, bool to_raw, char **out)
+static int range_in_domains(char *range, bool to_raw, unsigned int own,
+			    char **out, unsigned int *made)
 {
 	char *dashp = strchr(range, '-');
 	char *low = NULL, *high = NULL;
+	unsigned int translated = OWN_BOTH;
 	domain_t *domain;
 	int rc = 0;
 
 	*out = NULL;
+	if (made)
+		*made = OWN_BOTH;
 	for (domain = domains; domain; domain = domain->next) {
 		*out = find_in_hashtable(range, to_raw ? domain->trans_to_raw :
 							 domain->raw_to_trans);
@@ -2158,9 +2189,11 @@ static int range_in_domains(char *range, bool to_raw, char **out)
 			return 0;
 
 		*dashp = '\0';
-		rc = level_in_domain(domain, range, to_raw, &low);
+		rc = level_in_domain(domain, range, to_raw, own & OWN_LOW,
+				     &low);
 		if (rc == 0 && low)
-			rc = level_in_domain(domain, dashp + 1, to_raw, &high);
+			rc = level_in_domain(domain, dashp + 1, to_raw,
+					     own & OWN_HIGH, &high);
 		*dashp = '-';
 		if (rc < 0 || (low && high))
 			break;
@@ -2170,13 +2203,18 @@ static int range_in_domains(char *range, bool to_raw, char **out)
 
 	if (rc == 0 && !domain) {
 		*dashp = '\0';
-		rc = level_in_domains(range, to_raw, &low);
+		rc = level_in_domains(range, to_raw, own & OWN_LOW, &low);
 		if (rc == 0)
-			rc = level_in_domains(dashp + 1, to_raw, &high);
-		if (rc == 0 && !low)
+			rc = level_in_domains(dashp + 1, to_raw, own & OWN_HIGH,
+					      &high);
+		if (rc == 0 && !low) {
 			low = strdup(range);
-		if (rc == 0 && !high)
+			translated &= ~OWN_LOW;
+		}
+		if (rc == 0 && !high) {
 			high = strdup(dashp + 1);
+			translated &= ~OWN_HIGH;
+		}
 		*dashp = '-';
 		if (rc == 0 && (!low || !high)) {
 			log_error("strdup failed %s", strerror(errno));
@@ -2186,6 +2224,10 @@ static int range_in_domains(char *range, bool to_raw, char **out)
 
 	if (rc == 0) {
 		if (strcmp(low, high) == 0) {
+			/* one text for both ends: a translation if either
+			 * end is one */
+			if (translated)
+				translated = OWN_BOTH;
 			*out = low;
 			low = NULL;
 		} else if (asprintf(out, "%s-%s", low, high) < 0) {
@@ -2194,6 +2236,8 @@ static int range_in_domains(char *range, bool to_raw, char **out)
 			rc = -1;
 		}
 	}
+	if (made)
+		*made = translated;
 	free(low);
 	free(high);
 	return rc;
@@ -2202,6 +2246,7 @@ static int range_in_domains(char *range, bool to_raw, char **out)
 int trans_context(const char *incon, char **rcon)
 {
 	char *trans = NULL;
+	unsigned int made = OWN_BOTH;
 	*rcon = NULL;
 
 #ifdef DEBUG
@@ -2218,9 +2263,9 @@ int trans_context(const char *incon, char **rcon)
 		int rc;
 
 		if (strchr(range, '-'))
-			rc = range_in_domains(range, false, &trans);
+			rc = range_in_domains(range, false, 0, &trans, &made);
 		else
-			rc = level_in_domains(range, false, &trans);
+			rc = level_in_domains(range, false, false, &trans);
 		if (rc < 0) {
 			free(range);
 			return -1;
@@ -2230,7 +2275,7 @@ int trans_context(const char *incon, char **rcon)
 	if (trans) {
 		*rcon = new_context_str(incon, trans);
 		free(trans);
-		if (*rcon && reads_as_other_range(*rcon, range)) {
+		if (*rcon && reads_as_other_range(*rcon, range, made)) {
 			free(*rcon);
 			*rcon = new_context_str(incon, range);
 		}
@@ -2257,7 +2302,9 @@ int trans_context(const char *incon, char **rcon)
 	return 0;
 }
 
-int untrans_context(const char *incon, char **rcon)
+/* Take a translated context back to a raw one.  own: the ends of its range
+ * that trans_context() has made, see level_in_domain(). */
+static int untrans(const char *incon, char **rcon, unsigned int own)
 {
 	char *raw = NULL;
 	*rcon = NULL;
@@ -2277,9 +2324,10 @@ int untrans_context(const char *incon, char **rcon)
 		int rc;
 
 		if (strchr(range, '-'))
-			rc = range_in_domains(range, true, &raw);
+			rc = range_in_domains(range, true, own, &raw, NULL);
 		else
-			rc = level_in_domains(range, true, &raw);
+			rc = level_in_domains(range, true, own == OWN_BOTH,
+					      &raw);
 		if (rc < 0) {
 			free(range);
 			return -1;
@@ -2310,6 +2358,11 @@ int untrans_context(const char *incon, char **rcon)
 		  *rcon, ms);
 #endif
 	return 0;
+}
+
+int untrans_context(const char *incon, char **rcon)
+{
+	return untrans(incon, rcon, 0);
 }
 
 void finish_context_translations(void)
