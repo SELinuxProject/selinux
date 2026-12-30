@@ -64,10 +64,24 @@ test: test-domains-range
 test-domains-range: test_domains_range.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOLA)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(PCRE_CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(S0_MODIFIERS_WRAPS)) -lselinux $(PCRE_LDLIBS) $(LDLIBS_LIBSEPOLA)
 
+# mls_level_to_string() is wrapped.  mls_level.c, which defines it, and
+# mcstrans.c, which calls it, are both parts of the test, and with link time
+# optimization the linker does not get to wrap such a call: compile the
+# parts without it.  The link keeps the given flags, as libsepol.a may hold
+# objects that need them.
 TRANS_CACHE_WRAPS = is_selinux_mls_enabled selinux_translations_path mls_level_to_string
+TRANS_CACHE_OBJS = trans-cache-test.o trans-cache-mcstrans.o trans-cache-mls_level.o
+TRANS_CACHE_COMPILE = $(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(PCRE_CFLAGS) -fno-lto -c -o $@ $<
+trans-cache-test.o: test_trans_cache_canonical.c
+	$(TRANS_CACHE_COMPILE)
+trans-cache-mcstrans.o: ../src/mcstrans.c
+	$(TRANS_CACHE_COMPILE)
+trans-cache-mls_level.o: ../src/mls_level.c
+	$(TRANS_CACHE_COMPILE)
+
 test: test-trans-cache-canonical
-test-trans-cache-canonical: test_trans_cache_canonical.c ../src/mcstrans.c ../src/mls_level.c $(LIBSEPOLA)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(PCRE_CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(TRANS_CACHE_WRAPS)) -lselinux $(PCRE_LDLIBS) $(LDLIBS_LIBSEPOLA)
+test-trans-cache-canonical: $(TRANS_CACHE_OBJS) $(LIBSEPOLA)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(TRANS_CACHE_WRAPS)) -lselinux $(PCRE_LDLIBS) $(LDLIBS_LIBSEPOLA)
 
 S0_MODIFIERS_WRAPS = is_selinux_mls_enabled selinux_translations_path
 test: test-s0-modifiers
@@ -96,4 +110,4 @@ clean:
 	rm -f test-whitespace
 	rm -f test-domains-range
 	rm -f test-stray-separators
-	rm -f test-trans-cache-canonical
+	rm -f test-trans-cache-canonical $(TRANS_CACHE_OBJS)
