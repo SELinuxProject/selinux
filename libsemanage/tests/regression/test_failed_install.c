@@ -740,6 +740,22 @@ static void rejected_commit(void)
 	assert(commit(sh) < 0);
 }
 
+/* What is told about a record that cannot be read or that is none: to keep
+ * what is there, and nothing that goes by the lines of that record. */
+static void check_no_record_told(const char *name)
+{
+	check(strstr(told, "could not be read or is not valid") &&
+		      strstr(told, "Nothing has been restored") &&
+		      strstr(told, "Keep the directory") &&
+		      strstr(told, SAVED " and all of its files"),
+	      "the messages do not say to keep the files of before: ", name);
+	check(!strstr(told, "by hand") && !strstr(told, "lists them") &&
+		      !strstr(told, "\"kept\"") &&
+		      !strstr(told, "\"absent\"") &&
+		      !strstr(told, "semodule -B"),
+	      "the messages say to go by a record that is none: ", name);
+}
+
 /* The files cannot all be put back after the commit has failed. */
 static void test_incomplete(enum failure how)
 {
@@ -831,13 +847,21 @@ static void test_incomplete(enum failure how)
 		assert(len > 4 && !strcmp(data + len - 4, "end\n"));
 		data[len - 4] = '\0';
 		write_file(RECORD, data);
+		told[0] = '\0';
+		listening = true;
 		check(!can_begin(),
 		      "a transaction begins: ", "the record has no end");
+		listening = false;
+		check_no_record_told("is not valid");
 		strcpy(data + len - 4, "end\n");
 		assert(unlink(RECORD) == 0);
 		assert(mkdir(RECORD, 0700) == 0);
+		told[0] = '\0';
+		listening = true;
 		check(!can_begin(),
 		      "a transaction begins: ", "the record cannot be read");
+		listening = false;
+		check_no_record_told("cannot be read");
 		assert(rmdir(RECORD) == 0);
 
 		/* Nor are files that cannot be looked at. */
@@ -845,8 +869,17 @@ static void test_incomplete(enum failure how)
 		free(data);
 		assert(rename(SAVED "/contexts", SAVED "/contexts.away") == 0);
 		write_file(SAVED "/contexts", "");
+		told[0] = '\0';
+		listening = true;
 		check(!can_begin(), "a transaction begins: ",
 		      "the files of before cannot be looked at");
+		listening = false;
+		/* this record is one to go by */
+		check(strstr(told, "by hand") &&
+			      strstr(told, RECORD " lists them") &&
+			      !strstr(told, "is not valid"),
+		      "the messages for files that cannot be put back: ",
+		      "do not say what to do by hand");
 		assert(unlink(SAVED "/contexts") == 0);
 		assert(rename(SAVED "/contexts.away", SAVED "/contexts") == 0);
 

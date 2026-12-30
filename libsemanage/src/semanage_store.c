@@ -3373,6 +3373,19 @@ int semanage_recover_final(semanage_handle_t *sh)
 	status = semanage_prev_read(sh, &prev);
 	if (status == 0)
 		return 0;
+	if (status < 0) {
+		/* Nothing was put back, and what is to be done by hand goes
+		 * by the lines of the record: that is not said for a record
+		 * that cannot be read or that is none. */
+		errsv = errno;
+		errno = 0;
+		ERR(sh,
+		    "The record of the files that were installed in %s before a failed commit, %s%s%s, could not be read or is not valid.  Nothing has been restored, and a transaction cannot begin.  Keep the directory %s%s and all of its files as they are: they are needed to restore the installed files.  Do not restore files from a record that is not valid.",
+		    top, top, SEMANAGE_FINAL_PREV, SEMANAGE_FINAL_PREV_RECORD,
+		    top, SEMANAGE_FINAL_PREV);
+		errno = errsv;
+		return -1;
+	}
 	if (status > 0) {
 		status = semanage_get_active_lock(sh);
 		if (status == 0) {
