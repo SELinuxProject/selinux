@@ -92,6 +92,9 @@ run_semodule -n -B ||
 	{ cat "$tmp/err" >&2; fail "semodule -n -B does not go through"; }
 [ "$(runs)" -eq "$before" ] || fail "semodule -n has load_policy run"
 [ ! -e "$record" ] || fail "semodule -n -B leaves the record of the failed commit"
+# Nothing is left for a later transaction to load: that is said.
+grep -q "The previous policy was not reloaded" "$tmp/err" ||
+	{ cat "$tmp/err" >&2; fail "semodule -n -B does not say that the previous policy was not reloaded"; }
 if run_semodule -n -l | grep -q '^refused$'; then
 	fail "the module of the failed commit is in the store"
 fi

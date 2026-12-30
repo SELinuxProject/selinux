@@ -165,7 +165,7 @@ SLASHES_WRAPS = semanage_findval semanage_findval_last sepol_context_check getpw
 test-genhomedircon-slashes: regression/test_genhomedircon_slashes.c ../src/genhomedircon.c ../src/path_subs.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/path_subs.c ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(SLASHES_WRAPS)) $(LDLIBS)
 test-failed-install: regression/test_failed_install.c ../src/libsemanage.a
-	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=rename -o $@ $^ $(LDLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=rename -Wl,--wrap=is_selinux_enabled -o $@ $^ $(LDLIBS)
 
 PARENT_WRAPS = semanage_findval semanage_findval_last sepol_context_check getpwent setpwent endpwent fopen stat semanage_fcontext_iterate asprintf
 COMMA := ,

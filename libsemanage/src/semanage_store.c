@@ -2177,7 +2177,10 @@ static int semanage_remove_higher_policies(semanage_handle_t *sh,
 /* Load the installed policy, unless the store is not the one that the
  * system uses.  Return 0 on success, -1 on error.
  */
-static int semanage_load_final(semanage_handle_t *sh)
+/* Tell whether the store of the handle is the one whose policy is the loaded
+ * one.  Return 1 if it is, 0 if it is not, and -1 on error.
+ */
+static int semanage_final_is_loaded(semanage_handle_t *sh)
 {
 	/* This stats what libselinux says the active store is (according to config)
 	 * and what we are installing to, to decide if they are the same store. If
@@ -2206,6 +2209,18 @@ static int semanage_load_final(semanage_handle_t *sh)
 		return 0;
 	}
 
+	return 1;
+}
+
+/* Load the installed policy, if the store is the one whose policy is the
+ * loaded one.  Return 0 on success, -1 on error.
+ */
+static int semanage_load_final(semanage_handle_t *sh)
+{
+	int loaded = semanage_final_is_loaded(sh);
+
+	if (loaded <= 0)
+		return loaded;
 	return semanage_reload_policy(sh) ? -1 : 0;
 }
 
@@ -3335,6 +3350,11 @@ static int semanage_recover_store(semanage_handle_t *sh,
  * semodule -n only say so after the transaction has begun.  The record
  * stays until that commit, see semanage_save_final(), so that the next
  * transaction retries the reload if this one is not committed.
+ *
+ * A handle that does not reload the policy puts the store and the files
+ * back without it, and nothing is left for the next transaction then.  Where
+ * the caller has turned the reload off, as semodule -n does, it is told that
+ * the policy of before was not loaded again.
  */
 int semanage_recover_final(semanage_handle_t *sh)
 {
@@ -3342,6 +3362,7 @@ int semanage_recover_final(semanage_handle_t *sh)
 					      SEMANAGE_FINAL_TOPLEVEL);
 	struct semanage_prev prev;
 	int status, errsv;
+	bool skipped = false;
 
 	status = semanage_prev_read(sh, &prev);
 	if (status == 0)
@@ -3355,6 +3376,28 @@ int semanage_recover_final(semanage_handle_t *sh)
 					semanage_restore_final(sh, &prev, true);
 			semanage_release_active_lock(sh);
 		}
+		/* There was a policy to load again, and it was left out only
+		 * because the caller has turned that off: a handle loads no
+		 * policy by default where SELinux is disabled, and never the
+		 * one of another store. */
+		if (status == 0 && !sh->do_reload &&
+		    (prev.file[SEMANAGE_KERNEL] == PREV_KEPT ||
+		     prev.num_higher)) {
+			errsv = errno;
+			skipped = is_selinux_enabled() > 0 &&
+				  semanage_final_is_loaded(sh) > 0;
+			errno = errsv;
+		}
+	}
+	if (skipped) {
+		/* The commit that failed may have loaded its policy before
+		 * it failed: the record does not tell. */
+		errsv = errno;
+		errno = 0;
+		WARN(sh,
+		     "An earlier commit failed.  The store and the installed files in %s have been restored to their state before that commit.  The previous policy was not reloaded, because this transaction does not reload the policy: if the failed commit had loaded its policy, that policy stays loaded until load_policy is run or the system is rebooted.",
+		     top);
+		errno = errsv;
 	}
 	if (status > 0) {
 		/* The store and the files are back and only the policy of

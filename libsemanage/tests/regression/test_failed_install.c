@@ -1025,6 +1025,16 @@ static void test_reader(void)
 	semanage_handle_destroy(reader);
 }
 
+/* Whether SELinux is enabled, as the library is told: where it is not, a
+ * handle loads no policy unless the caller says so. */
+static int enabled = 1;
+
+int __wrap_is_selinux_enabled(void);
+int __wrap_is_selinux_enabled(void)
+{
+	return enabled;
+}
+
 /* Fail the next move of the store of before to its place, once. */
 static bool fail_back;
 
@@ -1290,6 +1300,7 @@ static void test_refused(void)
 	check(strstr(told, "but the previous policy could not be reloaded") &&
 		      strstr(told, "Continuing with this transaction") &&
 		      !strstr(told, "could not be put back") &&
+		      !strstr(told, "was not reloaded") &&
 		      !strstr(told, "by hand"),
 	      "the messages: ", "do not say that only the policy is left");
 	check(strstr(told, "commit without reloading it") &&
@@ -1328,10 +1339,15 @@ static void test_refused(void)
 		return;
 
 	/* And turned off before it begins: that transaction has nothing to
-	 * load when it begins either. */
+	 * load when it begins either.  Nothing is left for the next one
+	 * then, so it is told that the policy of before was not loaded
+	 * again. */
 	rejected_commit();
 	before = runs();
+	told[0] = '\0';
+	listening = true;
 	sh = connect_store();
+	listening = false;
 	semanage_set_reload(sh, 0);
 	begins = semanage_begin_transaction(sh) >= 0;
 	check(begins, "a transaction without a load: ", "does not begin");
@@ -1342,11 +1358,40 @@ static void test_refused(void)
 	}
 	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
 	      "that transaction: ", "leaves the files of before");
+	check(strstr(told, "The previous policy was not reloaded") &&
+		      strstr(told, "load_policy") &&
+		      !strstr(told, "could not be reloaded") &&
+		      !strstr(told, "by hand"),
+	      "the messages: ",
+	      "do not say that the policy of before was not loaded");
 	semanage_set_rebuild(sh, 1);
 	check(commit(sh) >= 0, "the commit without a load: ", "fails");
 	check(runs() == before, "the commit without a load: ", "loads");
 	check(count_modules() == 1, "the store: ", "its modules changed");
 	check_subs(OLD_SUBS);
+
+	/* Where SELinux is disabled no policy is loaded that could be
+	 * another one than the installed one, and a handle loads none
+	 * unless it is told to: nothing is said then. */
+	rejected_commit();
+	before = runs();
+	enabled = 0;
+	told[0] = '\0';
+	listening = true;
+	sh = connect_store();
+	listening = false;
+	semanage_set_reload(sh, 0);
+	begins = semanage_begin_transaction(sh) >= 0;
+	enabled = 1;
+	check(begins,
+	      "a transaction where SELinux is disabled: ", "does not begin");
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "that transaction: ", "leaves the files of before");
+	check(runs() == before, "that transaction: ", "loads");
+	check(!strstr(told, "was not reloaded"),
+	      "the messages: ", "name a policy where none is loaded");
+	assert(semanage_disconnect(sh) >= 0);
+	semanage_handle_destroy(sh);
 
 	/* Loads work again, as after the next boot. */
 	assert(unlink("load.sh.refuse") == 0);
