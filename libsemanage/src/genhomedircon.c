@@ -145,6 +145,9 @@ typedef struct {
 	semanage_handle_t *h_semanage;
 	const char *dir;
 	int matched;
+	/* a home root that dir is below: a file context for a whole tree
+	 * that holds it does not count as one for dir */
+	const char *within;
 } fc_match_handle_t;
 
 typedef struct IgnoreDir {
@@ -584,6 +587,28 @@ static bool ends_in_escape(const char *expr, size_t len)
 	return n % 2;
 }
 
+/* Tell whether the first len characters of expr are known to label all of a
+ * tree that holds dir: the path of dir or of a directory above it, as it
+ * is, and then "(/.*)?".  Any other expression is not, also where it does
+ * match dir and all that is below it: "/home(/svc(/.*)?)?" matches /home
+ * and /home/svc, and no other home in /home.
+ */
+static bool labels_tree_with(const char *expr, size_t len, const char *dir)
+{
+	static const char tail[] = "(/.*)?";
+	size_t path;
+
+	if (len < sizeof(tail) || strncmp(expr + len - (sizeof(tail) - 1), tail,
+					  sizeof(tail) - 1) != 0)
+		return false;
+	path = len - (sizeof(tail) - 1);
+	/* nothing but a path up to the "(" */
+	if (strcspn(expr, ".[]()*+?{}|\\^$") != path)
+		return false;
+	return strncmp(dir, expr, path) == 0 &&
+	       (dir[path] == '\0' || dir[path] == '/');
+}
+
 /* Helper function called via semanage_fcontext_iterate() */
 static int fcontext_matches(const semanage_fcontext_t *fcontext, void *varg)
 {
@@ -684,6 +709,16 @@ static int fcontext_matches(const semanage_fcontext_t *fcontext, void *varg)
 	 */
 	rc = pcre2_match(re, (PCRE2_SPTR)handp->dir, PCRE2_ZERO_TERMINATED, 0,
 			 0, match_data, NULL);
+	/*
+	 * An entry for a tree that holds the home root labels all the homes
+	 * in that root alike, and the entries for the home root take its
+	 * place for them: it does not tell dir from the homes of users.
+	 * That it matches the home root as well does not show that: only
+	 * an entry that is known to label the whole tree is left out.
+	 */
+	if (rc != PCRE2_ERROR_NOMATCH && handp->within &&
+	    labels_tree_with(oexpr, len, handp->within))
+		rc = PCRE2_ERROR_NOMATCH;
 	if (rc != PCRE2_ERROR_NOMATCH)
 		handp->matched = 1;
 
@@ -870,7 +905,7 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 	semanage_list_t *user_homes = NULL;
 	semanage_list_t *shells = NULL;
 	semanage_list_t *r;
-	fc_match_handle_t hand;
+	fc_match_handle_t hand = { 0 };
 	char *path = NULL;
 	char *home = NULL;
 	struct passwd *pwbuf;
@@ -1797,6 +1832,29 @@ static const char *home_root_within(const semanage_list_t *roots,
 	return found;
 }
 
+/* Return the home root that the directory dir is below, the one with the
+ * longest name if there are several, or NULL if there is none. */
+static const char *home_root_above(const semanage_list_t *roots,
+				   const char *dir)
+{
+	const char *found = NULL;
+	size_t flen = 0;
+
+	for (; roots; roots = roots->next) {
+		const char *root = roots->data;
+		size_t rlen = strlen(root);
+
+		while (rlen > 1 && root[rlen - 1] == '/')
+			rlen--;
+		if (rlen > 1 && rlen > flen && !strncmp(dir, root, rlen) &&
+		    dir[rlen] == '/') {
+			found = root;
+			flen = rlen;
+		}
+	}
+	return found;
+}
+
 /* Return whether the directory dir lies in a home root, not deeper. */
 static bool in_home_root(const semanage_list_t *roots, const char *dir)
 {
@@ -2058,9 +2116,18 @@ retry:
 		 * A group can hold accounts that are no users, such as the
 		 * one of a service that has the group as its primary group.
 		 * A directory that the policy labels does not become the
-		 * home directory of a user on account of a group.
+		 * home directory of a user on account of a group.  A file
+		 * context for a tree that the home root is in, such as one
+		 * for /export where /export/home is a home root, labels no
+		 * home in that root once the home root has its entries: it
+		 * is one for the directory only if it is not one for the
+		 * home root as well.
 		 */
-		fc_match_handle_t hand = { .dir = home, .matched = 0 };
+		fc_match_handle_t hand = {
+			.dir = home,
+			.matched = 0,
+			.within = home_root_above(s->home_roots, home),
+		};
 
 		if (semanage_fcontext_iterate(s->h_semanage, fcontext_matches,
 					      &hand) == STATUS_ERR) {

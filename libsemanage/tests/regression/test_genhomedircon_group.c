@@ -16,6 +16,12 @@
  * directory that the policy labels */
 static char bob[] = "bob", carol[] = "carol", dave[] = "dave", zed[] = "zed";
 static char twice[] = "twice", www[] = "www", www_home[] = "/var/www";
+/* The homes of erin and frank are in and below the home root /export/home,
+ * which is in a tree that the policy labels; svc is the account of a
+ * service whose home in the home root /home the policy labels by itself. */
+static char erin[] = "erin", erin_home[] = "/export/home/erin";
+static char frank[] = "frank", frank_home[] = "/export/home/lab/frank";
+static char svc[] = "svc", svc_home[] = "/home/svc";
 
 static const struct passwd users[] = {
 	{ .pw_name = bob, .pw_uid = 2001, .pw_gid = 2001 },
@@ -24,12 +30,18 @@ static const struct passwd users[] = {
 	{ .pw_name = zed, .pw_uid = 2004, .pw_gid = 2502 },
 	{ .pw_name = twice, .pw_uid = 2005, .pw_gid = 2005 },
 	{ .pw_name = www, .pw_uid = 33, .pw_gid = 33, .pw_dir = www_home },
+	{ .pw_name = erin, .pw_uid = 2006, .pw_gid = 2006, .pw_dir = erin_home },
+	{ .pw_name = frank,
+	  .pw_uid = 2007,
+	  .pw_gid = 2007,
+	  .pw_dir = frank_home },
+	{ .pw_name = svc, .pw_uid = 34, .pw_gid = 34, .pw_dir = svc_home },
 };
 
 static struct {
 	const char *name;
 	gid_t gid;
-	char *members[3];
+	char *members[4];
 } groups[] = {
 	{ "interns", 2500, { bob, zed } },
 	{ "engineers", 2501, { bob, carol } },
@@ -39,6 +51,7 @@ static struct {
 	{ "doubles", 2505, { twice, twice } },
 	{ "www-data", 33, { NULL } },
 	{ "webteam", 2506, { bob, www } },
+	{ "remote", 2507, { erin, frank, svc } },
 };
 
 /* The file contexts of the policy */
@@ -53,6 +66,8 @@ static const struct {
 	{ "/var/www(/.*)?", SEMANAGE_FCONTEXT_ALL },
 	{ "/var/www/cgi-bin(/.*)?", SEMANAGE_FCONTEXT_ALL },
 	{ "/srv/([^/]*/)?www(/.*)?", SEMANAGE_FCONTEXT_ALL },
+	{ "/export(/.*)?", SEMANAGE_FCONTEXT_ALL },
+	{ "/home/svc(/.*)?", SEMANAGE_FCONTEXT_ALL },
 };
 
 static genhomedircon_settings_t s;
@@ -337,6 +352,66 @@ static void test_fcontext_matches(semanage_handle_t *sh)
 	assert(matches > 20 && matches < 200);
 }
 
+/* A file context for a tree that holds the home root of a directory does
+ * not count as one for the directory.  Only an expression that is known to
+ * label the whole tree is such a file context: the path of the home root or
+ * of a directory above it, and "(/.*)?". */
+static void test_fcontext_of_tree(semanage_handle_t *sh)
+{
+	static const struct {
+		const char *expr;
+		const char *dir;
+		const char *within;
+		int matched;
+	} cases[] = {
+		{ "/export(/.*)?", "/export/home/erin", "/export/home", 0 },
+		{ "/export/home(/.*)?", "/export/home/erin", "/export/home",
+		  0 },
+		{ "/export(/.*)?", "/export/home/lab/frank", "/export/home",
+		  0 },
+		{ "/home(/.*)?", "/home/svc", "/home", 0 },
+		/* without a home root, and for the home or a directory in
+		 * the home root */
+		{ "/export(/.*)?", "/export/home/erin", NULL, 1 },
+		{ "/export/home/erin(/.*)?", "/export/home/erin",
+		  "/export/home", 1 },
+		{ "/export/home/lab(/.*)?", "/export/home/lab/frank",
+		  "/export/home", 1 },
+		{ "/home/svc(/.*)?", "/home/svc", "/home", 1 },
+		/* matches the home root and this home, and no other home */
+		{ "/home(/svc(/.*)?)?", "/home/svc", "/home", 1 },
+		{ "/home(/svc)?", "/home/svc", "/home", 1 },
+		{ "/home|/home/svc(/.*)?", "/home/svc", "/home", 1 },
+		{ "/home(/s[^/]*)?(/.*)?", "/home/svc", "/home", 1 },
+		/* labels the tree, but is not known to: more than a path */
+		{ "/(export|srv)(/.*)?", "/export/home/erin", "/export/home",
+		  1 },
+		{ "/exp.rt(/.*)?", "/export/home/erin", "/export/home", 1 },
+		{ "/export(/home)?(/.*)?", "/export/home/erin", "/export/home",
+		  1 },
+		/* a path that is no directory above the home root */
+		{ "/export/hom(/.*)?", "/export/home/erin", "/export/home", 0 },
+		{ "/exp(/.*)?", "/export/home/erin", "/export/home", 0 },
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		fc_match_handle_t hand = { .dir = cases[i].dir,
+					   .within = cases[i].within };
+		semanage_fcontext_t *fcontext =
+			make_context(sh, cases[i].expr, SEMANAGE_FCONTEXT_ALL);
+
+		assert(fcontext_matches(fcontext, &hand) == 0);
+		if (hand.matched != cases[i].matched) {
+			fprintf(stderr, "%s on %s in %s: %d, expected %d\n",
+				cases[i].expr, cases[i].dir,
+				cases[i].within ? cases[i].within : "no root",
+				hand.matched, cases[i].matched);
+			assert(0);
+		}
+		semanage_fcontext_free(fcontext);
+	}
+}
+
 static void count_msg(void *arg, semanage_handle_t *sh, const char *fmt, ...)
 {
 	(void)arg;
@@ -556,6 +631,30 @@ int main(void)
 	assert(labeled == 0 && count_users() == 1);
 	reset();
 
+	/*
+	 * A file context for a tree that a home root is in does not keep a
+	 * member whose home is in or below that home root from its entry:
+	 * the entries for the home root take the place of that file context.
+	 * One for a directory in the home root does, as before.  Without
+	 * the home root the file context for the tree counts.
+	 */
+	assert(map_group("user_u", "%remote") == STATUS_SUCCESS);
+	assert(labeled == 3 && count_users() == 0);
+	reset();
+	assert(semanage_list_push(&s.home_roots, "/home") == 0);
+	assert(semanage_list_push(&s.home_roots, "/export/home") == 0);
+	assert(map_group("user_u", "%remote") == STATUS_SUCCESS);
+	assert(labeled == 1 && count_users() == 2);
+	assert(!strcmp(find_user(head, "erin")->home, "/export/home/erin"));
+	assert(!strcmp(find_user(head, "frank")->home,
+		       "/export/home/lab/frank"));
+	assert(!find_user(head, "svc"));
+	/* the account of a service outside of the home roots, as before */
+	assert(map_group("user_u", "%www-data") == STATUS_SUCCESS);
+	assert(labeled == 2 && count_users() == 2);
+	reset();
+	semanage_list_destroy(&s.home_roots);
+
 	/* file contexts that cannot be read are an error */
 	contexts_error = true;
 	assert(map_group("intern_u", "%interns") != STATUS_SUCCESS);
@@ -563,6 +662,7 @@ int main(void)
 	reset();
 
 	test_fcontext_matches(&sh);
+	test_fcontext_of_tree(&sh);
 
 	semanage_user_free(user);
 	sepol_handle_destroy(sh.sepolh);
