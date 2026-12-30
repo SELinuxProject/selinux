@@ -2820,6 +2820,9 @@ static int semanage_keep_final(semanage_handle_t *sh, const char *dst,
 	return 0;
 }
 
+static int semanage_restore_final(semanage_handle_t *sh,
+				  const struct semanage_prev *prev, bool load);
+
 /* Keep the installed version of every file that the commit installs, to
  * undo an install that fails: a link to the file, or a note that there is
  * none.  The kernel policies with a higher version than the one that the
@@ -2842,11 +2845,17 @@ static int semanage_save_final(semanage_handle_t *sh, const bool *exists,
 	int i, n;
 
 	/* semanage_recover_final() has put back what a commit had left when
-	 * the transaction began, or the transaction did not begin */
+	 * the transaction began, or the transaction did not begin.  If only
+	 * reloading the previous policy failed, the files have been restored
+	 * and their record is still there: this commit continues from them,
+	 * and the policy that it installs is the next one to load.  Check
+	 * the files once more, without reloading. */
 	switch (semanage_prev_read(sh, prev)) {
 	case 0:
 		break;
 	case 1:
+		if (semanage_restore_final(sh, prev, false) == 0)
+			break;
 		errno = EBUSY;
 		ERR(sh,
 		    "The files that were installed before a commit that failed are still to be put back.");
@@ -2980,7 +2989,8 @@ static int semanage_put_back_final(semanage_handle_t *sh, const char *suffix)
  * version that the commit has removed are put back as well.  The policy is
  * loaded if it is one of these files and if every file is the one of
  * before: a handle that does not load the policy puts the files back
- * without it, which is all that a commit of its own does.
+ * without it, which is all that a commit of its own does.  So does a
+ * caller that has another policy to load, without @load.
  *
  * Return 0 if the installed files are those of before the commit, the
  * policy was loaded as before, and the kept files and their record were
@@ -2992,7 +3002,7 @@ static int semanage_put_back_final(semanage_handle_t *sh, const char *suffix)
  * without it.
  */
 static int semanage_restore_final(semanage_handle_t *sh,
-				  const struct semanage_prev *prev)
+				  const struct semanage_prev *prev, bool load)
 {
 	const char *toplevel = semanage_final_path(SEMANAGE_FINAL_SELINUX,
 						   SEMANAGE_FINAL_TOPLEVEL);
@@ -3050,7 +3060,7 @@ static int semanage_restore_final(semanage_handle_t *sh,
 	/* One of the policies with a higher version is the one to load.
 	 * Every file is back when it is loaded: that it cannot be loaded is
 	 * then all that is left, and the caller says so. */
-	if (status == 0 && sh->do_reload &&
+	if (status == 0 && load && sh->do_reload &&
 	    (prev->file[SEMANAGE_KERNEL] == PREV_KEPT || prev->num_higher) &&
 	    semanage_load_final(sh) != 0)
 		return 1;
@@ -3314,10 +3324,17 @@ static int semanage_recover_store(semanage_handle_t *sh,
  * could not undo itself.  The record of the kept files says that there was
  * one, see semanage_save_final(): its store is not the active one any
  * more, and the files that it has installed go.  Return 0 if the store and
- * the installed files are those of the last commit that was made, and the
- * policy of that commit is loaded if this handle loads one.  Return -1 if
- * they are not, if that cannot be told, or if only that policy could not
- * be loaded: the transaction must not begin then.
+ * the installed files are those of the last commit that was made, and -1
+ * if they are not or if that cannot be told: the transaction must not
+ * begin then.
+ *
+ * The previous policy is reloaded as well, if this handle reloads the
+ * policy.  The transaction begins even if that reload fails, as it does
+ * when the kernel refuses every load: the policy of its own commit is the
+ * next one to load, or is not to be loaded at all, and callers such as
+ * semodule -n only say so after the transaction has begun.  The record
+ * stays until that commit, see semanage_save_final(), so that the next
+ * transaction retries the reload if this one is not committed.
  */
 int semanage_recover_final(semanage_handle_t *sh)
 {
@@ -3334,22 +3351,22 @@ int semanage_recover_final(semanage_handle_t *sh)
 		if (status == 0) {
 			status = semanage_recover_store(sh, &prev);
 			if (status == 0)
-				status = semanage_restore_final(sh, &prev);
+				status =
+					semanage_restore_final(sh, &prev, true);
 			semanage_release_active_lock(sh);
 		}
 	}
 	if (status > 0) {
 		/* The store and the files are back and only the policy of
 		 * before is not loaded, as when the kernel refuses every
-		 * load.  A transaction that does not load the policy
-		 * completes this, and one that loads it never begins. */
+		 * load. */
 		errsv = errno;
 		errno = 0;
-		ERR(sh,
-		    "An earlier commit failed.  The store and the installed files in %s have been restored to their state before that commit, but the previous policy could not be reloaded.  Run a transaction that does not reload the policy, such as semodule -n -B, to complete the recovery; the installed policy is then loaded by load_policy or at the next boot.",
-		    top);
+		WARN(sh,
+		     "An earlier commit failed.  The store and the installed files in %s have been restored to their state before that commit, but the previous policy could not be reloaded.  Continuing with this transaction.  If the policy cannot be loaded at all, commit without reloading it, for example with semodule -n; the installed policy is then loaded by load_policy or at the next boot.",
+		     top);
 		errno = errsv;
-		return -1;
+		return 0;
 	}
 	if (status < 0) {
 		ERR(sh,
@@ -3523,7 +3540,7 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 			ERR(sh, "Error while renaming %s back to %s.", backup,
 			    active);
 		else if (semanage_prev_read(sh, &prev) == 1)
-			back = semanage_restore_final(sh, &prev);
+			back = semanage_restore_final(sh, &prev, true);
 		if (back == 0)
 			undo = false;
 		else if (back > 0) {

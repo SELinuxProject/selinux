@@ -815,8 +815,8 @@ class ImportDeletionsTests(unittest.TestCase):
         # secure_mode_policyload is set. A commit fails, and the policy of
         # before cannot be loaded again either: libsemanage leaves that to
         # the next transaction, which undoes the commit when it begins. A
-        # transaction of semanage -N loads no policy for that either, and
-        # so it is the one that can still be made.
+        # transaction of semanage -N loads no policy for that either: it
+        # does not try, and it is made.
         loader = os.path.join(self.root, "load.sh")
         with open(loader) as f:
             saved = f.read()
@@ -826,8 +826,16 @@ class ImportDeletionsTests(unittest.TestCase):
                 f.write(saved)
 
         self.addCleanup(put_loader_back)
+        runs = os.path.join(self.root, "runs")
+        self.addCleanup(lambda: os.path.exists(runs) and os.unlink(runs))
         with open(loader, "w") as f:
+            f.write("echo run >> %s\n" % runs)
             f.write("exit 1\n")
+
+        def loads():
+            with open(runs) as f:
+                return len(f.readlines())
+
         selinux = seobject.selinux
         system = selinux.selinux_policy_root()
         if system:
@@ -847,8 +855,10 @@ class ImportDeletionsTests(unittest.TestCase):
         self.assertTrue(os.path.exists(record))
 
         # with -N
+        tried = loads()
         self.assertEqual(self.do_import(OPT, self.specs), [["/opt(/.*)?"]])
         self.assertFalse(os.path.exists(record))
+        self.assertEqual(loads(), tried)
 
     def test_restoring_cannot_start(self):
         # The transaction that puts back cannot begin: the import still

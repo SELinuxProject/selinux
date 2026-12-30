@@ -1247,10 +1247,11 @@ static void test_by_hand(bool stays)
 /* load_policy refuses every load, as the kernel does once
  * secure_mode_policyload is set.  The commit fails, the store and the files
  * of before are back, and the policy of before cannot be loaded again: that
- * is all that is left, and no transaction that loads the policy begins.
- * The commit and the next transaction say so, and nothing of what is done
- * by hand where the files are not back.  They name the transaction that
- * begins, and it is made. */
+ * is all that is left.  The commit and the next transaction say so, and
+ * nothing of what is done by hand where the files are not back.  That
+ * transaction begins all the same.  Its commit fails as the first one if it
+ * loads the policy, and is made if it does not, whether the caller has said
+ * so before the transaction began or only after it. */
 static void test_refused(void)
 {
 	semanage_handle_t *sh;
@@ -1274,25 +1275,61 @@ static void test_refused(void)
 	check(count_modules() == 1, "the store: ", "its modules changed");
 	check_installed();
 
+	/* The next transaction begins all the same, as it did before the
+	 * files were put back: it tries the load again and says what is
+	 * left.  It is not committed, so the record stays for the next one. */
+	before = runs();
 	told[0] = '\0';
 	listening = true;
 	begins = can_begin();
 	listening = false;
-	check(!begins,
-	      "a transaction begins: ", "the policy of before is not loaded");
+	check(begins, "a transaction: ",
+	      "does not begin while only the policy of before is not loaded");
+	check(runs() == before + 1,
+	      "that transaction: ", "does not try the load once");
 	check(strstr(told, "but the previous policy could not be reloaded") &&
+		      strstr(told, "Continuing with this transaction") &&
 		      !strstr(told, "could not be put back") &&
 		      !strstr(told, "by hand"),
 	      "the messages: ", "do not say that only the policy is left");
-	check(strstr(told, "does not reload the policy") &&
-		      strstr(told, "semodule -n -B"),
-	      "the messages: ", "do not name a transaction without a load");
+	check(strstr(told, "commit without reloading it") &&
+		      strstr(told, "semodule -n"),
+	      "the messages: ", "do not name a commit without a load");
+	check(access(RECORD, F_OK) == 0,
+	      "the record of the files of before: ", "removed");
 	check_installed();
 	if (failures)
 		return;
 
-	/* That transaction: it has nothing to load when it begins, and
-	 * its commit loads nothing either. */
+	/* A commit that loads the policy fails as the first one did, and
+	 * the files of before are still the installed ones. */
+	rejected_commit();
+	check(count_modules() == 1, "the store: ", "its modules changed");
+	check(access(RECORD, F_OK) == 0,
+	      "the record of the files of before: ", "removed");
+	check_installed();
+
+	/* The load is turned off when the transaction has begun, as
+	 * semodule -n and others have always done it: the commit is made,
+	 * and it loads nothing. */
+	before = runs();
+	sh = begin();
+	semanage_set_reload(sh, 0);
+	semanage_set_rebuild(sh, 1);
+	check(commit(sh) >= 0,
+	      "the commit without a load, said after it began: ", "fails");
+	check(runs() == before + 1,
+	      "the commit without a load, said after it began: ", "loads");
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "that commit: ", "leaves the files of before");
+	check(count_modules() == 1, "the store: ", "its modules changed");
+	check_subs(OLD_SUBS);
+	if (failures)
+		return;
+
+	/* And turned off before it begins: that transaction has nothing to
+	 * load when it begins either. */
+	rejected_commit();
 	before = runs();
 	sh = connect_store();
 	semanage_set_reload(sh, 0);
@@ -1305,7 +1342,6 @@ static void test_refused(void)
 	}
 	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
 	      "that transaction: ", "leaves the files of before");
-	check_installed();
 	semanage_set_rebuild(sh, 1);
 	check(commit(sh) >= 0, "the commit without a load: ", "fails");
 	check(runs() == before, "the commit without a load: ", "loads");

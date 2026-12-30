@@ -2,10 +2,10 @@
 #
 # semodule -n must not load a policy at any point of the transaction.
 # Beginning a transaction recovers from an earlier failed commit, which
-# reloads the previous policy.  When every load is refused, as happens
-# once secure_mode_policyload is set, a transaction with -n is the one
-# that can still proceed: the libsemanage message says so.  It did not
-# begin, because -n was passed to the library only just before the commit.
+# reloads the previous policy.  With -n no reload must be attempted then
+# either: the option used to be passed to the library only just before
+# the commit.  When every load is refused, as happens once
+# secure_mode_policyload is set, a transaction with -n still succeeds.
 #
 set -eu
 
