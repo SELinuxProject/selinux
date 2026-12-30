@@ -347,10 +347,12 @@ test: test-setexecfilecon
 test-setexecfilecon: test_setexecfilecon.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SETEXECFILECON_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
+# The wrappers of strdup() and free() change variables of the test, which
+# the compiler does not expect of the C library's functions: -fno-builtin.
 SELINUXMNT_WRAPS = strdup free
 test: test-selinuxmnt-heap
 test-selinuxmnt-heap: test_selinuxmnt_heap.c ../src/libselinux.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SELINUXMNT_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fno-builtin $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SELINUXMNT_WRAPS)) $(PCRE_LDLIBS) -ldl -pthread
 
 test: test-config-mode
 test-config-mode: test_config_mode.c ../src/selinux_config.c ../src/libselinux.a
