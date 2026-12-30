@@ -1248,7 +1248,9 @@ static void test_by_hand(bool stays)
  * secure_mode_policyload is set.  The commit fails, the store and the files
  * of before are back, and the policy of before cannot be loaded again: that
  * is all that is left, and no transaction that loads the policy begins.
- * The messages name the one that does, and it is made. */
+ * The commit and the next transaction say so, and nothing of what is done
+ * by hand where the files are not back.  They name the transaction that
+ * begins, and it is made. */
 static void test_refused(void)
 {
 	semanage_handle_t *sh;
@@ -1262,7 +1264,13 @@ static void test_refused(void)
 	save_installed();
 
 	write_file("load.sh.refuse", "\n");
+	told[0] = '\0';
+	listening = true;
 	rejected_commit();
+	listening = false;
+	check(strstr(told, "but the previous policy could not be reloaded") &&
+		      !strstr(told, "Could not put back"),
+	      "the commit: ", "does not say that only the policy is left");
 	check(count_modules() == 1, "the store: ", "its modules changed");
 	check_installed();
 
@@ -1272,6 +1280,10 @@ static void test_refused(void)
 	listening = false;
 	check(!begins,
 	      "a transaction begins: ", "the policy of before is not loaded");
+	check(strstr(told, "but the previous policy could not be reloaded") &&
+		      !strstr(told, "could not be put back") &&
+		      !strstr(told, "by hand"),
+	      "the messages: ", "do not say that only the policy is left");
 	check(strstr(told, "does not reload the policy") &&
 		      strstr(told, "semodule -n -B"),
 	      "the messages: ", "do not name a transaction without a load");

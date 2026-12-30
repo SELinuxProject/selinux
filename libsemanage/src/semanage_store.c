@@ -2984,10 +2984,12 @@ static int semanage_put_back_final(semanage_handle_t *sh, const char *suffix)
  *
  * Return 0 if the installed files are those of before the commit, the
  * policy was loaded as before, and the kept files and their record were
- * removed.  Return -1 otherwise.  The kept files and the record stay then,
- * and no file is put back at all if one that the record names is missing
- * or is neither a file nor a symbolic link: whether a file that has its
- * name is the one of before cannot be told without it.
+ * removed.  Return 1 if the installed files are those of before and only
+ * the policy could not be loaded, and -1 otherwise.  The kept files and
+ * the record stay in both cases, and no file is put back at all if one that
+ * the record names is missing or is neither a file nor a symbolic link:
+ * whether a file that has its name is the one of before cannot be told
+ * without it.
  */
 static int semanage_restore_final(semanage_handle_t *sh,
 				  const struct semanage_prev *prev)
@@ -3045,11 +3047,13 @@ static int semanage_restore_final(semanage_handle_t *sh,
 			status = -1;
 	}
 
-	/* one of the policies with a higher version is the one to load */
+	/* One of the policies with a higher version is the one to load.
+	 * Every file is back when it is loaded: that it cannot be loaded is
+	 * then all that is left, and the caller says so. */
 	if (status == 0 && sh->do_reload &&
 	    (prev->file[SEMANAGE_KERNEL] == PREV_KEPT || prev->num_higher) &&
 	    semanage_load_final(sh) != 0)
-		status = -1;
+		return 1;
 
 	if (status == 0 && semanage_forget_final(sh) < 0)
 		status = -1;
@@ -3310,9 +3314,10 @@ static int semanage_recover_store(semanage_handle_t *sh,
  * could not undo itself.  The record of the kept files says that there was
  * one, see semanage_save_final(): its store is not the active one any
  * more, and the files that it has installed go.  Return 0 if the store and
- * the installed files are those of the last commit that was made, -1 if
- * they are not or if that cannot be told: the transaction must not begin
- * then.
+ * the installed files are those of the last commit that was made, and the
+ * policy of that commit is loaded if this handle loads one.  Return -1 if
+ * they are not, if that cannot be told, or if only that policy could not
+ * be loaded: the transaction must not begin then.
  */
 int semanage_recover_final(semanage_handle_t *sh)
 {
@@ -3333,26 +3338,33 @@ int semanage_recover_final(semanage_handle_t *sh)
 			semanage_release_active_lock(sh);
 		}
 	}
+	if (status > 0) {
+		/* The store and the files are back and only the policy of
+		 * before is not loaded, as when the kernel refuses every
+		 * load.  A transaction that does not load the policy
+		 * completes this, and one that loads it never begins. */
+		errsv = errno;
+		errno = 0;
+		ERR(sh,
+		    "An earlier commit failed.  The store and the installed files in %s have been restored to their state before that commit, but the previous policy could not be reloaded.  Run a transaction that does not reload the policy, such as semodule -n -B, to complete the recovery; the installed policy is then loaded by load_policy or at the next boot.",
+		    top);
+		errno = errsv;
+		return -1;
+	}
 	if (status < 0) {
 		ERR(sh,
 		    "A commit has failed, and the store or the files that were installed in %s before it could not be put back.  The files are kept in %s%s.",
 		    top, top, SEMANAGE_FINAL_PREV);
-		/* What is left to do when that stays so.  Where the store and
-		 * the files are back and only the policy of before is not
-		 * loaded, as when the kernel refuses every load, a
-		 * transaction that does not load the policy completes this,
-		 * and one that loads it never begins.
-		 *
-		 * Otherwise the installed files can still be those of the
-		 * commit that failed, and building the policy again makes
-		 * only the ones that the store has: the path substitutions
-		 * are not in it, and a file that the store of before does not
-		 * have is left as it is.  To go on with that store, its files
-		 * are put back as well. */
+		/* What is left to do when that stays so.  The installed files
+		 * can still be those of the commit that failed, and building
+		 * the policy again makes only the ones that the store has:
+		 * the path substitutions are not in it, and a file that the
+		 * store of before does not have is left as it is.  To go on
+		 * with that store, its files are put back as well. */
 		errsv = errno;
 		errno = 0;
 		ERR(sh,
-		    "If the next transaction fails in the same way and the only problem is that the previous policy cannot be reloaded, run a transaction that does not reload the policy, such as semodule -n -B; the installed policy is then loaded by load_policy or at the next boot.  Otherwise this can be fixed by hand.  The store to continue with must be the directory %s: if another directory is there, move it away first, then move the store to continue with there.  If you continue with the store from before the failed commit, restore its installed files as well: %s%s%s lists them by their paths relative to %s.  Move the files on its \"kept\" and \"higher\" lines there from %s%s (if mv says that they are the same file, that file is already restored), and remove the files on its \"absent\" lines.  Then remove %s%s and rebuild the policy with semodule -B, or with semodule -n -B if the policy cannot be loaded.",
+		    "If the next transaction fails in the same way, this can be fixed by hand.  The store to continue with must be the directory %s: if another directory is there, move it away first, then move the store to continue with there.  If you continue with the store from before the failed commit, restore its installed files as well: %s%s%s lists them by their paths relative to %s.  Move the files on its \"kept\" and \"higher\" lines there from %s%s (if mv says that they are the same file, that file is already restored), and remove the files on its \"absent\" lines.  Then remove %s%s and rebuild the policy with semodule -B, or with semodule -n -B if the policy cannot be loaded.",
 		    semanage_path(SEMANAGE_ACTIVE, SEMANAGE_TOPLEVEL), top,
 		    SEMANAGE_FINAL_PREV, SEMANAGE_FINAL_PREV_RECORD, top, top,
 		    SEMANAGE_FINAL_PREV, top, SEMANAGE_FINAL_PREV);
@@ -3503,17 +3515,26 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 	 * to be put back, here or by the next transaction. */
 	installed = semanage_install_final_tmp(sh, final_exists, &prev) == 0;
 	if (!installed || semanage_prev_discard(sh) != 0) {
-		int errsv = errno;
+		int errsv = errno, back = -1;
 		if (semanage_rename(sh, active, sandbox) < 0)
 			ERR(sh, "Error while renaming %s back to %s.", active,
 			    sandbox);
 		else if (semanage_rename(sh, backup, active) < 0)
 			ERR(sh, "Error while renaming %s back to %s.", backup,
 			    active);
-		else if (semanage_prev_read(sh, &prev) == 1 &&
-			 semanage_restore_final(sh, &prev) == 0)
+		else if (semanage_prev_read(sh, &prev) == 1)
+			back = semanage_restore_final(sh, &prev);
+		if (back == 0)
 			undo = false;
-		if (undo)
+		else if (back > 0) {
+			/* as when the kernel refuses every load: the error
+			 * of the load is not what this message is about */
+			errno = 0;
+			ERR(sh,
+			    "The store and the installed files in %s have been restored to their state before this commit, but the previous policy could not be reloaded.  The next transaction will try again.",
+			    semanage_final_path(SEMANAGE_FINAL_SELINUX,
+						SEMANAGE_FINAL_TOPLEVEL));
+		} else
 			ERR(sh,
 			    "Could not put back the store and load all the files that were installed in %s before.  The next transaction tries again.",
 			    semanage_final_path(SEMANAGE_FINAL_SELINUX,
