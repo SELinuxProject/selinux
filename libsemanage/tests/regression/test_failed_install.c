@@ -64,6 +64,7 @@
 #define SAVED INSTALLED "/.semanage-prev"
 #define RECORD SAVED "/record"
 #define LINK SAVED "/link.tmp"
+#define RELOAD INSTALLED "/.semanage-reload"
 #define STORES "var/lib/selinux/" STORE
 #define ACL "system.posix_acl_access"
 #define SUBS INSTALLED "/contexts/files/file_contexts.subs"
@@ -148,6 +149,7 @@ enum failure {
 	SUBS_ONLY, /* the path substitutions without another change */
 	REFUSED, /* every load fails, also that of the policy of before */
 	SIGNAL, /* the caller handles a signal while the policy is loaded */
+	PENDING, /* as REFUSED, then a commit takes the record and loads none */
 };
 
 static const char *const names[] = {
@@ -170,6 +172,7 @@ static const char *const names[] = {
 	"only the path substitutions are set",
 	"load_policy refuses every load",
 	"a signal arrives while load_policy runs",
+	"a load is left when the record of the files of before is gone",
 };
 
 /* A file under etc/selinux before the commit that fails. */
@@ -258,8 +261,9 @@ static int visit(const char *name, const struct stat *sb, int flag,
 	(void)ftw;
 	if (flag != FTW_F && flag != FTW_SL)
 		return 0;
-	/* what a commit keeps until the policy of before is loaded again */
-	if (!strncmp(name, SAVED "/", sizeof(SAVED)))
+	/* what a commit keeps until the policy of before is loaded again,
+	 * and the note of a load that is still to be made */
+	if (!strncmp(name, SAVED "/", sizeof(SAVED)) || !strcmp(name, RELOAD))
 		return 0;
 	data = read_file(name, &len);
 	assert(data);
@@ -294,6 +298,19 @@ static void save_installed(void)
 {
 	saving = true;
 	assert(nftw(INSTALLED, visit, 16, FTW_PHYS) == 0 || errno == ENOENT);
+}
+
+/* Commits were made since: the files to compare with are the ones now. */
+static void save_installed_again(void)
+{
+	struct file *f;
+
+	for (f = files; f < files + num_files; f++) {
+		free(f->name);
+		free(f->data);
+	}
+	num_files = 0;
+	save_installed();
 }
 
 static void check_installed(void)
@@ -1072,6 +1089,8 @@ int __wrap_is_selinux_enabled(void)
 
 /* Fail the next move of the store of before to its place, once. */
 static bool fail_back;
+/* Fail the next move of a record of kept files to its place, once. */
+static bool fail_record;
 
 int __real_rename(const char *from, const char *to);
 int __wrap_rename(const char *from, const char *to);
@@ -1082,6 +1101,13 @@ int __wrap_rename(const char *from, const char *to)
 	if (fail_back && len > suffix &&
 	    !strcmp(from + len - suffix, "/previous")) {
 		fail_back = false;
+		errno = EIO;
+		return -1;
+	}
+	suffix = strlen("/record.tmp");
+	if (fail_record && len > suffix &&
+	    !strcmp(from + len - suffix, "/record.tmp")) {
+		fail_record = false;
 		errno = EIO;
 		return -1;
 	}
@@ -1368,6 +1394,8 @@ static void test_refused(void)
 	      "the commit without a load, said after it began: ", "loads");
 	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
 	      "that commit: ", "leaves the files of before");
+	check(access(RELOAD, F_OK) != 0 && errno == ENOENT, "that commit: ",
+	      "leaves a load to be made that it has turned off");
 	check(count_modules() == 1, "the store: ", "its modules changed");
 	check_subs(OLD_SUBS);
 	if (failures)
@@ -1434,6 +1462,166 @@ static void test_refused(void)
 	semanage_set_rebuild(sh, 1);
 	check(commit(sh) >= 0, "the next commit: ", "fails");
 	check_loaded();
+}
+
+/* A transaction that begins without a record: what it loads and says. */
+static bool begin_and_listen(bool reload)
+{
+	semanage_handle_t *sh;
+	bool begins;
+
+	told[0] = '\0';
+	listening = true;
+	sh = connect_store();
+	listening = false;
+	semanage_set_reload(sh, reload);
+	begins = semanage_begin_transaction(sh) >= 0;
+	assert(semanage_disconnect(sh) >= 0);
+	semanage_handle_destroy(sh);
+	return begins;
+}
+
+/* The policy of before could not be loaded again when its files were put
+ * back, and the record of these files says so for the next transaction.
+ * The commit of that transaction takes the record before it keeps files of
+ * its own.  The load is still to be made if that commit loads no policy,
+ * or does not get as far as a record of its own: it is made by the first
+ * transaction that can, unless one that loads no policy has begun. */
+static void test_pending(void)
+{
+	semanage_handle_t *sh;
+	unsigned int before;
+
+	sh = begin();
+	install(sh, "base", base);
+	assert(semanage_fcontext_set_subs(sh, OLD_SUBS) >= 0);
+	assert(commit(sh) >= 0);
+	save_installed();
+
+	/* A commit that only sets the path substitutions installs no policy
+	 * and loads none. */
+	write_file("load.sh.refuse", "\n");
+	rejected_commit();
+	check(access(RECORD, F_OK) == 0 && access(RELOAD, F_OK) != 0,
+	      "the commit that failed: ", "does not leave the record alone");
+	before = runs();
+	sh = begin();
+	assert(semanage_fcontext_set_subs(sh, NEW_SUBS) >= 0);
+	check(commit(sh) >= 0,
+	      "the commit of the path substitutions: ", "fails");
+	check(runs() == before + 1,
+	      "the commit of the path substitutions: ", "loads");
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "that commit: ", "leaves the files of before");
+	check(access(RELOAD, F_OK) == 0,
+	      "that commit: ", "forgets the load that is still to be made");
+	check_subs(NEW_SUBS);
+
+	/* while every load is refused it stays, and that is said */
+	before = runs();
+	check(begin_and_listen(true),
+	      "a transaction while the load is left: ", "does not begin");
+	check(runs() == before + 1,
+	      "that transaction: ", "does not try the load once");
+	check(strstr(told, "but the previous policy could not be reloaded") &&
+		      strstr(told, "Continuing with this transaction") &&
+		      !strstr(told, "by hand"),
+	      "the messages: ", "do not say that the policy is not loaded");
+	check(access(RELOAD, F_OK) == 0, "that transaction: ",
+	      "forgets the load that is still to be made");
+
+	/* the first transaction that can load makes it, once */
+	assert(unlink("load.sh.refuse") == 0);
+	before = runs();
+	check(begin_and_listen(true),
+	      "a transaction when loads work again: ", "does not begin");
+	check(runs() == before + 1,
+	      "that transaction: ", "does not load the policy that is left");
+	check(!strstr(told, "An earlier commit failed"),
+	      "that transaction: ", "says that a load is left");
+	check(access(RELOAD, F_OK) != 0 && errno == ENOENT,
+	      "that transaction: ", "leaves the load to be made again");
+	check_loaded();
+	check(begin_and_listen(true) && runs() == before + 1,
+	      "the transaction after it: ", "loads again");
+	if (failures)
+		return;
+
+	/* A commit that fails when it has taken the record, before it has
+	 * one of its own: nothing is changed, and nothing says that a commit
+	 * is to be undone. */
+	sh = begin();
+	assert(semanage_fcontext_set_subs(sh, OLD_SUBS) >= 0);
+	assert(commit(sh) >= 0);
+	save_installed_again();
+	write_file("load.sh.refuse", "\n");
+	rejected_commit();
+	before = runs();
+	sh = begin();
+	install(sh, "other", "(type other_t)");
+	fail_record = true;
+	check(commit(sh) < 0, "the commit without a record: ", "is made");
+	check(!fail_record, "the commit without a record: ",
+	      "does not get as far as its record");
+	check(runs() == before + 1, "the commit without a record: ", "loads");
+	check(count_modules() == 1, "the store: ", "its modules changed");
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "that commit: ", "leaves the files of before");
+	check(access(RELOAD, F_OK) == 0,
+	      "that commit: ", "forgets the load that is still to be made");
+	check_installed();
+	assert(unlink("load.sh.refuse") == 0);
+	before = runs();
+	check(begin_and_listen(true) && runs() == before + 1,
+	      "the transaction after it: ",
+	      "does not load the policy that is left");
+	check(access(RELOAD, F_OK) != 0 && errno == ENOENT,
+	      "that transaction: ", "leaves the load to be made again");
+	check_loaded();
+	if (failures)
+		return;
+
+	/* A transaction that loads no policy leaves the load out for good,
+	 * and says that it does. */
+	write_file("load.sh.refuse", "\n");
+	rejected_commit();
+	sh = begin();
+	assert(semanage_fcontext_set_subs(sh, NEW_SUBS) >= 0);
+	assert(commit(sh) >= 0);
+	assert(access(RELOAD, F_OK) == 0);
+	assert(unlink("load.sh.refuse") == 0);
+	before = runs();
+	check(begin_and_listen(false),
+	      "a transaction without a load: ", "does not begin");
+	check(runs() == before, "that transaction: ", "loads");
+	check(strstr(told, "The previous policy was not reloaded") &&
+		      strstr(told, "load_policy") &&
+		      !strstr(told, "could not be reloaded"),
+	      "the messages: ",
+	      "do not say that the policy of before was not loaded");
+	check(access(RELOAD, F_OK) != 0 && errno == ENOENT,
+	      "that transaction: ", "leaves the load to be made");
+	check(begin_and_listen(true) && runs() == before &&
+		      !strstr(told, "An earlier commit failed"),
+	      "the transaction after it: ",
+	      "loads or says that a load is left");
+
+	/* So does a commit that installs a policy and does not load it. */
+	write_file("load.sh.refuse", "\n");
+	rejected_commit();
+	sh = begin();
+	assert(semanage_fcontext_set_subs(sh, OLD_SUBS) >= 0);
+	assert(commit(sh) >= 0);
+	assert(access(RELOAD, F_OK) == 0);
+	before = runs();
+	sh = begin();
+	semanage_set_reload(sh, 0);
+	semanage_set_rebuild(sh, 1);
+	check(commit(sh) >= 0, "the commit without a load: ", "fails");
+	check(runs() == before + 1, "the commit without a load: ", "loads");
+	check(access(RELOAD, F_OK) != 0 && errno == ENOENT, "that commit: ",
+	      "leaves a load to be made that it has turned off");
+	assert(unlink("load.sh.refuse") == 0);
 }
 
 /* The signals that the test has handled. */
@@ -1586,7 +1774,9 @@ int main(void)
 			snprintf(path, sizeof(path), "%s/" INSTALLED, root);
 			assert(selinux_set_policy_root(path) == 0);
 
-			if (i == SIGNAL)
+			if (i == PENDING)
+				test_pending();
+			else if (i == SIGNAL)
 				test_signal();
 			else if (i == REFUSED)
 				test_refused();

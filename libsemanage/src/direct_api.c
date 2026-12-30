@@ -2025,12 +2025,14 @@ static int semanage_direct_commit(semanage_handle_t *sh)
 	out = NULL;
 
 	if (do_install) {
-		retval = semanage_install_sandbox(sh);
+		retval = semanage_install_sandbox(sh, sh->do_reload);
 	} else if (fc_subs_modified) {
-		/* the policy is the one that is loaded */
+		/* The policy is the one that is loaded, unless a load is
+		 * still to be made: this commit does not make it, and
+		 * leaves it for the next transaction. */
 		do_reload = sh->do_reload;
 		sh->do_reload = 0;
-		retval = semanage_install_sandbox(sh);
+		retval = semanage_install_sandbox(sh, do_reload);
 		sh->do_reload = do_reload;
 	}
 

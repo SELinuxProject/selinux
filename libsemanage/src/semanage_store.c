@@ -2180,9 +2180,89 @@ struct semanage_prev;
 static int semanage_remove_higher_policies(semanage_handle_t *sh,
 					   const struct semanage_prev *prev);
 
-/* Load the installed policy, unless the store is not the one that the
- * system uses.  Return 0 on success, -1 on error.
+/* A load of the installed policy that is still to be made is noted by this
+ * file in the directory of the installed files.  The record of the files
+ * that a failed commit has kept says the same as long as it is there, see
+ * semanage_restore_final(), but it goes when the next commit begins to keep
+ * files of its own, and that commit need not load a policy, or get that
+ * far.  The note stays until a policy is loaded, or until a caller that
+ * does not load the policy has a transaction begin or installs a policy.
  */
+#define SEMANAGE_FINAL_RELOAD "/.semanage-reload"
+
+static int semanage_reload_path(semanage_handle_t *sh, char *path, size_t size)
+{
+	int ret = snprintf(path, size, "%s" SEMANAGE_FINAL_RELOAD,
+			   semanage_final_path(SEMANAGE_FINAL_SELINUX,
+					       SEMANAGE_FINAL_TOPLEVEL));
+
+	if (ret < 0 || (size_t)ret >= size) {
+		errno = ENAMETOOLONG;
+		ERR(sh, "Unable to compose the final paths.");
+		return -1;
+	}
+	return 0;
+}
+
+/* Tell whether a load of the installed policy is noted as still to be made.
+ * Return 1 if it is, 0 if it is not, and -1 on error.
+ */
+static int semanage_reload_pending(semanage_handle_t *sh)
+{
+	char path[PATH_MAX];
+	struct stat sb;
+
+	if (semanage_reload_path(sh, path, sizeof(path)) < 0)
+		return -1;
+	if (lstat(path, &sb) == 0)
+		return 1;
+	if (errno != ENOENT) {
+		ERR(sh, "Could not stat %s.", path);
+		return -1;
+	}
+	return 0;
+}
+
+/* Note that a load of the installed policy is still to be made.  Return 0
+ * on success, -1 on error.
+ */
+static int semanage_reload_note(semanage_handle_t *sh)
+{
+	char path[PATH_MAX];
+	int fd;
+
+	if (semanage_reload_path(sh, path, sizeof(path)) < 0)
+		return -1;
+	fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC,
+		  S_IRUSR | S_IWUSR);
+	if (fd < 0 || fsync(fd) < 0) {
+		ERR(sh, "Could not create %s.", path);
+		if (fd >= 0)
+			close(fd);
+		return -1;
+	}
+	close(fd);
+	return 0;
+}
+
+/* Remove the note of a load that is still to be made.  Return 0 on success
+ * or if there is none, -1 on error.  errno is left as it is on success.
+ */
+static int semanage_reload_done(semanage_handle_t *sh)
+{
+	char path[PATH_MAX];
+	int errsv = errno;
+
+	if (semanage_reload_path(sh, path, sizeof(path)) < 0)
+		return -1;
+	if (unlink(path) < 0 && errno != ENOENT) {
+		ERR(sh, "Could not remove %s.", path);
+		return -1;
+	}
+	errno = errsv;
+	return 0;
+}
+
 /* Tell whether the store of the handle is the one whose policy is the loaded
  * one.  Return 1 if it is, 0 if it is not, and -1 on error.
  */
@@ -2219,15 +2299,18 @@ static int semanage_final_is_loaded(semanage_handle_t *sh)
 }
 
 /* Load the installed policy, if the store is the one whose policy is the
- * loaded one.  Return 0 on success, -1 on error.
+ * loaded one.  No load is left to be made after that.  Return 0 on success,
+ * -1 on error.
  */
 static int semanage_load_final(semanage_handle_t *sh)
 {
 	int loaded = semanage_final_is_loaded(sh);
 
-	if (loaded <= 0)
-		return loaded;
-	return semanage_reload_policy(sh) ? -1 : 0;
+	if (loaded < 0 || (loaded > 0 && semanage_reload_policy(sh)))
+		return -1;
+	/* a note that stays has the next transaction load once more */
+	(void)semanage_reload_done(sh);
+	return 0;
 }
 
 /* Note in @exists, for each file of the final tmp, whether it is there.
@@ -2851,10 +2934,13 @@ static int semanage_restore_final(semanage_handle_t *sh,
  * tells which files the commit has, see semanage_scan_final_tmp().  @old is
  * the commit number of the store before this commit, and @new the one that
  * the store gets with it.  What is kept is noted in @prev, and in the
- * record before anything is changed.  Return 0 on success, -1 on error.
+ * record before anything is changed.  @loads tells whether the caller has
+ * the policy loaded, see semanage_install_sandbox().  Return 0 on success,
+ * -1 on error.
  */
 static int semanage_save_final(semanage_handle_t *sh, const bool *exists,
-			       int old, int new, struct semanage_prev *prev)
+			       int old, int new, bool loads,
+			       struct semanage_prev *prev)
 {
 	const char *toplevel = semanage_final_path(SEMANAGE_FINAL_SELINUX,
 						   SEMANAGE_FINAL_TOPLEVEL);
@@ -2864,17 +2950,27 @@ static int semanage_save_final(semanage_handle_t *sh, const bool *exists,
 	char suffix[PATH_MAX];
 	unsigned int j;
 	int i, n;
-
 	/* semanage_recover_final() has put back what a commit had left when
 	 * the transaction began, or the transaction did not begin.  If only
 	 * reloading the previous policy failed, the files have been restored
 	 * and their record is still there: this commit continues from them,
 	 * and the policy that it installs is the next one to load.  Check
-	 * the files once more, without reloading. */
+	 * the files once more, without reloading.
+	 *
+	 * The record goes with that, and with it the only word of the load
+	 * that is still to be made.  This commit need not make it: it may
+	 * have no policy to load, or fail before it has a record of its
+	 * own.  Note the load before the record goes, unless the caller
+	 * has turned it off: no load is left to be made then. */
 	switch (semanage_prev_read(sh, prev)) {
 	case 0:
 		break;
 	case 1:
+		if (loads &&
+		    (prev->file[SEMANAGE_KERNEL] == PREV_KEPT ||
+		     prev->num_higher) &&
+		    semanage_reload_note(sh) < 0)
+			return -1;
 		if (semanage_restore_final(sh, prev, false) == 0)
 			break;
 		errno = EBUSY;
@@ -2884,6 +2980,8 @@ static int semanage_save_final(semanage_handle_t *sh, const bool *exists,
 	default:
 		return -1;
 	}
+	if (!loads && semanage_reload_done(sh) < 0)
+		return -1;
 	if (semanage_forget_final(sh) < 0)
 		return -1;
 
@@ -3367,12 +3465,10 @@ int semanage_recover_final(semanage_handle_t *sh)
 	const char *top = semanage_final_path(SEMANAGE_FINAL_SELINUX,
 					      SEMANAGE_FINAL_TOPLEVEL);
 	struct semanage_prev prev;
-	int status, errsv;
+	int status, pending, errsv;
 	bool skipped = false;
 
 	status = semanage_prev_read(sh, &prev);
-	if (status == 0)
-		return 0;
 	if (status < 0) {
 		/* Nothing was put back, and what is to be done by hand goes
 		 * by the lines of the record: that is not said for a record
@@ -3406,6 +3502,29 @@ int semanage_recover_final(semanage_handle_t *sh)
 			skipped = is_selinux_enabled() > 0 &&
 				  semanage_final_is_loaded(sh) > 0;
 			errno = errsv;
+		}
+	}
+	if (status == 0) {
+		/* No commit is left to be undone.  A load may still be: one
+		 * that could not be made when the files were put back, and
+		 * that the commit which took their record has not made
+		 * either.  As with the record, a handle that does not load
+		 * the policy leaves it out for good, and is told so. */
+		pending = semanage_reload_pending(sh);
+		if (pending < 0)
+			return -1;
+		if (pending > 0 && sh->do_reload) {
+			if (semanage_load_final(sh) != 0)
+				status = 1;
+		} else if (pending > 0) {
+			if (!skipped) {
+				errsv = errno;
+				skipped = is_selinux_enabled() > 0 &&
+					  semanage_final_is_loaded(sh) > 0;
+				errno = errsv;
+			}
+			if (semanage_reload_done(sh) < 0)
+				return -1;
 		}
 	}
 	if (skipped) {
@@ -3457,7 +3576,7 @@ int semanage_recover_final(semanage_handle_t *sh)
  * current active directory.  Then copy the sandbox to the active
  * directory.  Return the new commit number on success, negative
  * values on error. */
-static int semanage_commit_sandbox(semanage_handle_t *sh)
+static int semanage_commit_sandbox(semanage_handle_t *sh, bool loads)
 {
 	int commit_number, fd, retval, before = 0;
 	char write_buf[32];
@@ -3539,7 +3658,7 @@ static int semanage_commit_sandbox(semanage_handle_t *sh)
 	}
 
 	/* keep the installed files, to put them back if the install fails */
-	if (semanage_save_final(sh, final_exists, before, commit_number,
+	if (semanage_save_final(sh, final_exists, before, commit_number, loads,
 				&prev) < 0) {
 		return -1;
 	}
@@ -3668,9 +3787,11 @@ cleanup:
  * directory, copy it to the binary policy path, then load it.	Upon
  * error move the active directory back to the sandbox.	 This function
  * should be placed within a mutex lock to ensure that it runs
- * atomically.	Returns commit number on success, -1 on error.
+ * atomically.  @loads tells whether the caller of the commit has the
+ * policy loaded: the handle may say otherwise for a commit that has no
+ * policy to load.  Returns commit number on success, -1 on error.
  */
-int semanage_install_sandbox(semanage_handle_t *sh)
+int semanage_install_sandbox(semanage_handle_t *sh, bool loads)
 {
 	int retval = -1, commit_num = -1;
 
@@ -3693,7 +3814,7 @@ int semanage_install_sandbox(semanage_handle_t *sh)
 	if (semanage_validate_and_compile_fcontexts(sh) < 0)
 		goto cleanup;
 
-	if ((commit_num = semanage_commit_sandbox(sh)) < 0) {
+	if ((commit_num = semanage_commit_sandbox(sh, loads)) < 0) {
 		retval = commit_num;
 		goto cleanup;
 	}

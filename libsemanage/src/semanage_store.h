@@ -158,7 +158,7 @@ int semanage_read_policydb(semanage_handle_t *sh, sepol_policydb_t *policydb,
 int semanage_write_policydb(semanage_handle_t *sh, sepol_policydb_t *policydb,
 			    enum semanage_sandbox_defs file);
 
-int semanage_install_sandbox(semanage_handle_t *sh);
+int semanage_install_sandbox(semanage_handle_t *sh, bool loads);
 
 int semanage_verify_modules(semanage_handle_t *sh, char **module_filenames,
 			    int num_modules);
