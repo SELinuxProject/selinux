@@ -466,6 +466,58 @@ class ImportDeletionsTests(unittest.TestCase):
         self.assertEqual(self.specs(), specs[1:] + ["/prior"])
         self.assertEqual(self.label("/srv/a"), "test_data_t")
 
+    def test_quotes_in_an_expression(self):
+        # semanage export writes an expression in single quotes. A quote
+        # in the expression is one of its characters: the line is read as
+        # the rule that it was written for, by an import and when a failed
+        # import puts a deleted rule back before it.
+        args = types.SimpleNamespace(noreload=True)
+        specs = ["/prior", "/srv/.*", '/srv/[a"]+', "/srv/[b']+", "/srv/c'", "'/srv/d", '/srv/"e"']
+        records = seobject.fcontextRecords()
+        with mock.patch.object(sys, "stdout", io.StringIO()):
+            records.add(specs[0], "test_t", "a", "s0", "system_u")
+            records.add(specs[1], "test_t", "a", "s0", "system_u")
+            for spec in specs[2:]:
+                records.add(spec, "test_data_t", "a", "s0", "system_u")
+        self.assertEqual(self.specs(), specs)
+        exported = command.customizations(args)
+        parser = command.createCommandParser(importing=True)
+        self.assertEqual([command.recordKey(parser, l)[1] for l in exported], specs)
+
+        def check():
+            self.assertEqual(self.specs(), specs)
+            self.assertEqual(command.customizations(args), exported)
+            self.assertEqual(self.label("/srv/a"), "test_data_t")
+            self.assertEqual(self.label('/srv/"'), "test_data_t")
+            self.assertEqual(self.label("/srv/b'"), "test_data_t")
+            self.assertEqual(self.label("/srv/x"), "test_t")
+
+        check()
+        commits, code, stderr = self.fail_import(
+            "fcontext -d -f a /prior\nfcontext -a -t nosuch_t /bad\n")
+        self.assertEqual((commits, code), (2, 1))
+        self.assertNotIn("cannot be put back", stderr)
+        self.assertNotIn("could not be restored", stderr)
+        check()
+
+        # all of them are deleted, and put back
+        commits, code, stderr = self.fail_import("fcontext -D\nfcontext -a -t nosuch_t /bad\n")
+        self.assertEqual((commits, code), (2, 1))
+        self.assertNotIn("could not be restored", stderr)
+        check()
+
+        # what semanage export writes is imported
+        lines = "fcontext -D\n" + "".join(l + "\n" for l in exported)
+        self.assertEqual(self.do_import(lines, self.specs), [[], specs])
+        check()
+
+        # other arguments are read as before
+        self.assertEqual(command.mkargv("login -a -s 'test_u' -r \"s0 - s0\" -R 'a b' x"),
+                         ["login", "-a", "-s", "test_u", "-r", "s0 - s0", "-R", "a b", "x"])
+        self.assertEqual(command.mkargv("user -a -R '' -r 's0'-'s0' ' x '"),
+                         ["user", "-a", "-R", "", "-r", "s0'-'s0", " x "])
+        self.assertRaises(ValueError, command.mkargv, "fcontext -a -t test_t \"/a b")
+
     def test_order_of_restored_file_contexts(self):
         def rule(path, setype="test_t"):
             return "fcontext -a -f a -t %s -s system_u '%s'" % (setype, path)

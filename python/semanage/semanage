@@ -817,6 +817,14 @@ def mkargv(line):
     ret = []
     i = 0
     while i < len(l):
+        # A word in single quotes is what is between them, as semanage
+        # export writes a file context expression: a quote in it is one
+        # of its characters, and begins no other argument.
+        if len(l[i]) > 1 and l[i].startswith(squote) and l[i].endswith(squote):
+            ret.append(l[i][1:-1])
+            i = i + 1
+            continue
+
         cnt = len(re.findall(dquote, l[i]))
         if cnt > 1:
             ret.append(l[i].strip(dquote))
@@ -1027,11 +1035,10 @@ def fcontextOrder(parser, before, current, missing):
     # Returns the lines of the rules to remove, the lines to add in their
     # order, and the lines of the rules that have no place.
     #
-    # A rule whose line cannot be taken apart, as one with a double quote
-    # in its expression or with an expression that begins with "-", has
-    # its place like the others, but it cannot be removed and added
-    # again. Nothing is moved past it: None is returned if it is behind
-    # the place of a rule to add.
+    # A rule whose line cannot be taken apart, as one with an expression
+    # that begins with "-", has its place like the others, but it cannot
+    # be removed and added again. Nothing is moved past it: None is
+    # returned if it is behind the place of a rule to add.
     #
     # An import can delete every local rule of a large set, and this is
     # done under the transaction lock: each list is gone through once.
