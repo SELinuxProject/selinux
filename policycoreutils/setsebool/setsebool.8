@@ -18,7 +18,9 @@ are not changed.
 If the \-P option is given, all pending values are written to
 the policy file on disk. So they will be persistent across reboots.
 
-If the \-N option is given, the policy on disk is not reloaded into the kernel.
+If the \-N option is given, the policy on disk is not reloaded into the kernel,
+neither after the commit nor when recovering from an earlier failed commit at
+the start of the transaction.
 
 If the \-V option is given, verbose error messages will be printed from semanage libraries.
 
