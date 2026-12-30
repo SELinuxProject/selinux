@@ -339,7 +339,9 @@ class semanageRecords:
             return
         # Before the transaction begins, not only before the commit:
         # beginning a transaction recovers from an earlier failed commit,
-        # which reloads the previous policy.
+        # which reloads the previous policy. libsemanage begins one by
+        # itself for a change to the modules that is made outside of one,
+        # so those begin it here first as well.
         if self.noreload:
             semanage_set_reload(self.sh, 0)
         rc = semanage_begin_transaction(self.sh)
@@ -452,11 +454,13 @@ class moduleRecords(semanageRecords):
         if rc < 0:
             raise ValueError(_("Invalid priority %d (needs to be between 1 and 999)") % priority)
 
+        self.begin()
         rc = semanage_module_install_file(self.sh, file)
         if rc >= 0:
             self.commit()
 
     def set_enabled(self, module, enable):
+        self.begin()
         for m in module.split():
             rc, key = semanage_module_key_create(self.sh)
             if rc < 0:
@@ -479,6 +483,7 @@ class moduleRecords(semanageRecords):
         if rc < 0:
             raise ValueError(_("Invalid priority %d (needs to be between 1 and 999)") % priority)
 
+        self.begin()
         for m in module.split():
             rc = semanage_module_remove(self.sh, m)
             if rc < 0 and rc != -2:
@@ -550,6 +555,7 @@ class permissiveRecords(semanageRecords):
         name = "permissive_%s" % type
         modtxt = "(typepermissive %s)" % type
 
+        self.begin()
         rc = semanage_module_install(self.sh, modtxt.encode("utf-8"), name, "cil")
         if rc >= 0:
             self.commit()
@@ -558,6 +564,7 @@ class permissiveRecords(semanageRecords):
             raise ValueError(_("Could not set permissive domain %s (module installation failed)") % name)
 
     def delete(self, name):
+        self.begin()
         for n in name.split():
             rc = semanage_module_remove(self.sh, "permissive_%s" % n)
             if rc < 0:

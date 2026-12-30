@@ -810,13 +810,13 @@ class ImportDeletionsTests(unittest.TestCase):
         semanage.semanage_set_reload(self.sh, 0)
         self.assertEqual(self.do_import(OPT, self.specs), [["/srv(/.*)?", "/opt(/.*)?"]])
 
-    def test_noreload_while_loads_are_refused(self):
-        # Every load of a policy is refused, as it is once
-        # secure_mode_policyload is set. A commit fails, and the policy of
-        # before cannot be loaded again either: libsemanage leaves that to
-        # the next transaction, which undoes the commit when it begins. A
-        # transaction of semanage -N loads no policy for that either: it
-        # does not try, and it is made.
+    def refuse_every_load(self):
+        # Every load of a policy is refused from here on, as it is once
+        # secure_mode_policyload is set, and the test store is the one
+        # whose policy is loaded. Returns a function that counts the loads
+        # that were tried, and one that has a commit fail: the policy of
+        # before cannot be loaded again either, and libsemanage leaves that
+        # to the next transaction, which undoes the commit when it begins.
         loader = os.path.join(self.root, "load.sh")
         with open(loader) as f:
             saved = f.read()
@@ -842,23 +842,66 @@ class ImportDeletionsTests(unittest.TestCase):
             self.addCleanup(selinux.selinux_set_policy_root, system)
         installed = os.path.join(self.root, "etc", "selinux", STORE)
         self.assertEqual(selinux.selinux_set_policy_root(installed), 0)
-        semanage.semanage_set_reload(self.sh, 1)
         self.addCleanup(semanage.semanage_set_reload, self.sh, 0)
         record = os.path.join(installed, ".semanage-prev", "record")
 
-        # without -N
-        with mock.patch.object(sys, "stderr", io.StringIO()), \
-                mock.patch.object(seobject, "semanage_set_reload", lambda sh, load: None), \
-                self.assertRaises((ValueError, OSError)):
-            self.do_import(SRV, self.specs)
-        self.assertFalse(seobject.semanageRecords.transaction)
-        self.assertTrue(os.path.exists(record))
+        def fail_a_commit():
+            # without -N
+            semanage.semanage_set_reload(self.sh, 1)
+            with mock.patch.object(sys, "stderr", io.StringIO()), \
+                    mock.patch.object(seobject, "semanage_set_reload", lambda sh, load: None), \
+                    self.assertRaises((ValueError, OSError)):
+                self.do_import(SRV, self.specs)
+            self.assertFalse(seobject.semanageRecords.transaction)
+            self.assertTrue(os.path.exists(record))
+            return record
+
+        return loads, fail_a_commit
+
+    def test_noreload_while_loads_are_refused(self):
+        # A transaction of semanage -N loads no policy to undo a commit
+        # that has failed: it does not try, and it is made.
+        loads, fail_a_commit = self.refuse_every_load()
+        record = fail_a_commit()
 
         # with -N
         tried = loads()
         self.assertEqual(self.do_import(OPT, self.specs), [["/opt(/.*)?"]])
         self.assertFalse(os.path.exists(record))
         self.assertEqual(loads(), tried)
+
+    def test_noreload_of_modules_while_loads_are_refused(self):
+        # The same for semanage module -N and semanage permissive -N that
+        # are not part of an import. libsemanage begins the transaction by
+        # itself for a change to the modules, and loads the policy of
+        # before then, unless the command has begun it without the reload.
+        loads, fail_a_commit = self.refuse_every_load()
+        extra = os.path.join(self.root, "test_extra.cil")
+        with open(extra, "w") as f:
+            f.write("(type test_extra_t)\n")
+        self.addCleanup(os.unlink, extra)
+
+        def names():
+            return [module[0] for module in seobject.moduleRecords().get_all()]
+
+        for change, look, expected in (
+                (lambda: seobject.moduleRecords().set_enabled(MODULE, False),
+                 self.disabled, [MODULE]),
+                (lambda: seobject.permissiveRecords().add("test_t"),
+                 seobject.permissiveRecords().get_all, ["test_t"]),
+                (lambda: seobject.permissiveRecords().delete("test_t"),
+                 seobject.permissiveRecords().get_all, []),
+                (lambda: seobject.moduleRecords().add(extra, 400),
+                 names, ["base", "test_extra", MODULE]),
+                (lambda: seobject.moduleRecords().delete("test_extra", 400),
+                 names, ["base", MODULE])):
+            record = fail_a_commit()
+            tried = loads()
+            change()
+            self.assertFalse(os.path.exists(record))
+            self.assertEqual(loads(), tried)
+            self.assertEqual(look(), expected)
+            self.assertEqual(self.specs(), [])
 
     def test_restoring_cannot_start(self):
         # The transaction that puts back cannot begin: the import still
