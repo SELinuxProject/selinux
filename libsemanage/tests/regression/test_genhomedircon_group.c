@@ -74,6 +74,9 @@ static genhomedircon_settings_t s;
 static genhomedircon_user_entry_t *head;
 static semanage_user_t *user;
 static unsigned next_user, group_lookups, conflicts, missing_groups, labeled;
+static unsigned uncompiled;
+/* A file context of the policy that is no expression, if set */
+static const char *bad_context;
 static unsigned skipped_groups, skipped_users;
 static bool contexts_error;
 static int lookup_error, member_error, enum_error, enum_end;
@@ -238,6 +241,15 @@ int __wrap_semanage_fcontext_iterate(semanage_handle_t *sh,
 
 		semanage_fcontext_free(fcontext);
 		assert(rc == 0);
+	}
+	if (bad_context) {
+		semanage_fcontext_t *fcontext =
+			make_context(sh, bad_context, SEMANAGE_FCONTEXT_ALL);
+		int rc = fn(fcontext, arg);
+
+		semanage_fcontext_free(fcontext);
+		if (rc < 0)
+			return STATUS_ERR;
 	}
 	return STATUS_SUCCESS;
 }
@@ -418,6 +430,8 @@ static void count_msg(void *arg, semanage_handle_t *sh, const char *fmt, ...)
 	(void)sh;
 	if (strstr(fmt, "has a file context in the policy"))
 		labeled++;
+	if (strstr(fmt, "Could not compile file context expression"))
+		uncompiled++;
 	if (strstr(fmt, "is already mapped to"))
 		conflicts++;
 	if (strstr(fmt, "Can't find group named"))
@@ -454,7 +468,7 @@ static void reset(void)
 {
 	while (head)
 		pop_user_entry(&head);
-	conflicts = missing_groups = group_lookups = labeled = 0;
+	conflicts = missing_groups = group_lookups = labeled = uncompiled = 0;
 	skipped_groups = skipped_users = 0;
 	lookup_error = member_error = 0;
 }
@@ -654,6 +668,20 @@ int main(void)
 	assert(labeled == 2 && count_users() == 2);
 	reset();
 	semanage_list_destroy(&s.home_roots);
+
+	/*
+	 * A file context that cannot be compiled is an error with a message
+	 * that names it, for the home of a member as for a home root.  It
+	 * is only compiled for a home that it could match.
+	 */
+	bad_context = "/var/www(";
+	assert(map_group("user_u", "%www-data") != STATUS_SUCCESS);
+	assert(uncompiled == 1 && count_users() == 0);
+	reset();
+	assert(map_group("intern_u", "%interns") == STATUS_SUCCESS);
+	assert(uncompiled == 0 && count_users() == 2);
+	reset();
+	bad_context = NULL;
 
 	/* file contexts that cannot be read are an error */
 	contexts_error = true;

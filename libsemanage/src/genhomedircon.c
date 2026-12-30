@@ -2124,6 +2124,7 @@ retry:
 		 * home root as well.
 		 */
 		fc_match_handle_t hand = {
+			.h_semanage = s->h_semanage,
 			.dir = home,
 			.matched = 0,
 			.within = home_root_above(s->home_roots, home),
