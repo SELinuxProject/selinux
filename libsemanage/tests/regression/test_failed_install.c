@@ -147,6 +147,7 @@ enum failure {
 	VENDOR_STORE_CHANGED, /* as VENDOR_STORE_OLD, with that change */
 	SUBS_ONLY, /* the path substitutions without another change */
 	REFUSED, /* every load fails, also that of the policy of before */
+	SIGNAL, /* the caller handles a signal while the policy is loaded */
 };
 
 static const char *const names[] = {
@@ -168,6 +169,7 @@ static const char *const names[] = {
 	"the store stays and the record is for another read-only store",
 	"only the path substitutions are set",
 	"load_policy refuses every load",
+	"a signal arrives while load_policy runs",
 };
 
 /* A file under etc/selinux before the commit that fails. */
@@ -1401,6 +1403,53 @@ static void test_refused(void)
 	check_loaded();
 }
 
+/* The signals that the test has handled. */
+static volatile sig_atomic_t signals;
+
+static void note_signal(int signum)
+{
+	(void)signum;
+	signals++;
+}
+
+/* The caller of the library handles a signal that arrives while the commit
+ * waits for load_policy, and its handler does not have the wait started
+ * again, as it is with the interrupt handler of Python.  The signal ends
+ * the wait and not the program.  The commit waits for it all the same: it
+ * is made when the program is done, and nothing is put back beside a
+ * program that still loads the policy of the commit. */
+static void test_signal(void)
+{
+	struct sigaction act = { .sa_handler = note_signal };
+	semanage_handle_t *sh;
+	unsigned int before;
+	int made;
+
+	sh = begin();
+	install(sh, "base", base);
+	assert(commit(sh) >= 0);
+
+	assert(sigemptyset(&act.sa_mask) == 0);
+	assert(sigaction(SIGUSR1, &act, NULL) == 0);
+	/* The program is still at work for a while after the signal. */
+	write_file(HOOK, "kill -USR1 $PPID\nsleep 0.3\n: > load.sh.done\n");
+	before = runs();
+	sh = begin();
+	install(sh, "other", "(type other_t)");
+	made = commit(sh);
+	assert(unlink(HOOK) == 0);
+	check(signals == 1, "the signal: ", "is not handled once");
+	check(made >= 0, "the commit: ", "fails for the signal");
+	check(access("load.sh.done", F_OK) == 0,
+	      "the commit: ", "returns before load_policy is done");
+	check(runs() == before + 1, "load_policy: ", "does not run once");
+	check(count_modules() == 2,
+	      "the store: ", "is not the one of the commit");
+	check(access(SAVED, F_OK) != 0 && errno == ENOENT,
+	      "the commit: ", "leaves the files of before");
+	check_loaded();
+}
+
 /* The first commit to the writable store, where the policy is that of a
  * read-only store, has the number after the one of that store.  The
  * writable store of before the commit has none. */
@@ -1504,7 +1553,9 @@ int main(void)
 			snprintf(path, sizeof(path), "%s/" INSTALLED, root);
 			assert(selinux_set_policy_root(path) == 0);
 
-			if (i == REFUSED)
+			if (i == SIGNAL)
+				test_signal();
+			else if (i == REFUSED)
 				test_refused();
 			else if (i == SUBS_ONLY)
 				test_subs();

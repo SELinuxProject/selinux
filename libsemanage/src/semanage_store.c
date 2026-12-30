@@ -1771,7 +1771,7 @@ static int semanage_exec_prog(semanage_handle_t *sh, external_prog_t *e,
 			      const char *new_name, const char *old_name)
 {
 	char **argv;
-	pid_t forkval;
+	pid_t forkval, waited;
 	int status = 0;
 
 	argv = split_args(e->path, e->args, new_name, old_name);
@@ -1797,8 +1797,14 @@ static int semanage_exec_prog(semanage_handle_t *sh, external_prog_t *e,
 		return -1;
 	}
 
-	/* parent process.  wait for child to finish */
-	if (waitpid(forkval, &status, 0) == -1 || !WIFEXITED(status)) {
+	/* parent process.  wait for child to finish.  A signal that the
+	 * caller handles ends the wait and not the child: wait again, the
+	 * child is not done and what it does is not to be undone beside
+	 * it. */
+	do {
+		waited = waitpid(forkval, &status, 0);
+	} while (waited == -1 && errno == EINTR);
+	if (waited == -1 || !WIFEXITED(status)) {
 		ERR(sh, "Child process %s did not exit cleanly.", e->path);
 		return -1;
 	}
