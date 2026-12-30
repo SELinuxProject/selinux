@@ -44,12 +44,16 @@ static int test_linkat(int olddirfd, const char *oldpath, int newdirfd,
 		       const char *newpath, int flags);
 static int test_unlink(const char *path);
 static int test_rmdir(const char *path);
+static int test_fstatat(int dirfd, const char *path, struct stat *sb,
+			int flags);
+#define fstatat test_fstatat
 #define rmdir test_rmdir
 #define readdir test_readdir
 #define fopen test_fopen
 #define linkat test_linkat
 #define unlink test_unlink
 #include "../../src/semanage_store.c"
+#undef fstatat
 #undef readdir
 #undef fopen
 #undef linkat
@@ -251,12 +255,26 @@ static bool fail_record_on; /* and at each one after it */
 static int fail_link; /* nor can this one be put back */
 static const char *fail_rmdir; /* this directory cannot be removed */
 
+static int fail_stat; /* no policy up to this version can be looked at */
+static int fail_stat_errno; /* with this error */
+
 static bool is_policy_dir(int fd)
 {
 	struct stat policy_dir, sb;
 
 	return stat(POLICY_DIR, &policy_dir) == 0 && fstat(fd, &sb) == 0 &&
 	       sb.st_dev == policy_dir.st_dev && sb.st_ino == policy_dir.st_ino;
+}
+
+static int test_fstatat(int dirfd, const char *path, struct stat *sb, int flags)
+{
+	if (fail_stat && !strncmp(path, "policy.", 7) &&
+	    path[7 + strspn(path + 7, "0123456789")] == '\0' &&
+	    atoi(path + 7) <= fail_stat && is_policy_dir(dirfd)) {
+		errno = fail_stat_errno;
+		return -1;
+	}
+	return fstatat(dirfd, path, sb, flags);
 }
 
 static struct dirent *test_readdir(DIR *dir)
@@ -397,6 +415,18 @@ static unsigned int image_vers(const char *path)
 	}
 	free(data);
 	return vers;
+}
+
+/* Whether the policy directory has a policy that the loader looks for. */
+static bool has_policy(void)
+{
+	int vers;
+
+	for (vers = sepol_policy_kern_vers_min();
+	     vers <= sepol_policy_kern_vers_max() + 1; vers++)
+		if (exists(policy_vers(vers)))
+			return true;
+	return false;
 }
 
 /* What a commit changes */
@@ -780,6 +810,79 @@ int main(void)
 	assert(run(root, 0, -1, BOOLEAN_ON));
 
 	/*
+	 * A commit installs its policy under a name that was free, as the
+	 * first one does after policy-version is raised: the policy of
+	 * before has a lower version, was not in its way and stays where it
+	 * is.  It is the one to load again when the commit fails, although
+	 * nothing was kept under the name of the policy of the commit.  The
+	 * commit has loaded its policy and cannot be completed: its policy
+	 * is removed, and the one of before is loaded.  The policies of the
+	 * vendor are out of the way for this: they are looked at below.
+	 */
+	assert(rename(VENDOR_DIR, "vendor.away") == 0);
+	assert(run(root, max - 1, -1, BOOLEAN_OFF));
+	assert(!exists(policy_vers(max)));
+	assert(same_file(LOADED, policy_vers(max - 1)));
+	(void)unlink(MESSAGES);
+	fail_record = 2;
+	before = runs();
+	assert(!run(root, 0, -1, BOOLEAN_ON));
+	fail_record = 0;
+	assert(runs() == before + 2);
+	assert(!exists(policy_vers(max)));
+	assert(same_file(LOADED, policy_vers(max - 1)));
+	assert(!exists(SAVED));
+	assert(!has_message("may still be loaded"));
+
+	/*
+	 * The policies of before cannot be looked at when the commit fails.
+	 * One may be a policy all the same, so the loader is run for it.
+	 * Only when they are no longer there is there no policy of before.
+	 */
+	(void)unlink(MESSAGES);
+	fail_record = 2;
+	fail_stat = max - 1;
+	fail_stat_errno = EACCES;
+	before = runs();
+	assert(!run(root, 0, -1, BOOLEAN_ON));
+	assert(runs() == before + 2);
+	assert(!exists(policy_vers(max)));
+	assert(same_file(LOADED, policy_vers(max - 1)));
+	assert(!exists(SAVED));
+	assert(!has_message("may still be loaded"));
+	assert(has_message("Could not stat"));
+	(void)unlink(MESSAGES);
+	fail_record = 2;
+	fail_stat_errno = ENOENT;
+	before = runs();
+	assert(!run(root, 0, -1, BOOLEAN_ON));
+	fail_record = 0;
+	fail_stat = 0;
+	assert(runs() == before + 1);
+	assert(!exists(policy_vers(max)));
+	assert(!exists(SAVED));
+	assert(has_message("may still be loaded"));
+	assert(!has_message("Could not stat"));
+
+	/*
+	 * Its policy is refused, and so is the one of before then: that is
+	 * all that is left, and the next transaction loads it.
+	 */
+	write_file(REFUSE, "");
+	before = runs();
+	assert(!run(root, 0, -1, BOOLEAN_ON));
+	assert(runs() == before + 2);
+	assert(!exists(policy_vers(max)));
+	assert(exists(RECORD));
+	assert(has_message("but the previous policy could not be reloaded"));
+	assert(unlink(REFUSE) == 0);
+	assert(run(root, max - 1, -1, NOTHING));
+	assert(runs() == before + 3);
+	assert(same_file(LOADED, policy_vers(max - 1)));
+	assert(!exists(SAVED));
+	assert(rename("vendor.away", VENDOR_DIR) == 0);
+
+	/*
 	 * A process keeps the paths of its first handle, so a second handle
 	 * with a lower policy-version installs a policy of that version
 	 * under the name of the first.  That file is not removed, and no
@@ -789,6 +892,38 @@ int main(void)
 	assert(image_vers(policy_vers(max)) == (unsigned int)max - 1);
 	assert(exists(policy_vers(max + 1)));
 	assert(!exists(SAVED));
+
+	/*
+	 * The same with a policy of the vendor and none of ours: the policy
+	 * loader takes that one when the policy of the commit is removed.
+	 * The loader of the test does not look there, so only its runs are
+	 * counted.  Without the policy of the vendor there is none to load
+	 * again, and the commit says so.
+	 */
+	(void)unlink(policy_vers(max - 2));
+	(void)unlink(policy_vers(max - 1));
+	assert(unlink(policy_vers(max)) == 0);
+	assert(unlink(policy_vers(max + 1)) == 0);
+	assert(!has_policy());
+	assert(exists(vendor_vers(max - 1)));
+	(void)unlink(MESSAGES);
+	fail_record = 2;
+	before = runs();
+	assert(!run(root, 0, -1, BOOLEAN_OFF));
+	fail_record = 0;
+	assert(runs() == before + 2);
+	assert(!has_policy());
+	assert(!exists(SAVED));
+	assert(!has_message("may still be loaded"));
+	assert(unlink(vendor_vers(max - 1)) == 0);
+	assert(unlink(vendor_vers(max - 2)) == 0);
+	fail_record = 2;
+	before = runs();
+	assert(!run(root, 0, -1, BOOLEAN_OFF));
+	fail_record = 0;
+	assert(runs() == before + 1);
+	assert(!exists(SAVED));
+	assert(has_message("may still be loaded"));
 
 	assert(chdir("/") == 0);
 	assert(nftw(root, remove_entry, 16, FTW_DEPTH | FTW_PHYS) == 0);

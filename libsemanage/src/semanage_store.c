@@ -2070,49 +2070,76 @@ static bool semanage_is_kernel_policy(const char *entry, const char *name,
  * the way like one of ours.  Returns 0 if there is none, -1 if there is
  * one or if that could not be found out.
  */
-static int semanage_check_vendor_policies(semanage_handle_t *sh)
+/* The installed kernel policy is <policy directory>/<name>.<version>.  Set
+ * @name to the name, @prefix_len to its length up to the version and
+ * @installed to the version, and compose in @fn the directory of the vendor
+ * that the policy loader looks for such a file in as well.  Returns 0 on
+ * success, -1 on error.
+ */
+static int semanage_vendor_policy_dir(semanage_handle_t *sh, char *fn,
+				      size_t size, const char **name,
+				      size_t *prefix_len,
+				      unsigned long *installed)
 {
 	const char *dst =
 		semanage_final_path(SEMANAGE_FINAL_SELINUX, SEMANAGE_KERNEL);
 	const char *toplevel = semanage_final_path(SEMANAGE_FINAL_SELINUX,
 						   SEMANAGE_FINAL_TOPLEVEL);
 	const char *root = semanage_root();
-	const char *name, *vers, *store;
-	size_t prefix_len;
-	unsigned long installed, value;
-	long loadable;
-	char fn[PATH_MAX];
-	struct dirent *entry;
-	DIR *dir;
-	int ret, status = 0;
+	const char *vers, *store;
+	int ret;
 
-	name = strrchr(dst, '/');
-	vers = name ? strrchr(name, '.') : NULL;
+	*name = strrchr(dst, '/');
+	vers = *name ? strrchr(*name, '.') : NULL;
 	if (!vers || !isdigit((unsigned char)vers[1]) ||
 	    strlen(toplevel) < strlen(root) + strlen(selinux_path()) ||
 	    strncmp(dst, toplevel, strlen(toplevel)) != 0) {
 		ERR(sh, "Unable to compose the final paths.");
 		return -1;
 	}
-	name++;
+	(*name)++;
 	vers++;
-	prefix_len = vers - name;
-	installed = strtoul(vers, NULL, 10);
+	*prefix_len = vers - *name;
+	*installed = strtoul(vers, NULL, 10);
 	store = toplevel + strlen(root) + strlen(selinux_path());
 
 	/* the directory of dst, below the directory of the vendor */
-	ret = snprintf(fn, sizeof(fn), "%s" SEMANAGE_VENDOR_SELINUX "%s%.*s",
-		       root, store, (int)(name - 1 - dst - strlen(toplevel)),
+	ret = snprintf(fn, size, "%s" SEMANAGE_VENDOR_SELINUX "%s%.*s", root,
+		       store, (int)(*name - 1 - dst - strlen(toplevel)),
 		       dst + strlen(toplevel));
-	if (ret < 0 || (size_t)ret >= sizeof(fn)) {
+	if (ret < 0 || (size_t)ret >= size) {
 		ERR(sh, "Unable to compose the final paths.");
 		return -1;
 	}
+	return 0;
+}
 
-	/* as selinux_mkload_policy() has it */
-	loadable = sepol_policy_kern_vers_max();
+/* The highest version of a policy that the policy loader takes, as
+ * selinux_mkload_policy() has it.
+ */
+static unsigned long semanage_loadable_version(void)
+{
+	long loadable = sepol_policy_kern_vers_max();
+
 	if (security_policyvers() > loadable)
 		loadable = security_policyvers();
+	return loadable;
+}
+
+static int semanage_check_vendor_policies(semanage_handle_t *sh)
+{
+	const char *name;
+	size_t prefix_len;
+	unsigned long installed, value;
+	unsigned long loadable = semanage_loadable_version();
+	char fn[PATH_MAX];
+	struct dirent *entry;
+	DIR *dir;
+	int status = 0;
+
+	if (semanage_vendor_policy_dir(sh, fn, sizeof(fn), &name, &prefix_len,
+				       &installed) < 0)
+		return -1;
 
 	dir = opendir(fn);
 	if (dir == NULL) {
@@ -2135,7 +2162,7 @@ static int semanage_check_vendor_policies(semanage_handle_t *sh)
 		if (!semanage_is_kernel_policy(entry->d_name, name, prefix_len,
 					       &value))
 			continue;
-		if (value > installed && value <= (unsigned long)loadable) {
+		if (value > installed && value <= loadable) {
 			ERR(sh,
 			    "%s/%s would be loaded in place of the policy of version %lu that is to be installed. Set policy-version to %lu or higher in semanage.conf.",
 			    fn, entry->d_name, installed, value);
@@ -2174,6 +2201,84 @@ static int semanage_kernel_policy_name(semanage_handle_t *sh, char *dir,
 	*prefix_len = vers + 1 - *name;
 	*installed = strtoul(vers + 1, NULL, 10);
 	return 0;
+}
+
+/* Tell whether @dir has a kernel policy that the policy loader takes, other
+ * than the one of the version @skip if that is not 0.  Returns 1 if it has
+ * one, 0 if not, and -1 if that could not be found out: the directory
+ * cannot be read, or an entry with the name of a policy cannot be looked
+ * at.
+ */
+static int semanage_dir_has_policy(semanage_handle_t *sh, const char *path,
+				   const char *name, size_t prefix_len,
+				   unsigned long skip)
+{
+	unsigned long loadable = semanage_loadable_version();
+	unsigned long value;
+	struct dirent *entry;
+	struct stat sb;
+	DIR *dir = opendir(path);
+	int status = 0;
+
+	if (dir == NULL) {
+		if (errno == ENOENT || errno == ENOTDIR)
+			return 0;
+		ERR(sh, "Could not open directory %s.", path);
+		return -1;
+	}
+	while (status == 0) {
+		errno = 0;
+		entry = readdir(dir);
+		if (entry == NULL) {
+			if (errno != 0) {
+				ERR(sh, "Could not read directory %s.", path);
+				status = -1;
+			}
+			break;
+		}
+		if (!semanage_is_kernel_policy(entry->d_name, name, prefix_len,
+					       &value) ||
+		    value > loadable || (skip && value == skip))
+			continue;
+		if (fstatat(dirfd(dir), entry->d_name, &sb,
+			    AT_SYMLINK_NOFOLLOW) < 0) {
+			/* removed since it was read: not there.  With any
+			 * other error it may be a policy. */
+			if (errno == ENOENT)
+				continue;
+			ERR(sh, "Could not stat %s/%s.", path, entry->d_name);
+			status = -1;
+		} else if (S_ISREG(sb.st_mode) || S_ISLNK(sb.st_mode)) {
+			status = 1;
+		}
+	}
+	closedir(dir);
+	return status;
+}
+
+/* Tell whether the policy loader finds a kernel policy without the one that
+ * the commit installs: in the policy directory under another version, or in
+ * the directory of the vendor.  @skip is the version of that policy.
+ * Returns 1 if it does, 0 if not, and -1 if that could not be found out.
+ */
+static int semanage_other_policy(semanage_handle_t *sh, unsigned long skip)
+{
+	char path[PATH_MAX];
+	const char *name;
+	size_t prefix_len;
+	unsigned long installed;
+	int status;
+
+	if (semanage_kernel_policy_name(sh, path, sizeof(path), &name,
+					&prefix_len, &installed) < 0)
+		return -1;
+	status = semanage_dir_has_policy(sh, path, name, prefix_len, skip);
+	if (status != 0)
+		return status;
+	if (semanage_vendor_policy_dir(sh, path, sizeof(path), &name,
+				       &prefix_len, &installed) < 0)
+		return -1;
+	return semanage_dir_has_policy(sh, path, name, prefix_len, 0);
 }
 
 struct semanage_prev;
@@ -2451,6 +2556,24 @@ struct semanage_prev {
 	unsigned long higher[SEMANAGE_FINAL_PREV_HIGHER];
 	unsigned int num_higher;
 };
+
+/* Tell whether there is a policy to load again when the files that @prev
+ * names are the installed ones: the commit has installed a policy, which it
+ * may have loaded, and the policy loader finds one without it.  That is the
+ * policy that the commit has replaced or one with a higher version that it
+ * has removed.  If the commit has installed its policy under a name that
+ * was free, it is a policy with a lower version or one of the vendor, which
+ * were not in its way and are where they were.  A policy is taken to be
+ * there if that cannot be found out.
+ */
+static bool semanage_prev_loads(semanage_handle_t *sh,
+				const struct semanage_prev *prev)
+{
+	if (prev->file[SEMANAGE_KERNEL] == PREV_KEPT || prev->num_higher)
+		return true;
+	return prev->file[SEMANAGE_KERNEL] == PREV_ABSENT &&
+	       semanage_other_policy(sh, prev->kernel) != 0;
+}
 
 /* Compose in @suffix what the installed kernel policy of version @vers has
  * after the directory of the installed files.  Return 0 on success, -1 on
@@ -2966,9 +3089,7 @@ static int semanage_save_final(semanage_handle_t *sh, const bool *exists,
 	case 0:
 		break;
 	case 1:
-		if (loads &&
-		    (prev->file[SEMANAGE_KERNEL] == PREV_KEPT ||
-		     prev->num_higher) &&
+		if (loads && semanage_prev_loads(sh, prev) &&
 		    semanage_reload_note(sh) < 0)
 			return -1;
 		if (semanage_restore_final(sh, prev, false) == 0)
@@ -3176,12 +3297,13 @@ static int semanage_restore_final(semanage_handle_t *sh,
 			status = -1;
 	}
 
-	/* One of the policies with a higher version is the one to load.
-	 * Every file is back when it is loaded: that it cannot be loaded is
-	 * then all that is left, and the caller says so. */
+	/* One of the policies with a higher version is the one to load, or
+	 * one that was not in the way of the commit, if its own policy has
+	 * no file of before.  Every file is back when it is loaded: that it
+	 * cannot be loaded is then all that is left, and the caller says
+	 * so. */
 	if (status == 0 && load && sh->do_reload &&
-	    (prev->file[SEMANAGE_KERNEL] == PREV_KEPT || prev->num_higher) &&
-	    semanage_load_final(sh) != 0)
+	    semanage_prev_loads(sh, prev) && semanage_load_final(sh) != 0)
 		return 1;
 
 	if (status == 0 && semanage_forget_final(sh) < 0)
@@ -3496,8 +3618,7 @@ int semanage_recover_final(semanage_handle_t *sh)
 		 * policy by default where SELinux is disabled, and never the
 		 * one of another store. */
 		if (status == 0 && !sh->do_reload &&
-		    (prev.file[SEMANAGE_KERNEL] == PREV_KEPT ||
-		     prev.num_higher)) {
+		    semanage_prev_loads(sh, &prev)) {
 			errsv = errno;
 			skipped = is_selinux_enabled() > 0 &&
 				  semanage_final_is_loaded(sh) > 0;
@@ -3665,7 +3786,7 @@ static int semanage_commit_sandbox(semanage_handle_t *sh, bool loads)
 	/* Whether there is no policy to load again once the one of this
 	 * commit is loaded.  It is noted here: the record is read again
 	 * when the commit fails, and that need not work. */
-	no_policy = prev.file[SEMANAGE_KERNEL] != PREV_KEPT && !prev.num_higher;
+	no_policy = !semanage_prev_loads(sh, &prev);
 	if (semanage_get_active_lock(sh) < 0) {
 		(void)semanage_forget_final(sh);
 		return -1;
