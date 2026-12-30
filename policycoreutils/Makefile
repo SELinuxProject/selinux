@@ -12,6 +12,14 @@ all install relabel clean:
 		(cd $$subdir && $(MAKE) $@) || exit 1; \
 	done
 
+# for tests/test_semodule_noreload.sh
+tests/loaded_store.so: tests/loaded_store.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -shared -fPIC -o $@ $< $(LIBSELINUX_LDLIBS)
+
+clean: clean-tests
+clean-tests:
+	rm -f tests/loaded_store.so
+
 TEST_LD_LIBRARY_PATH = $(CURDIR)/../libselinux/src:$(CURDIR)/../libsepol/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}
 
 test:
@@ -29,6 +37,8 @@ test:
 	(cd semodule && $(MAKE) semodule)
 	LD_LIBRARY_PATH="$(CURDIR)/../libsemanage/src:$(TEST_LD_LIBRARY_PATH)" sh ./tests/test_semodule_lock_wait.sh
 	LD_LIBRARY_PATH="$(CURDIR)/../libsemanage/src:$(TEST_LD_LIBRARY_PATH)" sh ./tests/test_semodule_priority.sh
+	$(MAKE) tests/loaded_store.so
+	LD_LIBRARY_PATH="$(CURDIR)/../libsemanage/src:$(TEST_LD_LIBRARY_PATH)" sh ./tests/test_semodule_noreload.sh
 	(cd run_init && $(MAKE) open_init_pty)
 	sh ./tests/test_open_init_pty_eof.sh
 	sh ./tests/test_open_init_pty_echo.sh

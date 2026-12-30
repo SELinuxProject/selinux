@@ -153,6 +153,12 @@ static int semanage_set_boolean_list(size_t boolcnt, SELboolean *boollist)
 	if (semanage_connect(handle) < 0)
 		goto err;
 
+	/* Before the transaction begins, not only before the commit:
+	 * beginning a transaction recovers from an earlier failed commit,
+	 * which reloads the previous policy. */
+	if (no_reload)
+		semanage_set_reload(handle, 0);
+
 	if (semanage_begin_transaction(handle) < 0)
 		goto err;
 
@@ -194,8 +200,6 @@ static int semanage_set_boolean_list(size_t boolcnt, SELboolean *boollist)
 		boolean = NULL;
 	}
 
-	if (no_reload)
-		semanage_set_reload(handle, 0);
 	if (semanage_commit(handle) < 0) {
 		fprintf(stderr, "Failed to commit changes to booleans: %m\n");
 		goto err;

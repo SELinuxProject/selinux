@@ -484,6 +484,12 @@ int main(int argc, char *argv[])
 		}
 	}
 
+	/* Before the transaction begins, not only before the commit:
+	 * beginning a transaction recovers from an earlier failed commit,
+	 * which reloads the previous policy. */
+	if (no_reload)
+		semanage_set_reload(sh, 0);
+
 	if (build || check_ext_changes) {
 		if ((result = semanage_begin_transaction(sh)) < 0) {
 			fprintf(stderr,
@@ -916,8 +922,6 @@ cleanup_disable:
 	if (commit) {
 		if (verbose)
 			printf("Committing changes:\n");
-		if (no_reload)
-			semanage_set_reload(sh, 0);
 		if (build)
 			semanage_set_rebuild(sh, 1);
 		if (check_ext_changes)

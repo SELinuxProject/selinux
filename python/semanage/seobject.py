@@ -337,6 +337,11 @@ class semanageRecords:
     def begin(self):
         if semanageRecords.transaction:
             return
+        # Before the transaction begins, not only before the commit:
+        # beginning a transaction recovers from an earlier failed commit,
+        # which reloads the previous policy.
+        if self.noreload:
+            semanage_set_reload(self.sh, 0)
         rc = semanage_begin_transaction(self.sh)
         if rc < 0:
             raise ValueError(_("Could not start semanage transaction"))

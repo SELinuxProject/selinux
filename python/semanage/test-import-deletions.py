@@ -810,6 +810,46 @@ class ImportDeletionsTests(unittest.TestCase):
         semanage.semanage_set_reload(self.sh, 0)
         self.assertEqual(self.do_import(OPT, self.specs), [["/srv(/.*)?", "/opt(/.*)?"]])
 
+    def test_noreload_while_loads_are_refused(self):
+        # Every load of a policy is refused, as it is once
+        # secure_mode_policyload is set. A commit fails, and the policy of
+        # before cannot be loaded again either: libsemanage leaves that to
+        # the next transaction, which undoes the commit when it begins. A
+        # transaction of semanage -N loads no policy for that either, and
+        # so it is the one that can still be made.
+        loader = os.path.join(self.root, "load.sh")
+        with open(loader) as f:
+            saved = f.read()
+
+        def put_loader_back():
+            with open(loader, "w") as f:
+                f.write(saved)
+
+        self.addCleanup(put_loader_back)
+        with open(loader, "w") as f:
+            f.write("exit 1\n")
+        selinux = seobject.selinux
+        system = selinux.selinux_policy_root()
+        if system:
+            self.addCleanup(selinux.selinux_set_policy_root, system)
+        installed = os.path.join(self.root, "etc", "selinux", STORE)
+        self.assertEqual(selinux.selinux_set_policy_root(installed), 0)
+        semanage.semanage_set_reload(self.sh, 1)
+        self.addCleanup(semanage.semanage_set_reload, self.sh, 0)
+        record = os.path.join(installed, ".semanage-prev", "record")
+
+        # without -N
+        with mock.patch.object(sys, "stderr", io.StringIO()), \
+                mock.patch.object(seobject, "semanage_set_reload", lambda sh, load: None), \
+                self.assertRaises((ValueError, OSError)):
+            self.do_import(SRV, self.specs)
+        self.assertFalse(seobject.semanageRecords.transaction)
+        self.assertTrue(os.path.exists(record))
+
+        # with -N
+        self.assertEqual(self.do_import(OPT, self.specs), [["/opt(/.*)?"]])
+        self.assertFalse(os.path.exists(record))
+
     def test_restoring_cannot_start(self):
         # The transaction that puts back cannot begin: the import still
         # ends with its own failure, and says what was not done.
