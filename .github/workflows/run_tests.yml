@@ -13,6 +13,7 @@ jobs:
           - {python: '3.14', ruby: '3.3'}
           - {python: '3.14', ruby: '3.3', other: 'test-flags-override'}
           - {python: '3.14', ruby: '3.3', other: 'test-debug'}
+          - {python: '3.14', ruby: '3.3', other: 'component-flags'}
           - {python: '3.14', ruby: '3.3', other: 'linker-bfd'}
           # Test several Python versions with the latest Ruby version
           - {python: '3.13', ruby: '3.3'}

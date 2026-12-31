@@ -12,7 +12,7 @@ inputs:
     description: Compiler to use (gcc or clang)
     required: true
   other:
-    description: Additional build variant (test-flags-override, test-debug, linker-bfd, linker-gold, sanitizers)
+    description: Additional build variant (test-flags-override, test-debug, component-flags, linker-bfd, linker-gold, sanitizers)
     required: false
     default: ''
 
@@ -98,6 +98,10 @@ runs:
         elif [ "${{ inputs.other }}" = "test-debug" ] ; then
             # Test that debug build works fine
             EXPLICIT_MAKE_VARS="DEBUG=1"
+        elif [ "${{ inputs.other }}" = "component-flags" ] ; then
+            # Test the default flags of each component's own Makefile, which
+            # the top-level Makefile otherwise replaces with its own
+            EXPLICIT_MAKE_VARS="COMPONENT_CFLAGS=1"
         elif [ "${{ inputs.other }}" = "sanitizers" ] ; then
             sanitizers='-fsanitize=address,undefined'
             EXPLICIT_MAKE_VARS="CFLAGS='-g -I$DESTDIR/usr/include $sanitizers' LDFLAGS='-L$DESTDIR/usr/lib $sanitizers' LDLIBS= CPPFLAGS= OPT_SUBDIRS="

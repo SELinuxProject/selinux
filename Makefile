@@ -6,10 +6,13 @@ DISTCLEANSUBDIRS=libselinux libsemanage
 
 CLANG_FORMAT ?= clang-format
 
+# With COMPONENT_CFLAGS=1 no CFLAGS are set here, and each component is
+# built with the default flags of its own Makefile, as it is when it is
+# built by itself.
 ifeq ($(DEBUG),1)
 	export CFLAGS = -g3 -O0 -gdwarf-2 -fno-strict-aliasing -Wall -Wshadow -Werror
 	export LDFLAGS = -g
-else
+else ifneq ($(COMPONENT_CFLAGS),1)
 	export CFLAGS ?= -O2 -Werror -Wall -Wextra \
 		-Wfloat-equal \
 		-Wformat=2 \
@@ -37,9 +40,15 @@ ifneq ($(DESTDIR),)
 	LIBDIR ?= $(DESTDIR)$(PREFIX)/lib
 	LIBSEPOLA ?= $(LIBDIR)/libsepol.a
 
+# CFLAGS set here would replace those of the components
+ifeq ($(COMPONENT_CFLAGS),1)
+	CPPFLAGS += -I$(DESTDIR)$(PREFIX)/include
+	export CPPFLAGS
+else
 	CFLAGS += -I$(DESTDIR)$(PREFIX)/include
-	LDFLAGS += -L$(DESTDIR)$(PREFIX)/lib -L$(LIBDIR)
 	export CFLAGS
+endif
+	LDFLAGS += -L$(DESTDIR)$(PREFIX)/lib -L$(LIBDIR)
 	export LDFLAGS
 	export LIBSEPOLA
 endif
