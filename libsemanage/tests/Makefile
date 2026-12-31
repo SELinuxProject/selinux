@@ -15,7 +15,26 @@ override LDLIBS += -lcunit -lbz2 -laudit -lselinux -lsepol $(PCRE2_LDLIBS)
 OBJECTS = $(SOURCES:.c=.o)
 POLICIES = $(CILS:.cil=.policy)
 
-all: $(EXECUTABLE) $(POLICIES) test-config-empty test-ro-store-self
+# With link time optimization a test cannot rely on -Wl,--wrap.  A call from
+# one object of the link to a function that another of them defines is settled
+# before the linker can wrap it.  And where the compiler sees a test and the
+# library as one, it takes the wrapper of a C library function for that
+# function.  Whether a test then fails depends on the compiler and on the
+# host, so every test that wraps a function is left out of a build with -flto.
+# It is not built then either: it is a prerequisite of $(TEST_THAT_WRAPS),
+# which is the target test without -flto and a target that nothing asks for
+# with it.
+ifeq (,$(findstring -flto,$(CFLAGS) $(LDFLAGS)))
+NOT_WITH_LTO =
+TEST_THAT_WRAPS = test
+else
+NOT_WITH_LTO = @echo "left out with -flto:"
+TEST_THAT_WRAPS = not-with-lto
+endif
+.PHONY: not-with-lto
+
+all: $(EXECUTABLE) $(POLICIES) test-ro-store-self
+$(TEST_THAT_WRAPS): test-config-empty
 
 $(EXECUTABLE): $(OBJECTS) ../src/libsemanage.a
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -79,64 +98,65 @@ clean distclean:
 	rm -f test-pending-user
 	rm -f test-failed-commit
 
-test: all test-genhomedircon-parent test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-genhomedircon-user-home test-genhomedircon-default-root test-pending-user test-genhomedircon-minuid test-genhomedircon-conflict
+$(TEST_THAT_WRAPS): test-genhomedircon-parent test-genhomedircon-user-home test-genhomedircon-default-root test-genhomedircon-minuid
+test: all test-ro-store-policydb test-read-lock-release test-install-stale-disabled test-ro-store-clear test-pending-user test-genhomedircon-conflict
 	./$(EXECUTABLE)
-	./test-config-empty
-	./test-genhomedircon-parent
+	$(NOT_WITH_LTO) ./test-config-empty
+	$(NOT_WITH_LTO) ./test-genhomedircon-parent
 	./test-ro-store-policydb
 	./test-ro-store-self
 	./test-read-lock-release
 	./test-install-stale-disabled
 	./test-ro-store-clear
 	./test-stale-linked
-	./test-genhomedircon-user-home
-	./test-genhomedircon-default-root
+	$(NOT_WITH_LTO) ./test-genhomedircon-user-home
+	$(NOT_WITH_LTO) ./test-genhomedircon-default-root
 	./test-genhomedircon-conflict
 	./test-pending-user
 	./test-failed-commit
-	./test-failed-install
+	$(NOT_WITH_LTO) ./test-failed-install
 	./test-ro-store-unreadable
 	./test-ro-store-cil-cache
-	./test-genhomedircon-minuid
+	$(NOT_WITH_LTO) ./test-genhomedircon-minuid
 	./test-ro-store-records
 	./test-verify-kernel
 	./test-verify-linked
-	./test-genhomedircon-shells
-	./test-genhomedircon-nested
+	$(NOT_WITH_LTO) ./test-genhomedircon-shells
+	$(NOT_WITH_LTO) ./test-genhomedircon-nested
 	./test-stale-kernel-policy
-	./test-genhomedircon-libuser
-	./test-genhomedircon-slashes
+	$(NOT_WITH_LTO) ./test-genhomedircon-libuser
+	$(NOT_WITH_LTO) ./test-genhomedircon-slashes
 	./test-ro-store-commit-num
 	./test-genhomedircon-ignoredirs
 	./test-check-ext-changes
 	./test-activedb-flush
-	./test-genhomedircon-login-defs
+	$(NOT_WITH_LTO) ./test-genhomedircon-login-defs
 	./test-record-read-error
-	./test-active-modules-error
+	$(NOT_WITH_LTO) ./test-active-modules-error
 	./test-commit-last-module
 	./test-parse-optional-str
 	./test-parse-fetch-int
-	./test-split-args-oom
+	$(NOT_WITH_LTO) ./test-split-args-oom
 	./test-port-legacy-range
-	./test-setfiles-link
+	$(NOT_WITH_LTO) ./test-setfiles-link
 	./test-refresh-cil-checksum
-	./test-genhomedircon-group
-	./test-seuser-duplicate
-	./test-seuser-audit
+	$(NOT_WITH_LTO) ./test-genhomedircon-group
+	$(NOT_WITH_LTO) ./test-seuser-duplicate
+	$(NOT_WITH_LTO) ./test-seuser-audit
 	./test-final-stat-error
 	./test-split-fc
 	./test-findval-indent
-	./test-cache-serial-error
+	$(NOT_WITH_LTO) ./test-cache-serial-error
 	./test-install-file-ext
-	./test-genhomedircon-null-user
-	./test-genhomedircon-member-name
-	./test-genhomedircon-replace
-	./test-genhomedircon-context
+	$(NOT_WITH_LTO) ./test-genhomedircon-null-user
+	$(NOT_WITH_LTO) ./test-genhomedircon-member-name
+	$(NOT_WITH_LTO) ./test-genhomedircon-replace
+	$(NOT_WITH_LTO) ./test-genhomedircon-context
 	./test-copy-file-tmp
 	./test-hll-filter
-	./test-genhomedircon-fcontext-pcre
-	./test-genhomedircon-mapped-homes
-	./test-genhomedircon-shell
+	$(NOT_WITH_LTO) ./test-genhomedircon-fcontext-pcre
+	$(NOT_WITH_LTO) ./test-genhomedircon-mapped-homes
+	$(NOT_WITH_LTO) ./test-genhomedircon-shell
 
 test-config-empty: regression/test_config_empty.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=strdup $(LDLIBS)
@@ -154,13 +174,13 @@ test: test-failed-commit
 test-failed-commit: regression/test_failed_commit.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-test: test-failed-install
+$(TEST_THAT_WRAPS): test-failed-install
 
-test: test-genhomedircon-libuser
+$(TEST_THAT_WRAPS): test-genhomedircon-libuser
 test-genhomedircon-libuser: regression/test_genhomedircon_libuser.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< ../src/libsemanage.a -Wl,--wrap=fopen -Wl,--wrap=stat $(LDLIBS)
 
-test: test-genhomedircon-slashes
+$(TEST_THAT_WRAPS): test-genhomedircon-slashes
 SLASHES_WRAPS = semanage_findval semanage_findval_last sepol_context_check getpwent setpwent endpwent getpwnam_r fopen stat semanage_fcontext_iterate
 test-genhomedircon-slashes: regression/test_genhomedircon_slashes.c ../src/genhomedircon.c ../src/path_subs.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/path_subs.c ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(SLASHES_WRAPS)) $(LDLIBS)
@@ -176,11 +196,11 @@ test: test-stale-kernel-policy
 test-stale-kernel-policy: regression/test_stale_kernel_policy.c ../src/libsemanage.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-test: test-genhomedircon-nested
+$(TEST_THAT_WRAPS): test-genhomedircon-nested
 test-genhomedircon-nested: regression/test_genhomedircon_nested.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(SHELLS_WRAPS)) $(LDLIBS)
 
-test: test-genhomedircon-shells
+$(TEST_THAT_WRAPS): test-genhomedircon-shells
 SHELLS_WRAPS = semanage_findval semanage_findval_last getpwent setpwent endpwent fopen stat semanage_fcontext_iterate
 test-genhomedircon-shells: regression/test_genhomedircon_shells.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(SHELLS_WRAPS)) $(LDLIBS)
@@ -205,7 +225,7 @@ test-genhomedircon-ignoredirs: regression/test_genhomedircon_ignoredirs.c ../src
 test-activedb-flush: regression/test_activedb_flush.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-test: test-genhomedircon-login-defs
+$(TEST_THAT_WRAPS): test-genhomedircon-login-defs
 LOGIN_DEFS_WRAPS = getpwent setpwent endpwent fopen stat semanage_fcontext_iterate
 test-genhomedircon-login-defs: regression/test_genhomedircon_login_defs.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(LOGIN_DEFS_WRAPS)) $(LDLIBS)
@@ -282,7 +302,7 @@ test: test-parse-fetch-int
 test-parse-fetch-int: regression/test_parse_fetch_int.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-test: test-split-args-oom
+$(TEST_THAT_WRAPS): test-split-args-oom
 test-split-args-oom: regression/test_split_args_oom.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=free $(LDLIBS)
 
@@ -291,7 +311,7 @@ test-commit-last-module: regression/test_commit_last_module.c ../src/libsemanage
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 ALLOC_WRAPS = malloc calloc realloc strdup
-test: test-active-modules-error
+$(TEST_THAT_WRAPS): test-active-modules-error
 test-active-modules-error: regression/test_active_modules_error.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(ALLOC_WRAPS)) $(LDLIBS)
 
@@ -299,11 +319,11 @@ test: test-port-legacy-range
 test-port-legacy-range: regression/test_port_legacy_range.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-test: test-setfiles-link
+$(TEST_THAT_WRAPS): test-setfiles-link
 test-setfiles-link: regression/test_setfiles_link.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=selinux_restorecon -o $@ $^ $(LDLIBS)
 
-test: test-cache-serial-error
+$(TEST_THAT_WRAPS): test-cache-serial-error
 test-cache-serial-error: regression/test_cache_serial_error.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=semanage_direct_get_serial $(LDLIBS)
 
@@ -319,11 +339,11 @@ test: test-final-stat-error
 test-final-stat-error: regression/test_final_stat_error.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-test: test-seuser-duplicate
+$(TEST_THAT_WRAPS): test-seuser-duplicate
 test-seuser-duplicate: regression/test_seuser_duplicate.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -Wl,--wrap=audit_open $(LDLIBS)
 
-test: test-seuser-audit
+$(TEST_THAT_WRAPS): test-seuser-audit
 SEUSER_AUDIT_WRAPS = audit_open audit_close audit_log_semanage_message
 test-seuser-audit: regression/test_seuser_audit.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(addprefix -Wl$(COMMA)--wrap=,$(SEUSER_AUDIT_WRAPS)) $(LDLIBS)
@@ -332,26 +352,26 @@ test: test-install-file-ext
 test-install-file-ext: regression/test_install_file_ext.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-test: test-genhomedircon-group
+$(TEST_THAT_WRAPS): test-genhomedircon-group
 GROUP_WRAPS = getgrnam_r getpwnam_r getpwent setpwent endpwent semanage_path_subs_canonicalize semanage_fcontext_iterate malloc
 test-genhomedircon-group: regression/test_genhomedircon_group.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(GROUP_WRAPS)) $(LDLIBS)
 
-test: test-genhomedircon-null-user
+$(TEST_THAT_WRAPS): test-genhomedircon-null-user
 NULL_USER_WRAPS = semanage_seuser_list semanage_user_list semanage_user_query semanage_fcontext_iterate getpwnam_r getgrnam_r getpwent setpwent endpwent
 test-genhomedircon-null-user: regression/test_genhomedircon_null_user.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(NULL_USER_WRAPS)) $(LDLIBS)
 
-test: test-genhomedircon-member-name
+$(TEST_THAT_WRAPS): test-genhomedircon-member-name
 MEMBER_NAME_WRAPS = semanage_seuser_list semanage_user_list semanage_fcontext_iterate sepol_context_check getpwnam_r getgrnam_r getpwent setpwent endpwent
 test-genhomedircon-member-name: regression/test_genhomedircon_member_name.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(MEMBER_NAME_WRAPS)) $(LDLIBS)
 
-test: test-genhomedircon-replace
+$(TEST_THAT_WRAPS): test-genhomedircon-replace
 test-genhomedircon-replace: regression/test_genhomedircon_replace.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libsemanage.a -Wl,--wrap=sepol_context_check $(LDLIBS)
 
-test: test-genhomedircon-context
+$(TEST_THAT_WRAPS): test-genhomedircon-context
 CONTEXT_WRAPS = sepol_context_check sepol_policydb_mls_enabled
 test-genhomedircon-context: regression/test_genhomedircon_context.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(CONTEXT_WRAPS)) $(LDLIBS)
@@ -370,14 +390,14 @@ test-hll-filter: regression/test_hll_filter.c ../src/libsemanage.a
 
 FCONTEXT_PCRE_WRAPS = semanage_findval semanage_findval_last getpwent setpwent endpwent fopen stat semanage_fcontext_iterate
 MAPPED_HOMES_WRAPS = semanage_seuser_list semanage_user_list semanage_user_query getpwnam_r getpwent setpwent endpwent semanage_findval semanage_findval_last sepol_policydb_mls_enabled sepol_context_check
-test: test-genhomedircon-mapped-homes
+$(TEST_THAT_WRAPS): test-genhomedircon-mapped-homes
 test-genhomedircon-mapped-homes: regression/test_genhomedircon_mapped_homes.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(MAPPED_HOMES_WRAPS)) $(LDLIBS)
 
 SHELL_WRAPS = semanage_findval semanage_findval_last getpwent setpwent endpwent fopen stat semanage_fcontext_iterate
-test: test-genhomedircon-shell
+$(TEST_THAT_WRAPS): test-genhomedircon-shell
 test-genhomedircon-shell: regression/test_genhomedircon_shell.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(SHELL_WRAPS)) $(LDLIBS)
-test: test-genhomedircon-fcontext-pcre
+$(TEST_THAT_WRAPS): test-genhomedircon-fcontext-pcre
 test-genhomedircon-fcontext-pcre: regression/test_genhomedircon_fcontext_pcre.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(FCONTEXT_PCRE_WRAPS)) $(LDLIBS)
