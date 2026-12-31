@@ -127,6 +127,7 @@ test: test-substitution-hash test-readable-fallback test-auxiliary-duplicates te
 	$(NOT_WITH_LTO) ./test-matchpathcon-verify
 	$(NOT_WITH_LTO) ./test-restorecon-mounts
 	$(NOT_WITH_LTO) ./test-class-cache-flush
+	./test-context-bytes
 
 clean:
 	rm -f test-config-mode
@@ -181,6 +182,7 @@ clean:
 	rm -f test-restorecon-foreign-proc
 	rm -f test-compare-order
 	rm -f test-validate-lifetime
+	rm -f test-context-bytes
 	rm -f test-matchpathcon-verify
 	rm -f test-matchpathcon-realpath
 	rm -f test-restorecon-mounts
@@ -436,6 +438,10 @@ test-compare-order: test_compare_order.c ../src/libselinux.a
 
 test: test-validate-lifetime
 test-validate-lifetime: test_validate_lifetime.c ../src/libselinux.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
+
+test: test-context-bytes
+test-context-bytes: test_context_bytes.c ../src/libselinux.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PCRE_LDLIBS) -ldl -pthread
 
 $(TEST_THAT_WRAPS): test-class-cache-flush

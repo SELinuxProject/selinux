@@ -166,7 +166,7 @@ translation.
 .BR selinux_check_access ()
 is used to check if the source context has the access permission for the specified class on the target context.
 The contexts are translated to their raw form, and the raw contexts are written into the audit message
-without escaping, also if they are not valid: see
+as they are, also if the loaded policy does not accept them: see
 .BR avc_context_to_sid (3).
 
 .BR selinux_check_passwd_access ()
@@ -185,6 +185,12 @@ function.
 .
 .SH "RETURN VALUE"
 Returns zero on success or \-1 on error.
+A raw context that has white space, a control character or a byte that is not
+ASCII is not sent to the kernel, which would take what follows the white space
+for the next part of the query: the call fails with
+.BR EINVAL .
+The same holds for the user name given to
+.BR security_compute_user ().
 .
 .SH "THREAD SAFETY"
 .sp

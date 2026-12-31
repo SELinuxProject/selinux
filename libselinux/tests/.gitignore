@@ -69,6 +69,7 @@ test-restorecon-digest
 /test-validate-lifetime
 /test-matchpathcon-verify
 /test-class-cache-flush
+/test-context-bytes
 /test-matchpathcon-realpath
 /test-restorecon-mounts
 /test-avcstat

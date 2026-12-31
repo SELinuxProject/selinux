@@ -24,6 +24,10 @@ int security_validatetrans_raw(const char *scon, const char *tcon,
 		return -1;
 	}
 
+	if (raw_context_check(scon) < 0 || raw_context_check(tcon) < 0 ||
+	    raw_context_check(newcon) < 0)
+		return -1;
+
 	snprintf(path, sizeof path, "%s/validatetrans", selinux_mnt);
 	fd = open(path, O_WRONLY | O_CLOEXEC);
 	if (fd < 0) {

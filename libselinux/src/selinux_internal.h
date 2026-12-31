@@ -226,6 +226,29 @@ static inline void selinux_reset_errno(int *saved_errno)
 	errno = *saved_errno;
 }
 
+/*
+ * A raw context has no white space, no control character and no byte that
+ * is not ASCII. The kernel takes white space for the end of a context in
+ * what is written to selinuxfs, and the AVC writes its contexts into audit
+ * messages as they are. Returns 0, or -1 with errno set to EINVAL.
+ */
+static inline int raw_context_check(const char *con)
+{
+	const unsigned char *p = (const unsigned char *)con;
+
+	if (!p) {
+		errno = EINVAL;
+		return -1;
+	}
+	for (; *p; p++) {
+		if (*p < 0x21 || *p > 0x7e) {
+			errno = EINVAL;
+			return -1;
+		}
+	}
+	return 0;
+}
+
 #define SELINUX_PROTECT_ERRNO                             \
 	__attribute__((__cleanup__(selinux_reset_errno))) \
 	__attribute__((__unused__)) int _saved_errno = errno

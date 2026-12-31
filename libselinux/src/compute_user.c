@@ -24,6 +24,9 @@ int security_compute_user_raw(const char *scon, const char *user, char ***con)
 		return -1;
 	}
 
+	if (raw_context_check(scon) < 0 || raw_context_check(user) < 0)
+		return -1;
+
 	selinux_log(
 		SELINUX_WARNING,
 		"Direct use of security_compute_user() is deprecated, switch to get_ordered_context_list()\n");

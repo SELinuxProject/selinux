@@ -90,12 +90,26 @@ const struct security_id *sidtab_context_lookup(const struct sidtab *s,
 int sidtab_context_to_sid(struct sidtab *s, const char *ctx, security_id_t *sid)
 {
 	struct sidtab_node *new;
-	const struct security_id *lookup_sid = sidtab_context_lookup(s, ctx);
+	const struct security_id *lookup_sid;
 
+	/* the lookup reads the context */
+	if (!ctx) {
+		*sid = NULL;
+		errno = EINVAL;
+		return -1;
+	}
+
+	lookup_sid = sidtab_context_lookup(s, ctx);
 	if (lookup_sid) {
 		/* Dropping const is fine since our sidtab parameter is non-const. */
 		*sid = (struct security_id *)lookup_sid;
 		return 0;
+	}
+
+	/* nothing is checked for a context that has a SID already */
+	if (raw_context_check(ctx) < 0) {
+		*sid = NULL;
+		return -1;
 	}
 
 	new = sidtab_insert(s, ctx);

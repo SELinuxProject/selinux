@@ -62,6 +62,9 @@ int security_compute_create_name_raw(const char *scon, const char *tcon,
 		return -1;
 	}
 
+	if (raw_context_check(scon) < 0 || raw_context_check(tcon) < 0)
+		return -1;
+
 	snprintf(path, sizeof path, "%s/create", selinux_mnt);
 	fd = open(path, O_RDWR | O_CLOEXEC);
 	if (fd < 0)

@@ -26,19 +26,18 @@ in the memory referenced by
 .IR sid .
 The context is translated to its raw form first, by
 .BR mcstransd (8)
-if that is running, and is not checked: the result gets a SID whether it is
-valid or not, also when the kernel has rejected it.
+if that is running. A raw context that has white space, a control character or
+a byte that is not ASCII gets no SID: the call fails with
+.BR EINVAL .
+No context that a policy accepts has one. The context is not checked beyond
+that: the result gets a SID whether the loaded policy accepts it or not, also
+when the kernel has rejected it.
 .sp
-The AVC writes the raw context of a SID into its audit messages without
-escaping it. White space, control characters and text that reads as further
-fields of the message go into the message as they are, and the bytes need not
-be the ones that the caller passed, since the translation can change them.
+The AVC writes the raw context of a SID into its audit messages as it is.
 .BR security_check_context (3)
-tells whether the loaded policy accepts a context. It does not encode a
-context for an audit field, and a caller cannot encode one itself, as the
-access decisions are made for the same string. A caller that takes a context
-from a source that is not trusted has to reject, before it passes it on, any
-that it does not want in its audit messages as it is.
+tells whether the loaded policy accepts a context. A caller that takes a
+context from a source that is not trusted has to reject, before it passes it
+on, any that it does not want in its audit messages.
 
 .BR avc_sid_to_context ()
 returns a copy of the context represented by
@@ -61,6 +60,10 @@ return zero on success.  On error, \-1 is returned and
 is set appropriately.
 .
 .SH "ERRORS"
+.TP
+.B EINVAL
+No context was given, or the raw context has white space, a control character
+or a byte that is not ASCII.
 .TP
 .B ENOMEM
 An attempt to allocate memory failed.
