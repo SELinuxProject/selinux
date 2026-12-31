@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <selinux/selinux.h>
 #include "setrans_internal.h"
@@ -28,6 +29,20 @@ int __real_connect(int fd, const struct sockaddr *addr, socklen_t len);
 
 int __wrap_access(const char *path, int mode);
 int __wrap_connect(int fd, const struct sockaddr *addr, socklen_t len);
+int __wrap_clock_gettime(clockid_t clk, struct timespec *ts);
+
+/*
+ * libselinux reuses an answer of mcstransd only during the second in which
+ * it got it: keep its clock still, or the second request for a context can
+ * come a second later and find that the stand-in has gone.
+ */
+int __wrap_clock_gettime(clockid_t clk, struct timespec *ts)
+{
+	assert(clk == CLOCK_MONOTONIC);
+	ts->tv_sec = 1000;
+	ts->tv_nsec = 0;
+	return 0;
+}
 
 /* Decide what libselinux finds when it first looks for the mcstransd socket. */
 int __wrap_access(const char *path, int mode)
