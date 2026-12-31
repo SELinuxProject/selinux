@@ -12,7 +12,7 @@ inputs:
     description: Compiler to use (gcc or clang)
     required: true
   other:
-    description: Additional build variant (test-flags-override, test-debug, component-flags, linker-bfd, linker-gold, sanitizers)
+    description: Additional build variant (test-flags-override, test-debug, component-flags, lto, linker-bfd, linker-gold, sanitizers)
     required: false
     default: ''
 
@@ -102,6 +102,9 @@ runs:
             # Test the default flags of each component's own Makefile, which
             # the top-level Makefile otherwise replaces with its own
             EXPLICIT_MAKE_VARS="COMPONENT_CFLAGS=1"
+        elif [ "${{ inputs.other }}" = "lto" ] ; then
+            # Test that a build with link time optimization works fine
+            EXPLICIT_MAKE_VARS="CFLAGS='-O2 -flto=auto -ffat-lto-objects -I$DESTDIR/usr/include' LDFLAGS='-flto=auto -L$DESTDIR/usr/lib'"
         elif [ "${{ inputs.other }}" = "sanitizers" ] ; then
             sanitizers='-fsanitize=address,undefined'
             EXPLICIT_MAKE_VARS="CFLAGS='-g -I$DESTDIR/usr/include $sanitizers' LDFLAGS='-L$DESTDIR/usr/lib $sanitizers' LDLIBS= CPPFLAGS= OPT_SUBDIRS="
