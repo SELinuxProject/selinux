@@ -21,7 +21,7 @@ int security_compute_av_flags_raw(const char *scon, const char *tcon,
 	int fd, ret;
 	security_class_t kclass;
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
@@ -29,7 +29,7 @@ int security_compute_av_flags_raw(const char *scon, const char *tcon,
 	if (raw_context_check(scon) < 0 || raw_context_check(tcon) < 0)
 		return -1;
 
-	snprintf(path, sizeof path, "%s/access", selinux_mnt);
+	snprintf(path, sizeof path, "%s/access", selinuxfs_path());
 	fd = open(path, O_RDWR | O_CLOEXEC);
 	if (fd < 0)
 		return -1;

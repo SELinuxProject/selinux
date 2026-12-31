@@ -29,12 +29,12 @@ int security_load_policy(const void *data, size_t len)
 	char path[PATH_MAX];
 	int fd, ret;
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
 
-	snprintf(path, sizeof path, "%s/load", selinux_mnt);
+	snprintf(path, sizeof path, "%s/load", selinuxfs_path());
 	fd = open(path, O_RDWR | O_CLOEXEC);
 	if (fd < 0)
 		return -1;
@@ -369,7 +369,7 @@ int selinux_init_load_policy(int *enforce)
 		IGNORE_DEPRECATED_DECLARATION_END
 		if (rc == 0) {
 			/* Successfully disabled, so umount selinuxfs too. */
-			umount(selinux_mnt);
+			umount(selinuxfs_path());
 			fini_selinuxmnt();
 			goto noload;
 		} else {
@@ -402,7 +402,7 @@ int selinux_init_load_policy(int *enforce)
 	}
 
 	if (seconfig == -1) {
-		umount(selinux_mnt);
+		umount(selinuxfs_path());
 		fini_selinuxmnt();
 		goto noload;
 	}

@@ -14,9 +14,9 @@ int is_selinux_enabled(void)
  	 * will assume that if a selinux file system is mounted, then
  	 * selinux is enabled. */
 #ifdef ANDROID
-	return (selinux_mnt ? 1 : 0);
+	return (selinuxfs_path() ? 1 : 0);
 #else
-	return (selinux_mnt && has_selinux_config);
+	return (selinuxfs_path() && has_selinux_config);
 #endif
 }
 
@@ -30,10 +30,10 @@ int is_selinux_mls_enabled(void)
 	char buf[20], path[PATH_MAX];
 	int fd, ret, enabled = 0;
 
-	if (!selinux_mnt)
+	if (!selinuxfs_path())
 		return enabled;
 
-	snprintf(path, sizeof path, "%s/mls", selinux_mnt);
+	snprintf(path, sizeof path, "%s/mls", selinuxfs_path());
 	fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
 		return enabled;

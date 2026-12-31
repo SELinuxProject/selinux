@@ -363,7 +363,7 @@ int selinux_status_open(int fallback)
 		return (selinux_status == MAP_FAILED) ? 1 : 0;
 	}
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
@@ -372,7 +372,7 @@ int selinux_status_open(int fallback)
 	if (pagesize < 0)
 		return -1;
 
-	snprintf(path, sizeof(path), "%s/status", selinux_mnt);
+	snprintf(path, sizeof(path), "%s/status", selinuxfs_path());
 	fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
 		goto error;

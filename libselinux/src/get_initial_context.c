@@ -18,7 +18,7 @@ int security_get_initial_context_raw(const char *name, char **con)
 	size_t size;
 	int fd, ret;
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
@@ -28,7 +28,7 @@ int security_get_initial_context_raw(const char *name, char **con)
 		return -1;
 	}
 
-	ret = snprintf(path, sizeof path, "%s%s%s", selinux_mnt,
+	ret = snprintf(path, sizeof path, "%s%s%s", selinuxfs_path(),
 		       SELINUX_INITCON_DIR, name);
 	if (ret < 0 || (size_t)ret >= sizeof path) {
 		errno = EOVERFLOW;

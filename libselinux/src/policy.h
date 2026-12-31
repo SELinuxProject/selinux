@@ -26,6 +26,19 @@
 /* selinuxfs mount point */
 extern char *selinux_mnt;
 
+/*
+ * SELINUXMNT while selinuxfs is mounted there and no copy of that path could
+ * be allocated for selinux_mnt, NULL otherwise. selinux_mnt itself only ever
+ * holds memory from malloc(), see set_selinuxmnt().
+ */
+extern const char *selinux_mnt_default;
+
+/* Where selinuxfs is mounted, NULL if SELinux is disabled. */
+static inline const char *selinuxfs_path(void)
+{
+	return selinux_mnt ? selinux_mnt : selinux_mnt_default;
+}
+
 #define FILECONTEXTS "/etc/security/selinux/file_contexts"
 
 #define DEFAULT_POLICY_VERSION 15

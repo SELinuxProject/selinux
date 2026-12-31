@@ -135,7 +135,7 @@ static int read_class(const char *s, struct discover_class_node *node)
 	 * pathname does, not read permission. A kernel without O_PATH
 	 * ignores it; one that has it may not have fstat() for it yet.
 	 */
-	root_fd = open(selinux_mnt, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	root_fd = open(selinuxfs_path(), O_PATH | O_DIRECTORY | O_CLOEXEC);
 	if (root_fd < 0)
 		goto unknown;
 
@@ -300,7 +300,7 @@ static struct discover_class_node *discover_class(const char *s)
 	 * define the class. Any other value means that the lookup itself
 	 * failed, and callers must not treat the class as unknown.
 	 */
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = EINVAL;
 		return NULL;
 	}

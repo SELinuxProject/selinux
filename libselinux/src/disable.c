@@ -15,12 +15,12 @@ int security_disable(void)
 	char path[PATH_MAX];
 	char buf[20];
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
 
-	snprintf(path, sizeof path, "%s/disable", selinux_mnt);
+	snprintf(path, sizeof path, "%s/disable", selinuxfs_path());
 	fd = open(path, O_WRONLY | O_CLOEXEC);
 	if (fd < 0)
 		return -1;

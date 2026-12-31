@@ -17,6 +17,7 @@
 #include "setrans_internal.h"
 
 char *selinux_mnt = NULL;
+const char *selinux_mnt_default = NULL;
 size_t selinux_page_size = 0;
 
 int has_selinux_config = 0;
@@ -81,7 +82,7 @@ int selinuxfs_exists(void)
 
 static void init_selinuxmnt(void)
 {
-	if (selinux_mnt)
+	if (selinuxfs_path())
 		return;
 
 	if (verify_selinuxmnt(SELINUXMNT) == 0)
@@ -92,6 +93,7 @@ void fini_selinuxmnt(void)
 {
 	free(selinux_mnt);
 	selinux_mnt = NULL;
+	selinux_mnt_default = NULL;
 }
 
 /*
@@ -99,10 +101,19 @@ void fini_selinuxmnt(void)
  * same pointer, and each of them frees it in fini_selinuxmnt(): a program
  * linked with libselinux.a that also loads libselinux.so has two.  It must
  * therefore only ever hold memory from malloc().
+ *
+ * A NULL selinux_mnt stands for a system without SELinux. If the copy of the
+ * usual mount point cannot be allocated, which the caller of a program can
+ * bring about with its resource limits, the library goes on with that path
+ * itself, see selinuxfs_path().
  */
 void set_selinuxmnt(const char *mnt)
 {
 	selinux_mnt = strdup(mnt);
+	if (!selinux_mnt && !strcmp(mnt, SELINUXMNT))
+		selinux_mnt_default = SELINUXMNT;
+	else
+		selinux_mnt_default = NULL;
 }
 
 static void init_lib(void) __attribute__((constructor));

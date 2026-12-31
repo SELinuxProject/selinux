@@ -19,7 +19,7 @@ int security_compute_user_raw(const char *scon, const char *user, char ***con)
 	int fd, ret;
 	unsigned int i, nel;
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
@@ -31,7 +31,7 @@ int security_compute_user_raw(const char *scon, const char *user, char ***con)
 		SELINUX_WARNING,
 		"Direct use of security_compute_user() is deprecated, switch to get_ordered_context_list()\n");
 
-	snprintf(path, sizeof path, "%s/user", selinux_mnt);
+	snprintf(path, sizeof path, "%s/user", selinuxfs_path());
 	fd = open(path, O_RDWR | O_CLOEXEC);
 	if (fd < 0)
 		return -1;

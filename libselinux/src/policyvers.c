@@ -16,12 +16,12 @@ int security_policyvers(void)
 	char buf[20];
 	unsigned vers = DEFAULT_POLICY_VERSION;
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
 
-	snprintf(path, sizeof path, "%s/policyvers", selinux_mnt);
+	snprintf(path, sizeof path, "%s/policyvers", selinuxfs_path());
 	fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) {
 		if (errno == ENOENT)

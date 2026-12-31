@@ -16,12 +16,12 @@ int security_canonicalize_context_raw(const char *con, char **canoncon)
 	size_t size;
 	int fd, ret;
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
 
-	snprintf(path, sizeof path, "%s/context", selinux_mnt);
+	snprintf(path, sizeof path, "%s/context", selinuxfs_path());
 	fd = open(path, O_RDWR | O_CLOEXEC);
 	if (fd < 0)
 		return -1;

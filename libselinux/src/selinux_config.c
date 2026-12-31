@@ -394,9 +394,9 @@ const char *selinux_current_policy_path(void)
 	unsigned int i;
 	static char policy_path[PATH_MAX];
 
-	if (selinux_mnt) {
+	if (selinuxfs_path()) {
 		snprintf(policy_path, sizeof(policy_path), "%s/policy",
-			 selinux_mnt);
+			 selinuxfs_path());
 		if (access(policy_path, F_OK) == 0) {
 			return policy_path;
 		}

@@ -46,12 +46,12 @@ int security_get_boolean_names(char ***names, int *len)
 		errno = EINVAL;
 		return -1;
 	}
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
 
-	snprintf(path, sizeof path, "%s%s", selinux_mnt, SELINUX_BOOL_DIR);
+	snprintf(path, sizeof path, "%s%s", selinuxfs_path(), SELINUX_BOOL_DIR);
 	*len = scandir(path, &namelist, &filename_select, alphasort);
 	if (*len < 0) {
 		return -1;
@@ -164,12 +164,13 @@ static int bool_open(const char *name, int flag)
 	}
 
 	/* note the 'sizeof' gets us enough room for the '\0' */
-	len = strlen(name) + strlen(selinux_mnt) + sizeof(SELINUX_BOOL_DIR);
+	len = strlen(name) + strlen(selinuxfs_path()) +
+	      sizeof(SELINUX_BOOL_DIR);
 	fname = malloc(sizeof(char) * len);
 	if (!fname)
 		return -1;
 
-	ret = snprintf(fname, len, "%s%s%s", selinux_mnt, SELINUX_BOOL_DIR,
+	ret = snprintf(fname, len, "%s%s%s", selinuxfs_path(), SELINUX_BOOL_DIR,
 		       name);
 	if (ret < 0 || (size_t)ret >= len)
 		goto out;
@@ -183,13 +184,14 @@ static int bool_open(const char *name, int flag)
 		goto out;
 
 	/* note the 'sizeof' gets us enough room for the '\0' */
-	len = strlen(alt_name) + strlen(selinux_mnt) + sizeof(SELINUX_BOOL_DIR);
+	len = strlen(alt_name) + strlen(selinuxfs_path()) +
+	      sizeof(SELINUX_BOOL_DIR);
 	ptr = realloc(fname, len);
 	if (!ptr)
 		goto out;
 	fname = ptr;
 
-	ret = snprintf(fname, len, "%s%s%s", selinux_mnt, SELINUX_BOOL_DIR,
+	ret = snprintf(fname, len, "%s%s%s", selinuxfs_path(), SELINUX_BOOL_DIR,
 		       alt_name);
 	if (ret < 0 || (size_t)ret >= len)
 		goto out;
@@ -208,7 +210,7 @@ static int get_bool_value(const char *name, char **buf)
 	int fd, len;
 	int errno_tmp;
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
@@ -274,7 +276,7 @@ int security_set_boolean(const char *name, int value)
 	int fd, ret;
 	char buf[2];
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
@@ -308,12 +310,13 @@ int security_commit_booleans(void)
 	char buf[2];
 	char path[PATH_MAX];
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		errno = ENOENT;
 		return -1;
 	}
 
-	snprintf(path, sizeof path, "%s/commit_pending_bools", selinux_mnt);
+	snprintf(path, sizeof path, "%s/commit_pending_bools",
+		 selinuxfs_path());
 	fd = open(path, O_WRONLY | O_CLOEXEC);
 	if (fd < 0)
 		return -1;

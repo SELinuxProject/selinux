@@ -20,7 +20,7 @@ int security_validatetrans_raw(const char *scon, const char *tcon,
 	int fd, ret = -1;
 	errno = ENOENT;
 
-	if (!selinux_mnt) {
+	if (!selinuxfs_path()) {
 		return -1;
 	}
 
@@ -28,7 +28,7 @@ int security_validatetrans_raw(const char *scon, const char *tcon,
 	    raw_context_check(newcon) < 0)
 		return -1;
 
-	snprintf(path, sizeof path, "%s/validatetrans", selinux_mnt);
+	snprintf(path, sizeof path, "%s/validatetrans", selinuxfs_path());
 	fd = open(path, O_WRONLY | O_CLOEXEC);
 	if (fd < 0) {
 		return -1;
