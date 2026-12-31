@@ -2,6 +2,10 @@
 
 #include "helpers.h"
 
+#include <stdlib.h>
+#include <string.h>
+
+#include <sepol/policydb/avrule_block.h>
 #include <sepol/policydb/link.h>
 
 extern int mls;
@@ -79,6 +83,88 @@ static void test_linker_bounds_alias_child(void)
 	check_linked_bounds("alias-child-module.conf", 1);
 }
 
+static void destroy_local_type(hashtab_key_t key, hashtab_datum_t datum,
+			       void *args __attribute__((unused)))
+{
+	free(key);
+	type_datum_destroy(datum);
+	free(datum);
+}
+
+/*
+ * A module that checkmodule compiled before it resolved the alias itself
+ * has, for a typebounds statement in an optional block that names the
+ * child by an alias, an entry of that block with the name of the alias
+ * and the value of the type. Linking must not take the alias for the type
+ * in the other blocks of the module, which do not require the alias: a
+ * block whose requirements are met stays enabled and its rules keep the
+ * type.
+ */
+static void test_linker_bounds_alias_optional(void)
+{
+	policydb_t base, mod;
+	policydb_t *mods[] = { &mod };
+	avrule_block_t *block;
+	avrule_decl_t *decl = NULL;
+	type_datum_t *type, *local;
+	char *name;
+
+	if (test_load_policy(&base, POLICY_BASE, mls, "test-linker-bounds",
+			     "base.conf"))
+		CU_FAIL_FATAL("Failed to load base policy");
+	if (test_load_policy(&mod, POLICY_MOD, mls, "test-linker-bounds",
+			     "alias-optional-module.conf"))
+		CU_FAIL_FATAL("Failed to load module");
+
+	/* give the entry of the block with the bounds the name of the alias */
+	type = NULL;
+	for (block = mod.global; block != NULL && type == NULL;
+	     block = block->next) {
+		decl = block->branch_list;
+		type = hashtab_search(decl->p_types.table, "sys_isid");
+	}
+	CU_ASSERT_PTR_NOT_NULL_FATAL(type);
+	CU_ASSERT_NOT_EQUAL_FATAL(type->bounds, 0);
+	local = calloc(1, sizeof(*local));
+	name = strdup("bounds_shared_a");
+	CU_ASSERT_FATAL(local != NULL && name != NULL);
+	local->s.value = type->s.value;
+	local->primary = type->primary;
+	local->flavor = type->flavor;
+	local->flags = type->flags;
+	local->bounds = type->bounds;
+	CU_ASSERT_EQUAL_FATAL(hashtab_remove(decl->p_types.table,
+					     (hashtab_key_t) "sys_isid",
+					     destroy_local_type, NULL),
+			      0);
+	CU_ASSERT_EQUAL_FATAL(hashtab_insert(decl->p_types.table, name, local),
+			      0);
+
+	CU_ASSERT_EQUAL_FATAL(link_modules(NULL, &base, mods, 1, 0), 0);
+
+	decl = test_find_decl_by_sym(&base, SYM_TYPES, "bounds_before_t");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(decl);
+	CU_ASSERT_EQUAL(decl->enabled, 1);
+
+	decl = test_find_decl_by_sym(&base, SYM_TYPES, "bounds_shared_a");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(decl);
+	CU_ASSERT_EQUAL(decl->enabled, 0);
+
+	decl = test_find_decl_by_sym(&base, SYM_TYPES, "bounds_after_t");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(decl);
+	CU_ASSERT_EQUAL(decl->enabled, 1);
+
+	/* the rule of the last block is one for the type */
+	type = hashtab_search(base.p_types.table, "sys_isid");
+	CU_ASSERT_PTR_NOT_NULL_FATAL(type);
+	CU_ASSERT_PTR_NOT_NULL_FATAL(decl->avrules);
+	CU_ASSERT(ebitmap_get_bit(&decl->avrules->stypes.types,
+				  type->s.value - 1));
+
+	policydb_destroy(&base);
+	policydb_destroy(&mod);
+}
+
 int linker_bounds_add_tests(CU_pSuite suite)
 {
 	if (NULL == CU_add_test(suite, "linker_bounds_alias_parent",
@@ -88,6 +174,11 @@ int linker_bounds_add_tests(CU_pSuite suite)
 	}
 	if (NULL == CU_add_test(suite, "linker_bounds_alias_child",
 				test_linker_bounds_alias_child)) {
+		CU_cleanup_registry();
+		return CU_get_error();
+	}
+	if (NULL == CU_add_test(suite, "linker_bounds_alias_optional",
+				test_linker_bounds_alias_optional)) {
 		CU_cleanup_registry();
 		return CU_get_error();
 	}

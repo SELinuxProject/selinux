@@ -530,7 +530,14 @@ static int type_copy_callback(hashtab_key_t key, hashtab_datum_t datum,
 		state->dest_decl->p_types.nprim++;
 	}
 
-	state->cur->map[SYM_TYPES][type->s.value - 1] = base_type->s.value;
+	/* The copy of the global symbols of the module has mapped every
+	 * value.  An entry of an avrule_decl may have the name of an alias
+	 * and the value of its type, which is how checkmodule stored the
+	 * bounds of a type that was named by an alias, and must not make
+	 * the alias of the type everywhere else in the module. */
+	if (state->dest_decl == NULL)
+		state->cur->map[SYM_TYPES][type->s.value - 1] =
+			base_type->s.value;
 	return 0;
 
 cleanup:
