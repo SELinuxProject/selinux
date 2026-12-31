@@ -124,7 +124,13 @@ int write_test_policy_from_file(const char *filename)
 		return -1;
 	}
 
-	fread(buf, len, 1, fptr);
+	if (fread(buf, 1, len, fptr) != len) {
+		perror("fread");
+		fclose(fptr);
+		free(buf);
+		return -1;
+	}
+
 	fclose(fptr);
 
 	rc = write_test_policy(buf, len);
