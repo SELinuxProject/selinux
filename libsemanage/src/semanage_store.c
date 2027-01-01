@@ -708,7 +708,8 @@ char *semanage_conf_path(void)
 	return conf;
 }
 
-/* Recursively create a directory from a path string.
+/* Recursively create a directory from a path string.  The directories that
+ * it makes get @mode whatever the umask is.
  * Returns 0 on success, -errno on failure.
  */
 static int mkdir_recursive(const char *path, mode_t mode)
@@ -732,20 +733,45 @@ static int mkdir_recursive(const char *path, mode_t mode)
 		path_buffer[--len] = '\0';
 	}
 
+	const mode_t mask = umask(~mode & 0777);
+	int ret = 0;
+
 	for (char *pos = path_buffer + 1, *slash; (slash = strchr(pos, '/'));
 	     pos = slash + 1) {
 		*slash = '\0';
 		if (mkdir(path_buffer, mode) != 0 && errno != EEXIST) {
-			return -errno;
+			ret = -errno;
+			goto out;
 		}
 		*slash = '/';
 	}
 
 	if (mkdir(path_buffer, mode) != 0 && errno != EEXIST) {
-		return -errno;
+		ret = -errno;
 	}
 
-	return 0;
+out:
+	umask(mask);
+	return ret;
+}
+
+/* The mode of a store root that was just made.  Only its owner gets into a
+ * module store.  The store root is also the directory that the policy is
+ * installed into when store-root is the directory of the SELinux
+ * configuration: everybody has to get to the installed files then, and it
+ * is the directories and the lock files inside of the store root that keep
+ * the store private.
+ */
+static mode_t semanage_store_root_mode(void)
+{
+	struct stat root, final;
+
+	if (stat(semanage_files[SEMANAGE_ROOT], &root) == 0 &&
+	    stat(semanage_final[SEMANAGE_FINAL_SELINUX], &final) == 0 &&
+	    root.st_dev == final.st_dev && root.st_ino == final.st_ino)
+		return 0755;
+
+	return 0700;
 }
 
 /**************** functions that create module store ***************/
@@ -793,8 +819,8 @@ int semanage_create_store(semanage_handle_t *sh, int create)
 				return -2;
 			}
 			/* Now that we've created the directory tree, we set the permissions of the
-			   target path to 0700. */
-			if (chmod(path, (mode_t)0700) != 0) {
+			   target path. */
+			if (chmod(path, semanage_store_root_mode()) != 0) {
 				ERR(sh,
 				    "Failed to chown module store at %s: %s.",
 				    path, strerror(errno));
@@ -1193,7 +1219,13 @@ int semanage_remove_directory(const char *path)
 	return 0;
 }
 
-int semanage_mkpath(semanage_handle_t *sh, const char *path)
+static int semanage_mkdir_mode(semanage_handle_t *sh, const char *path,
+			       mode_t mode);
+
+/* Makes the directory at @path and the missing ones above it, each with
+ * @mode: see semanage_mkdir_mode(). */
+static int semanage_mkpath_mode(semanage_handle_t *sh, const char *path,
+				mode_t mode)
 {
 	char fn[PATH_MAX];
 	char *c;
@@ -1209,19 +1241,22 @@ int semanage_mkpath(semanage_handle_t *sh, const char *path)
 		}
 
 		*c = '\0';
-		rc = semanage_mkdir(sh, fn);
+		rc = semanage_mkdir_mode(sh, fn, mode);
 		if (rc < 0) {
 			goto cleanup;
 		}
 		*c = '/';
 	}
-	rc = semanage_mkdir(sh, fn);
+	rc = semanage_mkdir_mode(sh, fn, mode);
 
 cleanup:
 	return rc;
 }
 
-int semanage_mkdir(semanage_handle_t *sh, const char *path)
+/* Makes the directory at @path with @mode, whatever the umask is.  A
+ * directory that is already there keeps the mode that it has. */
+static int semanage_mkdir_mode(semanage_handle_t *sh, const char *path,
+			       mode_t mode)
 {
 	int status = 0;
 	struct stat sb;
@@ -1229,9 +1264,9 @@ int semanage_mkdir(semanage_handle_t *sh, const char *path)
 
 	/* check if directory already exists */
 	if (stat(path, &sb) != 0) {
-		/* make the modules directory */
-		mask = umask(0077);
-		if (mkdir(path, S_IRWXU) != 0) {
+		/* make the directory */
+		mask = umask(~mode & 0777);
+		if (mkdir(path, mode) != 0) {
 			umask(mask);
 			ERR(sh, "Cannot make directory at %s", path);
 			status = -1;
@@ -1252,6 +1287,30 @@ int semanage_mkdir(semanage_handle_t *sh, const char *path)
 
 cleanup:
 	return status;
+}
+
+/* The directories of the module store are private: only their owner gets
+ * into them. */
+int semanage_mkpath(semanage_handle_t *sh, const char *path)
+{
+	return semanage_mkpath_mode(sh, path, S_IRWXU);
+}
+
+int semanage_mkdir(semanage_handle_t *sh, const char *path)
+{
+	return semanage_mkdir_mode(sh, path, S_IRWXU);
+}
+
+/* Makes the directory at @path, which is the one that the policy is
+ * installed into or one below it, and the missing ones above it.  These
+ * are not directories of the store: processes without privileges read the
+ * installed files, and a file that they cannot get to is one that is not
+ * there for libselinux, which then reads the one of the next configuration
+ * root instead.  So everybody may search these directories, whatever mode
+ * the files themselves are given. */
+static int semanage_mkpath_final(semanage_handle_t *sh, const char *path)
+{
+	return semanage_mkpath_mode(sh, path, (mode_t)0755);
 }
 
 /********************* sandbox management routines *********************/
@@ -2478,7 +2537,7 @@ static int semanage_install_final_tmp(semanage_handle_t *sh, const bool *exists,
 			goto cleanup;
 		}
 		strcpy(fn, dst);
-		ret = semanage_mkpath(sh, dirname(fn));
+		ret = semanage_mkpath_final(sh, dirname(fn));
 		if (ret < 0) {
 			goto cleanup;
 		}
@@ -2643,6 +2702,22 @@ static int semanage_prev_path(semanage_handle_t *sh, const char *name,
 		return -1;
 	}
 	return 0;
+}
+
+/* Makes the directory @path of the kept files, or one below it.  Only its
+ * owner gets into it.  It is in the directory that the policy is installed
+ * into, and the first commit makes that one here, before it installs a
+ * file: see semanage_mkpath_final() for its mode.  Return 0 on success, -1
+ * on error.
+ */
+static int semanage_prev_mkpath(semanage_handle_t *sh, const char *path)
+{
+	const char *toplevel = semanage_final_path(SEMANAGE_FINAL_SELINUX,
+						   SEMANAGE_FINAL_TOPLEVEL);
+
+	if (semanage_mkpath_final(sh, toplevel) < 0)
+		return -1;
+	return semanage_mkpath(sh, path);
 }
 
 /* Read the record of the kept files.  Return 1 if there is one, 0 if there
@@ -3038,7 +3113,7 @@ static int semanage_keep_final(semanage_handle_t *sh, const char *dst,
 	if (semanage_prev_path(sh, suffix, path, sizeof(path)) < 0)
 		return -1;
 	strcpy(fn, path);
-	if (semanage_mkpath(sh, dirname(fn)) < 0)
+	if (semanage_prev_mkpath(sh, dirname(fn)) < 0)
 		return -1;
 	if (linkat(AT_FDCWD, dst, AT_FDCWD, path, 0) < 0) {
 		ERR(sh, "Could not keep %s as %s.", dst, path);
@@ -3148,7 +3223,8 @@ static int semanage_save_final(semanage_handle_t *sh, const bool *exists,
 
 	/* the files count from here on */
 	if (semanage_prev_path(sh, "", path, sizeof(path)) < 0 ||
-	    semanage_mkpath(sh, path) < 0 || semanage_prev_write(sh, prev) < 0)
+	    semanage_prev_mkpath(sh, path) < 0 ||
+	    semanage_prev_write(sh, prev) < 0)
 		goto err;
 	return 0;
 
@@ -3964,7 +4040,8 @@ static int semanage_get_lock(semanage_handle_t *sh, const char *lock_name,
 		 * serialize it against a concurrent commit.
 		 */
 		const char *root = semanage_files[SEMANAGE_ROOT];
-		if (mkdir_recursive(root, 0755) == 0 && chmod(root, 0700) == 0)
+		if (mkdir_recursive(root, 0755) == 0 &&
+		    chmod(root, semanage_store_root_mode()) == 0)
 			fd = open(lock_file, O_RDWR | O_CREAT | O_CLOEXEC,
 				  S_IRUSR | S_IWUSR);
 	}

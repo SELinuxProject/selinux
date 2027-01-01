@@ -13,6 +13,7 @@ test-ro-store-policydb
 test-read-lock-release
 /test-ro-store-clear
 /test-stale-linked
+/test-install-dir-mode
 test-genhomedircon-user-home
 test-genhomedircon-default-root
 /test-pending-user

@@ -57,6 +57,7 @@ clean distclean:
 	rm -f test-install-stale-disabled
 	rm -f test-ro-store-clear
 	rm -f test-stale-linked
+	rm -f test-install-dir-mode
 	rm -f test-genhomedircon-user-home
 	rm -f test-genhomedircon-default-root
 	rm -f test-genhomedircon-conflict
@@ -109,6 +110,7 @@ test: all test-ro-store-policydb test-read-lock-release test-install-stale-disab
 	./test-install-stale-disabled
 	./test-ro-store-clear
 	./test-stale-linked
+	./test-install-dir-mode
 	$(NOT_WITH_LTO) ./test-genhomedircon-user-home
 	$(NOT_WITH_LTO) ./test-genhomedircon-default-root
 	./test-genhomedircon-conflict
@@ -257,6 +259,10 @@ test-ro-store-unreadable: regression/test_ro_store_unreadable.c ../src/libsemana
 
 test: test-stale-linked
 test-stale-linked: regression/test_stale_linked.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test: test-install-dir-mode
+test-install-dir-mode: regression/test_install_dir_mode.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test-genhomedircon-user-home: regression/test_genhomedircon_user_home.c ../src/genhomedircon.c ../src/libsemanage.a
