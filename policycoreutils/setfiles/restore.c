@@ -98,6 +98,280 @@ int process_path(const char *path, struct restore_opts *opts, size_t nthreads,
 	return 0;
 }
 
+/* Symbolic links to follow in a name that resolve_name() canonicalizes */
+#define RESOLVE_MAX_LINKS 40
+
+/*
+ * Whether nobody but root and the caller can put a name into the directory
+ * dirfd or take one out of it: it belongs to one of them, and no other user
+ * can write to it unless it has the sticky bit.
+ */
+static bool private_dir(int dirfd)
+{
+	struct stat sb;
+
+	if (fstatat(dirfd, "", &sb, AT_EMPTY_PATH) < 0)
+		return false;
+	if (sb.st_uid != 0 && sb.st_uid != geteuid())
+		return false;
+	return !(sb.st_mode & (S_IWGRP | S_IWOTH)) || (sb.st_mode & S_ISVTX);
+}
+
+/*
+ * Canonicalize the absolute pathname name like realpath(3), but only follow
+ * the symbolic links that belong to root or to the caller, and only where
+ * no other user can replace them: in a directory of root or of the caller
+ * that others cannot write to, or that has the sticky bit. Whoever owns or
+ * can write to a directory that the name leads through can put a link
+ * there, and could otherwise have any directory excluded, e.g. /etc, or
+ * any file relabeled.
+ * This is the rule of resolve_exclude() in fixfiles, which passes the names
+ * of fixfiles_exclude_dirs on with -e: keep the two the same.
+ *
+ * Such a user can also exchange what is there at any time. So each name is
+ * opened once, in the directory that the walk has reached and without
+ * following a link, and the owner and the target are those of the link that
+ * this has opened: no name is looked up a second time.
+ *
+ * Returns the canonical pathname, or NULL with errno set. If a link that is
+ * not followed is in the way, errno is EPERM and *link is its name.
+ */
+static char *resolve_name(const char *name, char **link)
+{
+	const int dirflags = O_PATH | O_DIRECTORY | O_CLOEXEC;
+	char *out = strdup("/"), *rest = strdup(name), *next = NULL;
+	/* one more than a target can have, to tell one that is cut off */
+	char target[PATH_MAX + 1];
+	const char *p = rest;
+	unsigned int links = 0;
+	/* the directory out, and what a name in it has opened */
+	int dirfd, fd = -1;
+	struct stat sb;
+	size_t len;
+	ssize_t n;
+	int saved;
+
+	*link = NULL;
+	dirfd = open("/", dirflags);
+	if (!out || !rest)
+		goto oom;
+	if (dirfd < 0)
+		goto err;
+
+	for (;;) {
+		p += strspn(p, "/");
+		len = strcspn(p, "/");
+		if (!len)
+			break;
+
+		if (len == 1 && p[0] == '.') {
+			p += len;
+			continue;
+		}
+		if (len == 2 && p[0] == '.' && p[1] == '.') {
+			/* out has no symbolic links: drop its last name */
+			char *slash = strrchr(out, '/');
+
+			fd = openat(dirfd, "..", dirflags | O_NOFOLLOW);
+			if (fd < 0)
+				goto err;
+			close(dirfd);
+			dirfd = fd;
+			fd = -1;
+			slash[slash == out ? 1 : 0] = '\0';
+			p += len;
+			continue;
+		}
+
+		if (asprintf(&next, "%s/%.*s", out[1] ? out : "", (int)len, p) <
+		    0) {
+			next = NULL;
+			goto oom;
+		}
+		fd = openat(dirfd, strrchr(next, '/') + 1,
+			    O_PATH | O_NOFOLLOW | O_CLOEXEC);
+		if (fd < 0 || fstatat(fd, "", &sb, AT_EMPTY_PATH) < 0)
+			goto err;
+
+		if (!S_ISLNK(sb.st_mode)) {
+			/* A name after it fails unless this is a directory. */
+			close(dirfd);
+			dirfd = fd;
+			fd = -1;
+			free(out);
+			out = next;
+			next = NULL;
+			p += len;
+			continue;
+		}
+
+		if ((sb.st_uid != 0 && sb.st_uid != geteuid()) ||
+		    !private_dir(dirfd)) {
+			*link = next;
+			next = NULL;
+			errno = EPERM;
+			goto err;
+		}
+		if (++links > RESOLVE_MAX_LINKS) {
+			errno = ELOOP;
+			goto err;
+		}
+		/* the target of the link that was opened and looked at */
+		n = readlinkat(fd, "", target, sizeof(target));
+		if (n < 0)
+			goto err;
+		if ((size_t)n >= sizeof(target)) {
+			errno = ENAMETOOLONG;
+			goto err;
+		}
+		target[n] = '\0';
+		close(fd);
+		fd = -1;
+		free(next);
+
+		/* Go on with the target, then with what follows the link. */
+		if (asprintf(&next, "%s/%s", target, p + len) < 0) {
+			next = NULL;
+			goto oom;
+		}
+		free(rest);
+		rest = next;
+		next = NULL;
+		p = rest;
+		if (target[0] == '/') {
+			fd = open("/", dirflags);
+			if (fd < 0)
+				goto err;
+			close(dirfd);
+			dirfd = fd;
+			fd = -1;
+			out[1] = '\0';
+		}
+	}
+
+	close(dirfd);
+	free(rest);
+	return out;
+
+oom:
+	errno = ENOMEM;
+err:
+	saved = errno;
+	if (dirfd >= 0)
+		close(dirfd);
+	if (fd >= 0)
+		close(fd);
+	free(out);
+	free(rest);
+	free(next);
+	errno = saved;
+	return NULL;
+}
+
+/*
+ * Relabel the pathname path that was read from a list of names which end in
+ * a null character, such as find -print0 writes for a tree. Whoever owns a
+ * directory of that tree can have put a symbolic link in its place since the
+ * name was listed, and realpath(3), which selinux_restorecon(3) is asked to
+ * use for the other pathnames, follows every link: the name would lead to a
+ * file of that user's choice anywhere, which would be relabeled. So the
+ * directory of such a name is canonicalized here, by the rule of
+ * resolve_name(), and selinux_restorecon(3) then opens the result without
+ * following a link: a directory that is exchanged after this is refused
+ * there. A name that another link is in the way of is not relabeled.
+ */
+int process_literal(const char *path, struct restore_opts *opts,
+		    size_t nthreads, long unsigned *skipped_errors,
+		    long unsigned *relabeled_files)
+{
+	struct restore_opts literal = *opts;
+	char *name = NULL, *dir = NULL, *link = NULL, *pathname = NULL;
+	const char *base;
+	char *slash;
+	size_t len;
+	int rc = -1;
+
+	if (!(opts->restorecon_flags & SELINUX_RESTORECON_REALPATH))
+		return process_path(path, opts, nthreads, skipped_errors,
+				    relabeled_files);
+
+	if (path[0] == '/') {
+		name = strdup(path);
+	} else {
+		char *cwd = getcwd(NULL, 0);
+
+		if (!cwd) {
+			fprintf(stderr,
+				"%s:  Could not get canonical path for %s: %m\n",
+				opts->progname, path);
+			return -1;
+		}
+		if (asprintf(&name, "%s/%s", cwd, path) < 0)
+			name = NULL;
+		free(cwd);
+	}
+	if (!name)
+		goto oom;
+
+	/*
+	 * The directory is all but the last name, as for realpath(3) in
+	 * selinux_restorecon(3): the file itself is not followed if it is a
+	 * link. A name that ends in "." or ".." has no such last name.
+	 */
+	len = strlen(name);
+	while (len > 1 && name[len - 1] == '/')
+		name[--len] = '\0';
+	slash = strrchr(name, '/');
+	base = slash + 1;
+	if (!*base || !strcmp(base, ".") || !strcmp(base, "..")) {
+		base = NULL;
+		dir = resolve_name(name, &link);
+	} else {
+		*slash = '\0';
+		dir = resolve_name(slash == name ? "/" : name, &link);
+	}
+	if (!dir) {
+		if (errno == ENOMEM)
+			goto oom;
+		if (link) {
+			fprintf(stderr,
+				"%s:  %s is a symbolic link that another user owns or can replace: not relabeling %s\n",
+				opts->progname, link, path);
+		} else if (errno == ENOENT &&
+			   (opts->restorecon_flags &
+			    SELINUX_RESTORECON_IGNORE_NOENTRY)) {
+			/* missing parent directory */
+			rc = 0;
+		} else {
+			fprintf(stderr,
+				"%s:  Could not get canonical path for %s: %m\n",
+				opts->progname, path);
+		}
+		goto out;
+	}
+
+	if (!base)
+		pathname = strdup(dir);
+	else if (asprintf(&pathname, "%s/%s", dir[1] ? dir : "", base) < 0)
+		pathname = NULL;
+	if (!pathname)
+		goto oom;
+
+	literal.restorecon_flags &= ~SELINUX_RESTORECON_REALPATH;
+	rc = process_path(pathname, &literal, nthreads, skipped_errors,
+			  relabeled_files);
+	goto out;
+
+oom:
+	fprintf(stderr, "%s:  Out of memory\n", opts->progname);
+out:
+	free(name);
+	free(dir);
+	free(link);
+	free(pathname);
+	return rc;
+}
+
 /*
  * With GLOB_PERIOD a wildcard matches the names "." and ".." as well, and
  * the match of ".." is the parent directory: "*" would relabel the tree
@@ -250,175 +524,6 @@ void add_exclude(const char *directory)
 	exclude_list[exclude_count] = NULL;
 }
 
-/* Symbolic links to follow in the name of an excluded directory */
-#define EXCLUDE_MAX_LINKS 40
-
-/*
- * Whether nobody but root and the caller can put a name into the directory
- * dirfd or take one out of it: it belongs to one of them, and no other user
- * can write to it unless it has the sticky bit.
- */
-static bool private_dir(int dirfd)
-{
-	struct stat sb;
-
-	if (fstatat(dirfd, "", &sb, AT_EMPTY_PATH) < 0)
-		return false;
-	if (sb.st_uid != 0 && sb.st_uid != geteuid())
-		return false;
-	return !(sb.st_mode & (S_IWGRP | S_IWOTH)) || (sb.st_mode & S_ISVTX);
-}
-
-/*
- * Canonicalize the absolute pathname name like realpath(3), but only follow
- * the symbolic links that belong to root or to the caller, and only where
- * no other user can replace them: in a directory of root or of the caller
- * that others cannot write to, or that has the sticky bit. Whoever owns or
- * can write to a directory that the name leads through can put a link
- * there, and could otherwise have any directory excluded, e.g. /etc.
- * This is the rule of resolve_exclude() in fixfiles, which passes the names
- * of fixfiles_exclude_dirs on with -e: keep the two the same.
- *
- * Such a user can also exchange what is there at any time. So each name is
- * opened once, in the directory that the walk has reached and without
- * following a link, and the owner and the target are those of the link that
- * this has opened: no name is looked up a second time.
- *
- * Returns the canonical pathname, or NULL with errno set. If a link that is
- * not followed is in the way, errno is EPERM and *link is its name.
- */
-static char *resolve_exclude(const char *name, char **link)
-{
-	const int dirflags = O_PATH | O_DIRECTORY | O_CLOEXEC;
-	char *out = strdup("/"), *rest = strdup(name), *next = NULL;
-	/* one more than a target can have, to tell one that is cut off */
-	char target[PATH_MAX + 1];
-	const char *p = rest;
-	unsigned int links = 0;
-	/* the directory out, and what a name in it has opened */
-	int dirfd, fd = -1;
-	struct stat sb;
-	size_t len;
-	ssize_t n;
-	int saved;
-
-	*link = NULL;
-	dirfd = open("/", dirflags);
-	if (!out || !rest)
-		goto oom;
-	if (dirfd < 0)
-		goto err;
-
-	for (;;) {
-		p += strspn(p, "/");
-		len = strcspn(p, "/");
-		if (!len)
-			break;
-
-		if (len == 1 && p[0] == '.') {
-			p += len;
-			continue;
-		}
-		if (len == 2 && p[0] == '.' && p[1] == '.') {
-			/* out has no symbolic links: drop its last name */
-			char *slash = strrchr(out, '/');
-
-			fd = openat(dirfd, "..", dirflags | O_NOFOLLOW);
-			if (fd < 0)
-				goto err;
-			close(dirfd);
-			dirfd = fd;
-			fd = -1;
-			slash[slash == out ? 1 : 0] = '\0';
-			p += len;
-			continue;
-		}
-
-		if (asprintf(&next, "%s/%.*s", out[1] ? out : "", (int)len, p) <
-		    0) {
-			next = NULL;
-			goto oom;
-		}
-		fd = openat(dirfd, strrchr(next, '/') + 1,
-			    O_PATH | O_NOFOLLOW | O_CLOEXEC);
-		if (fd < 0 || fstatat(fd, "", &sb, AT_EMPTY_PATH) < 0)
-			goto err;
-
-		if (!S_ISLNK(sb.st_mode)) {
-			/* A name after it fails unless this is a directory. */
-			close(dirfd);
-			dirfd = fd;
-			fd = -1;
-			free(out);
-			out = next;
-			next = NULL;
-			p += len;
-			continue;
-		}
-
-		if ((sb.st_uid != 0 && sb.st_uid != geteuid()) ||
-		    !private_dir(dirfd)) {
-			*link = next;
-			next = NULL;
-			errno = EPERM;
-			goto err;
-		}
-		if (++links > EXCLUDE_MAX_LINKS) {
-			errno = ELOOP;
-			goto err;
-		}
-		/* the target of the link that was opened and looked at */
-		n = readlinkat(fd, "", target, sizeof(target));
-		if (n < 0)
-			goto err;
-		if ((size_t)n >= sizeof(target)) {
-			errno = ENAMETOOLONG;
-			goto err;
-		}
-		target[n] = '\0';
-		close(fd);
-		fd = -1;
-		free(next);
-
-		/* Go on with the target, then with what follows the link. */
-		if (asprintf(&next, "%s/%s", target, p + len) < 0) {
-			next = NULL;
-			goto oom;
-		}
-		free(rest);
-		rest = next;
-		next = NULL;
-		p = rest;
-		if (target[0] == '/') {
-			fd = open("/", dirflags);
-			if (fd < 0)
-				goto err;
-			close(dirfd);
-			dirfd = fd;
-			fd = -1;
-			out[1] = '\0';
-		}
-	}
-
-	close(dirfd);
-	free(rest);
-	return out;
-
-oom:
-	errno = ENOMEM;
-err:
-	saved = errno;
-	if (dirfd >= 0)
-		close(dirfd);
-	if (fd >= 0)
-		close(fd);
-	free(out);
-	free(rest);
-	free(next);
-	errno = saved;
-	return NULL;
-}
-
 /*
  * Exclude a directory. The excluded directories are matched as strings against
  * the pathnames to label, which SELINUX_RESTORECON_REALPATH canonicalizes, so
@@ -430,7 +535,7 @@ void exclude_directory(const char *progname, const char *arg)
 
 	add_exclude(arg);
 
-	resolved = resolve_exclude(arg, &link);
+	resolved = resolve_name(arg, &link);
 	if (!resolved && errno == ENOMEM) {
 		fprintf(stderr, "%s:  out of memory while excluding %s\n",
 			progname, arg);

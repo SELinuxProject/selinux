@@ -196,6 +196,13 @@ Input items are also taken literally in this mode: unlike items separated
 by newlines, they are not expanded as
 .BR glob (3)
 patterns (wildcards, braces and tilde).
+The directory of such an item may have been replaced since the item was
+listed, so on the way to it only symbolic links that belong to root or to
+the caller are followed, and only where no other user can replace them, as
+for
+.BR \-e .
+An item that leads through any other symbolic link is not relabeled: a
+message is printed and the exit status is not 0.
 .TP
 .B \-x
 prevent

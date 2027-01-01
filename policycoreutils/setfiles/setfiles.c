@@ -549,12 +549,14 @@ int main(int argc, char **argv)
 			 * Names separated by null characters, such as the
 			 * output of find -print0, are literal pathnames and
 			 * may be chosen by whoever owns the files: never
-			 * expand them as glob(3) patterns.
+			 * expand them as glob(3) patterns, and do not
+			 * follow the links of other users in them.
 			 */
 			if (null_terminated)
-				errors |= process_path(buf, &r_opts, nthreads,
-						       &skipped_errors,
-						       &relabeled_files) < 0;
+				errors |= process_literal(buf, &r_opts,
+							  nthreads,
+							  &skipped_errors,
+							  &relabeled_files) < 0;
 			else
 				errors |= process_glob(buf, &r_opts, nthreads,
 						       &skipped_errors,

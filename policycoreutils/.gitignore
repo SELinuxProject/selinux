@@ -22,6 +22,7 @@ setfiles/restorecon
 setfiles/restorecon_xattr
 setfiles/setfiles
 setfiles/tests/test-glob-dots
+setfiles/tests/test-literal-links
 setfiles/tests/test-restorecon-count
 setfiles/tests/test-xattr-exclude
 setfiles/tests/test-setfiles-audit
