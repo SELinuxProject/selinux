@@ -1,0 +1,324 @@
+# Test cases for compare.sh; see the description there.
+
+# --- top level parsing ---
+@empty
+-h
+--help
+bogus
+port
+fcontext
+module
+permissive
+dontaudit
+-S targeted port -l
+
+# --- option parsing ---
+port -l -a
+port --li
+port --l
+port --lis -n
+port -lC
+port -lnC
+port -nlC
+port -l -C -n
+port -l extra
+port -l extra1 extra2
+port -l -- -C
+port -l --bogus
+port -l -q
+port -l -h
+port -a -t http_port_t -p tcp
+port -a -t http_port_t -p
+port -a -t -p tcp 18000
+port -a -t http_port_t -p tcp 18001 -N
+port -a -thttp_port_t -ptcp 18002-18005
+port -a --type=http_port_t --proto=tcp 18006
+port -a --ty http_port_t --pro tcp 18007
+port -a --ty=http_port_t --pro=tcp 18008
+port -a -C -t http_port_t -p tcp 18009
+port -a -t http_port_t 18010 -p tcp
+port 18011 -a -t http_port_t -p tcp
+port -ap tcp -t http_port_t 18012
+port -aNp tcp -t http_port_t 18013
+port -a=x
+port --add=x -t http_port_t -p tcp 18014
+boolean -m -5 httpd_anon_write
+boolean -l --on
+boolean -m -1 -0 httpd_anon_write
+boolean -m httpd_anon_write
+
+# --- port ---
+port -l
+port -l -C
+port -E
+port -a -t http_port_t -p tcp 18100
+port -a -t http_port_t -p tcp 8080
+port -a -t bogus_t -p tcp 18101
+port -a -t http_port_t -p xyz 18102
+port -a -t http_port_t -p tcp abc
+port -a -t http_port_t -p tcp 0
+port -a -t http_port_t -p tcp 70000
+port -a -t http_port_t -p tcp 20-10
+port -a -t http_port_t -p tcp ' 18103'
+port -a -t http_port_t -p tcp 18_104
+port -a -t http_port_t -p tcp 18104 &&& port -l -C &&& port -E &&& port -m -t ssh_port_t -p tcp 18104 &&& port -l -C &&& port -d -p tcp 18104 &&& port -l -C
+port -d -p tcp 22
+port -d -p tcp 18105
+port -m -p tcp 18106
+port -m -t http_port_t -p tcp 18107
+port -a -t http_port_t -p tcp -r s0 18108 &&& port -E
+port -a -t http_port_t -p tcp -r s0:c1 18109 &&& port -E &&& port -l -C
+port -D
+port -a -t http_port_t -p tcp 18110 &&& port -a -t http_port_t -p udp 18110 &&& port -a -t http_port_t -p sctp 18111 &&& port -a -t http_port_t -p dccp 18112 &&& port -E &&& port -D &&& port -l -C
+port -m -C -t http_port_t -p tcp 22 &&& port -E
+port -l -S targeted
+port -l -S bogusstore
+port -a -t bogus_t -p tcp 22 2>&1
+
+# --- fcontext ---
+fcontext -l -C
+fcontext -E
+fcontext -a -t httpd_sys_content_t "/srv/web(/.*)?" &&& fcontext -l -C &&& fcontext -E
+fcontext -a -t httpd_sys_content_t -f d /srv/web2 &&& fcontext -E &&& fcontext -l -C
+fcontext -a -t httpd_sys_content_t -f x /srv/web3
+fcontext -a -t bogus_t /srv/web4
+fcontext -a -t httpd_sys_content_t "/srv/with space"
+fcontext -a -t httpd_sys_content_t ''
+fcontext -a /srv/web5
+fcontext -a -t '<<none>>' /srv/web6 &&& fcontext -l -C &&& fcontext -E
+fcontext -a -t httpd_sys_content_t -s user_u /srv/web7 &&& fcontext -E &&& fcontext -l -C
+fcontext -a -t httpd_sys_content_t -r s0:c1 /srv/web8 &&& fcontext -E
+fcontext -a -t user_tvtime_home_t /srv/alias &&& fcontext -E
+fcontext -m -t httpd_sys_rw_content_t /srv/web9
+fcontext -a -t httpd_sys_content_t /srv/web10 &&& fcontext -m -t httpd_sys_rw_content_t /srv/web10 &&& fcontext -l -C &&& fcontext -d /srv/web10 &&& fcontext -l -C
+fcontext -m -t httpd_sys_content_t /etc &&& fcontext -l -C
+fcontext -d /etc
+fcontext -d /nonexistent
+fcontext -a -e /var/www /srv/www &&& fcontext -l -C &&& fcontext -E &&& fcontext -m -e /var/lib /srv/www &&& fcontext -l -C &&& fcontext -d -e /var/lib /srv/www &&& fcontext -l -C
+fcontext -a -e /var/www /srv/www/
+fcontext -a -e /var/www/ /srv/www
+fcontext -a -e /var/www /srv/www &&& fcontext -a -t httpd_sys_content_t /srv/www/x
+fcontext -a -e /var/www /srv/www &&& fcontext -a -e /var/www /srv
+fcontext -a -e /var/www /srv/www &&& fcontext -a -e /var/lib /srv/www &&& fcontext -l -C
+fcontext -m -e /var/www /srv/nothere
+fcontext -l -e /x
+fcontext -d -e /var/www /srv/notequiv
+fcontext -D
+fcontext -a -t httpd_sys_content_t /srv/a &&& fcontext -a -e /var/www /srv/b &&& fcontext -D &&& fcontext -l -C &&& fcontext -E
+fcontext -a -f a -t httpd_sys_content_t /srv/c &&& fcontext -d -f a /srv/c
+fcontext -a -t httpd_sys_content_t /srv/z &&& fcontext -a -t httpd_sys_content_t /srv/a &&& fcontext -a -t httpd_sys_content_t -f f /srv/m &&& fcontext -l -C &&& fcontext -E
+fcontext -a -t httpd_sys_content_t /srv/q &&& fcontext -a -t httpd_sys_rw_content_t /srv/q &&& fcontext -l -C
+fcontext -l -n -C
+fcontext -a -t httpd_sys_content_t /srv/home &&& fcontext -l | grep -c .
+
+# --- boolean ---
+boolean -l -C
+boolean -E
+boolean -m --on httpd_anon_write &&& boolean -l -C &&& boolean -E
+boolean -m -1 httpd_anon_write &&& boolean -m -0 httpd_builtin_scripting &&& boolean -E
+boolean -m --off nonexistent_bool
+boolean -m --on httpd_anon_write &&& boolean -D &&& boolean -l -C &&& boolean -E
+boolean -D
+
+# --- login ---
+login -l -C
+login -E
+login -a -s user_u nobody &&& login -l -C &&& login -E &&& login -m -s staff_u nobody &&& login -l &&& login -d nobody &&& login -l -C
+login -a -s user_u nosuchuser
+login -a -s user_u %users &&& login -E &&& login -l
+login -a -s user_u %nosuchgroup
+login -a -s user_u -r s0-s0:c0.c10 nobody &&& login -E
+login -a -s staff_u root
+login -d root
+login -d nobody
+login -m nobody
+login -a nobody
+login -a -s nosuch_u nobody
+login -a -s user_u nobody &&& login -a -s staff_u nobody &&& login -E
+login -a -s user_u nobody &&& login -D &&& login -E
+
+# --- user ---
+user -l
+user -l -C
+user -E
+user -a -R staff_r testuser_u &&& user -l -C &&& user -E &&& user -m -R "staff_r sysadm_r" testuser_u &&& user -E &&& user -d testuser_u &&& user -l -C
+user -a -R bogus_r testuser_u
+user -a testuser_u
+user -a -R staff_r -P staff testuser_u &&& user -E
+user -a -R staff_r -R sysadm_r -L s0 -r s0-s0:c0.c1023 testuser_u &&& user -E &&& user -l
+user -d staff_u
+user -m -R staff_r nosuch_u
+user -m testuser_u
+user -a -R staff_r testuser_u &&& user -a -R sysadm_r testuser_u &&& user -E
+user -a -R staff_r testuser_u &&& user -D &&& user -E
+
+# --- module ---
+module -l -C
+module -E
+module -d abrt &&& module -l -C &&& module -E &&& module -e abrt &&& module -E
+module -d nosuchmodule
+module -r nosuchmodule
+@sh printf '(type footest_t)' > /var/tmp/work/footest.cil &&& module -a /var/tmp/work/footest.cil &&& module -l | grep footest &&& module -r footest &&& module -l | grep -c footest
+module -a /nonexistent.cil
+@sh printf '(type footest_t)' > /var/tmp/work/footest.cil &&& module -a /var/tmp/work/footest.cil -P 2000
+module -P abc -l
+@sh printf '(type footest_t)' > /var/tmp/work/footest.cil &&& module -a /var/tmp/work/footest.cil -P 65936 2>&1 | tail -n 1; echo ${PIPESTATUS[0]} &&& module -l | grep -c footest
+module -r footest -P -1 2>&1 | tail -n 1; echo ${PIPESTATUS[0]}
+module -a
+module -D
+module -d abrt acct &&& module -D &&& module -l -C
+module -l -d abrt
+
+# --- permissive ---
+permissive -l
+permissive -a httpd_t &&& permissive -l &&& permissive -E &&& permissive -d httpd_t &&& permissive -E
+permissive -a
+permissive -d nosuch_t
+permissive -a httpd_t &&& permissive -a sshd_t &&& permissive -D &&& permissive -E
+permissive -l -n
+
+# --- dontaudit ---
+dontaudit off &&& dontaudit on
+dontaudit maybe
+
+# --- node ---
+node -l
+node -a -t node_t -p ipv4 -M 255.255.255.0 192.168.10.0 &&& node -l -C &&& node -E
+node -a -t node_t 10.1.0.0/16 &&& node -E &&& node -l
+node -a -t node_t -p ipv4 -M /16 10.1.0.1
+node -a -t node_t -p ipv4 -M /33 10.1.0.0
+node -a -t node_t -p ipv4 -M /24 10.2.0.0 &&& node -E
+node -a -t node_t -p ipv6 -M /64 fd00:: &&& node -E &&& node -l
+node -a -t node_t -p ipv6 -M ffff:ffff:: fd01:: &&& node -E
+node -a -t bogus_t -p ipv4 -M /16 10.3.0.0
+node -a -t node_t -M 255.255.0.0 10.4.0.0
+node -a -t node_t -p ipv4 -M /16 10.5.0.0 &&& node -m -t node_t -r s0:c1 -p ipv4 -M /16 10.5.0.0 &&& node -E &&& node -d -p ipv4 -M /16 10.5.0.0 &&& node -E
+node -a -t node_t -p ipv4 -M /16 10.6.0.0 &&& node -D &&& node -E
+node -a -t node_t -p ipv7 -M 255.0.0.0 10.0.0.0
+node -a -t node_t -p ipv4 -M 0.0.255.255 10.7.0.0 &&& node -E
+node -a -t node_t -p ipv6 -M /64 fe80::%eth0 2>&1 | head -n 1; echo ${PIPESTATUS[0]} &&& node -E
+node -a -t node_t -p ipv6 -M /64 fe80::1%eth0
+
+# --- interface ---
+interface -a -t netif_t eth9 &&& interface -l -C &&& interface -E &&& interface -m -t netif_t -r s0 eth9 &&& interface -E &&& interface -d eth9 &&& interface -E
+interface -a eth9
+interface -d eth9
+interface -a -t netif_t eth8 &&& interface -a -t netif_t eth7 &&& interface -l &&& interface -D &&& interface -l
+
+# --- infiniband ---
+ibpkey -l
+ibpkey -a -t bogus_t -x fe80:: 0x10
+ibpkey -a -t bogus_t -x fe80:: zz
+ibpkey -a -t bogus_t -x fe80:: 0x10000
+ibpkey -a -t bogus_t -x fe80:: 0x100000000-0x10 2>&1 | tail -n 1; echo ${PIPESTATUS[0]}
+ibendport -l
+ibendport -a -t bogus_t -z mlx4_0 1
+ibendport -a -t bogus_t -z mlx4_0 300
+ibendport -a -t bogus_t -z mlx4_0 x
+@sh printf '(typeattribute ibendport_type)\n(type ibtest_t)\n(roletype object_r ibtest_t)\n(typeattributeset ibendport_type (ibtest_t))\n' > /var/tmp/work/ib.cil && semodule -i /var/tmp/work/ib.cil &&& ibendport -a -t ibtest_t -z mlx4_0 1 &&& ibendport -a -t ibtest_t -r s0:c1 -z mlx4_0 1 &&& ibendport -E
+
+# --- export and import ---
+export
+export -f -
+export -f /var/tmp/work/o; cat /var/tmp/work/o
+-o /var/tmp/work/o; cat /var/tmp/work/o
+-S targeted -o -
+-o
+@sh printf 'port -a -t http_port_t -p tcp 18200\nfcontext -a -t httpd_sys_content_t /srv/imp\nboolean -m --on httpd_anon_write\n\n' > /var/tmp/work/imp &&& import -f /var/tmp/work/imp &&& export
+@sh printf 'port -a -t http_port_t -p tcp 18200\n' > /var/tmp/work/imp &&& import < /var/tmp/work/imp &&& port -E
+@sh printf 'port -a -t http_port_t -p tcp 18200\n' > /var/tmp/work/imp &&& -i /var/tmp/work/imp &&& port -E
+@sh printf 'port -a -t http_port_t -p tcp 18200\n' > /var/tmp/work/imp &&& -S targeted -i /var/tmp/work/imp &&& port -E
+import -f /nonexistent
+import -f /var/tmp
+@sh printf 'port -a -t bogus_t -p tcp 18201\n' > /var/tmp/work/imp &&& import -f /var/tmp/work/imp &&& port -E
+@sh printf 'port -x\n' > /var/tmp/work/imp &&& import -f /var/tmp/work/imp
+@sh printf 'port -S targeted -a -t http_port_t -p tcp 18202\n' > /var/tmp/work/imp &&& import -f /var/tmp/work/imp
+@sh printf "fcontext -a -t httpd_sys_content_t '/srv/q x'\n" > /var/tmp/work/imp &&& import -f /var/tmp/work/imp
+@sh printf "fcontext -a -t httpd_sys_content_t '/srv/q\n" > /var/tmp/work/imp &&& import -f /var/tmp/work/imp
+@sh printf "import -f x\n" > /var/tmp/work/imp &&& import -f /var/tmp/work/imp
+@sh printf "export\n" > /var/tmp/work/imp &&& import -f /var/tmp/work/imp
+@sh printf 'port -D\nport -a -t http_port_t -p tcp 18203\nfcontext -a -t httpd_sys_content_t /srv/x-d\n' > /var/tmp/work/imp &&& import -f /var/tmp/work/imp &&& export
+fcontext -a -t httpd_sys_content_t "/srv/rt(/.*)?" &&& fcontext -a -e /var/www /srv/rtw &&& port -a -t http_port_t -p tcp 18300 &&& login -a -s user_u nobody &&& user -a -R staff_r -P staff rtuser_u &&& permissive -a httpd_t &&& module -d abrt &&& boolean -m --on httpd_anon_write &&& node -a -t node_t -p ipv4 -M /16 10.9.0.0 &&& interface -a -t netif_t eth5 &&& export -f /var/tmp/work/e &&& fcontext -D &&& port -D &&& login -D &&& user -D &&& permissive -D &&& module -D &&& boolean -D &&& node -D &&& interface -D &&& export &&& import -f /var/tmp/work/e &&& export
+
+# --- help of every subcommand, terminal widths ---
+login -h
+user -h
+port -h
+ibpkey -h
+ibendport -h
+interface -h
+module -h
+node -h
+fcontext -h
+boolean -h
+permissive -h
+dontaudit -h
+export -h
+import -h
+@sh export COLUMNS=40 &&& -h &&& fcontext -h &&& module -h &&& port &&& bogus
+@sh export COLUMNS=200 &&& -h &&& module -h &&& user -h
+@sh export COLUMNS=10 &&& -h &&& module
+
+# --- translations ---
+@sh export LANG=cs_CZ.UTF-8 &&& port -l -C &&& fcontext -d /nonexistent &&& port -l >/var/tmp/work/o; head -n 3 /var/tmp/work/o &&& login -l &&& boolean -l >/var/tmp/work/o; head -n 2 /var/tmp/work/o &&& port -h
+@sh export LANGUAGE=de:fr LANG=en_US.UTF-8 &&& fcontext -d /nonexistent &&& user -l
+@sh export LC_ALL=fr_FR.UTF-8 &&& module -l >/var/tmp/work/o; head -n 3 /var/tmp/work/o &&& port -a -t bogus_t -p tcp 18600
+
+# --- boolean descriptions from policy.xml ---
+@sh mkdir -p /usr/share/selinux/devel && printf '<?xml version="1.0"?>\n<policy><layer name="contrib"><module name="apache"><bool name="httpd_anon_write" dftval="false"><desc><p>\nAllow Apache to modify\npublic files.\n</p></desc></bool><tunable name="httpd_builtin_scripting" dftval="true"><desc><p>Tunable <b>bold</b> text</p></desc></tunable></module></layer><bool name="global_ssp" dftval="false"><desc><p>Global boolean</p></desc></bool></policy>\n' > /usr/share/selinux/devel/policy.xml &&& boolean -l | grep -E "httpd_anon_write|httpd_builtin_scripting|global_ssp" &&& @sh gzip -f /usr/share/selinux/devel/policy.xml && mv /usr/share/selinux/devel/policy.xml.gz /usr/share/selinux/devel/policy.xml &&& boolean -l | grep -E "httpd_anon_write|httpd_builtin_scripting" &&& @sh rm -f /usr/share/selinux/devel/policy.xml
+
+# --- output buffering and broken pipes ---
+# Whether a write fails depends on whether the reader has gone yet,
+# so a reader must either exit before the first write ("| true") or
+# leave far more output than the pipe holds (fcontext -l); cases that
+# only look at part of the output write it to a file first.
+login -a -s user_u nobody &&& login -a -s nosuch_u nobody 2>&1
+port -a -t http_port_t -p tcp 8080 2>&1 &&& port -a -t bogus_t -p tcp 8080 2>&1
+port -l | true; echo ${PIPESTATUS[0]}
+fcontext -l | head -n 2; echo ${PIPESTATUS[0]}
+fcontext -l -n | head -c 10; echo ${PIPESTATUS[0]}
+
+# --- more parser corner cases ---
+port -a -t http_port_t -p tcp -- 18500 &&& port -E
+port -a -t http_port_t -p tcp -- -5
+fcontext -a -t httpd_sys_content_t -- -weird
+port -l -C -C
+port -a -a -t http_port_t -p tcp 18501
+port -a -m -t http_port_t -p tcp 18502
+port --add --modify
+port -l --n
+port -lt foo
+port -ltfoo
+port -l --type
+port -l --type=
+boolean -1m httpd_anon_write &&& boolean -E
+boolean -m1 httpd_anon_write &&& boolean -E
+boolean --on -m httpd_anon_write &&& boolean -E
+--store=targeted port -l
+port -l -Starget
+port -l -S
+port -l -S ''
+module -a -N
+module -r
+module -d abrt -e abrt
+module --list --pri 3
+user -a -R staff_r -R bogus_r x_u
+user -a -R '' x_u
+
+# --- more object operations ---
+permissive -a nosuch_t
+fcontext -a -t httpd_sys_content_t '/srv/(.*'
+fcontext -a -t httpd_sys_content_t -f l /srv/link &&& fcontext -l -C &&& fcontext -E
+fcontext -a -t httpd_sys_content_t -f s /srv/sock &&& fcontext -a -t httpd_sys_content_t -f p /srv/pipe &&& fcontext -a -t device_t -f c /srv/chr &&& fcontext -a -t device_t -f b /srv/blk &&& fcontext -E &&& fcontext -D &&& fcontext -E
+fcontext -a -e / /srv/root &&& fcontext -l -C
+fcontext -a -e /var/www /srv/www &&& fcontext -l | tail -n 6
+fcontext -a -S targeted -t httpd_sys_content_t /srv/st &&& fcontext -l -C -S targeted
+user -a -R "staff_r sysadm_r" -L s0 -r s0 x_u &&& user -l -C &&& user -m -L s0 -r s0-s0:c0.c5 x_u &&& user -E
+login -a -s staff_u -r s0-s0:c1 %users &&& login -m -r s0 %users &&& login -E &&& login -l -C
+boolean -m --on httpd_anon_write -N &&& boolean -E
+module -l -S targeted >/var/tmp/work/o; head -n 5 /var/tmp/work/o
+node -l -n
+interface -l -n
+port -l -C -n
+port -a -t http_port_t -p tcp 18700-18710 &&& port -l -C &&& port -d -p tcp 18700-18710 &&& port -E
+port -a -t http_port_t -p udp 18711 &&& port -m -t ssh_port_t -p udp 18711 &&& port -l | grep -E "^(http|ssh)_port_t"
