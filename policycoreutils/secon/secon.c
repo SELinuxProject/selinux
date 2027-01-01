@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 
 #define xstreq(x, y) !strcmp(x, y)
@@ -114,6 +115,18 @@ static __attribute__((__noreturn__)) void usage(const char *name, int exit_code)
 		name, SECON_OPTS_SM);
 
 	exit(exit_code);
+}
+
+static pid_t parse_pid(const char *arg)
+{
+	char *end = NULL;
+	long pid;
+
+	errno = 0;
+	pid = strtol(arg, &end, 10);
+	if (errno || end == arg || *end != '\0' || pid <= 0 || pid > INT_MAX)
+		errx(EXIT_FAILURE, "Invalid pid: %s", arg);
+	return (pid_t)pid;
 }
 
 static const char *opt_program_name(const char *argv0, const char *def)
@@ -297,19 +310,19 @@ static void cmd_line(int argc, char *argv[])
 			break;
 		case 'p':
 			opts->from_type = OPTS_FROM_PROC;
-			opts->f.pid = atoi(optarg);
+			opts->f.pid = parse_pid(optarg);
 			break;
 		case 9:
 			opts->from_type = OPTS_FROM_PROCEXE;
-			opts->f.pid = atoi(optarg);
+			opts->f.pid = parse_pid(optarg);
 			break;
 		case 10:
 			opts->from_type = OPTS_FROM_PROCFS;
-			opts->f.pid = atoi(optarg);
+			opts->f.pid = parse_pid(optarg);
 			break;
 		case 11:
 			opts->from_type = OPTS_FROM_PROCKEY;
-			opts->f.pid = atoi(optarg);
+			opts->f.pid = parse_pid(optarg);
 			break;
 
 		default:
