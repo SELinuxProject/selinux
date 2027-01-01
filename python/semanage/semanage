@@ -869,6 +869,63 @@ def mkargv(line):
     return ret
 
 
+class Terminated(BaseException):
+    # SIGTERM or SIGHUP has arrived in a block of terminationRaised()
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+# The signals of a block of terminationRaised() that have arrived, or None
+# outside of one
+terminations = None
+
+
+def raiseTerminated(signum, frame):
+    terminations.append(signum)
+    raise Terminated(signum)
+
+
+def endBySignal(signum):
+    # End as the signal would have ended semanage, for whoever waits for it
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (OSError, ValueError):
+            pass
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
+@contextlib.contextmanager
+def terminationRaised():
+    # SIGTERM and SIGHUP end semanage where they arrive. In this block
+    # they are raised as the interrupt is, for a caller that has something
+    # to put right before semanage ends, and semanage ends by the signal
+    # when the block is left: also if what was raised did not get there,
+    # or was held while a commit was made that then failed. That is done
+    # where the signal would end semanage, and not for one that is
+    # ignored, as SIGHUP is under nohup, or that the caller handles.
+    global terminations
+    old = []
+    if terminations is None and threading.current_thread() is threading.main_thread():
+        terminations = []
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(signum) == signal.SIG_DFL:
+                signal.signal(signum, raiseTerminated)
+                old.append(signum)
+    try:
+        yield
+    finally:
+        arrived = terminations if old else []
+        for signum in old:
+            signal.signal(signum, signal.SIG_DFL)
+        if old:
+            terminations = None
+        if arrived:
+            endBySignal(arrived[0])
+
+
 @contextlib.contextmanager
 def interruptHeld(drop=False):
     # An interrupt that arrives while libsemanage makes a commit is raised
@@ -876,7 +933,8 @@ def interruptHeld(drop=False):
     # is made. Hold it until the block is left, where that is known. That
     # is done for the handler of Python which raises the interrupt, and
     # for no other. The programs that the commit runs get the signal as
-    # they always do.
+    # they always do. SIGTERM and SIGHUP are held in the same way where
+    # terminationRaised() has them raised.
     #
     # With drop, the interrupt is ignored: for a block that the caller ends
     # with an exception of its own, and that is not to fail for the
@@ -886,28 +944,38 @@ def interruptHeld(drop=False):
     # either way. A signal that is ignored does neither: the programs
     # inherit that.
     #
-    # Such a block is not to end for SIGTERM or SIGHUP either, which end
-    # semanage where they arrive: with drop they are ignored as well,
-    # where they would do that. One that is ignored already, as SIGHUP is
-    # under nohup, or that the caller handles, is left alone.
+    # Such a block is not to end for SIGTERM or SIGHUP either: with drop
+    # they are ignored as well, where they would end semanage or be
+    # raised. One that is ignored already, as SIGHUP is under nohup, or
+    # that the caller handles, is left alone.
     seen = []
     old = {}
+
+    def note(signum, frame):
+        seen.append(signum)
+        if signum != signal.SIGINT:
+            terminations.append(signum)
+
     if threading.current_thread() is threading.main_thread():
         # No handler can be set in another thread. An interrupt that is
         # ignored, as for a command that a shell runs in the background,
         # or that the caller has a handler of its own for, is not raised.
         if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
             old[signal.SIGINT] = signal.default_int_handler
-        for signum in (signal.SIGTERM, signal.SIGHUP) if drop else ():
-            if signal.getsignal(signum) == signal.SIG_DFL:
-                old[signum] = signal.SIG_DFL
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            handler = signal.getsignal(signum)
+            if handler is raiseTerminated or (drop and handler == signal.SIG_DFL):
+                old[signum] = handler
     for signum in old:
-        signal.signal(signum, signal.SIG_IGN if drop else lambda signum, frame: seen.append(signum))
+        signal.signal(signum, signal.SIG_IGN if drop else note)
     try:
         yield
     finally:
         for signum, handler in old.items():
             signal.signal(signum, handler)
+    for signum in seen:
+        if signum != signal.SIGINT:
+            raise Terminated(signum)
     if seen:
         raise KeyboardInterrupt
 
@@ -964,32 +1032,39 @@ def handleImport(args):
     # ends in any case with what made it fail, or with the interrupt that
     # it has got before. So are SIGTERM and SIGHUP, which would end
     # semanage there.
+    #
+    # Before that, SIGTERM and SIGHUP would end semanage with the
+    # deletions made and nothing put back. From the deletions on they are
+    # raised and held as the interrupt is, and semanage ends by the signal
+    # once the import is through or what it has deleted is put back.
     kinds = [i for i in manageditems if any(mkargv(l)[0] == i for l in deleteCommands)]
     before = customizations(args, kinds)
     removed = []
     imported = False
-    try:
-        importHelper(deleteCommands)
-        kept = set(customizations(args, kinds))
-        removed = [l for l in before if l not in kept]
-        with interruptHeld():
-            trans.finish()
-        trans.start()
-        # The policy has the default values of the booleans only now
-        # that the removal of their customizations is committed. A
-        # boolean record among the commands overrides what is set here.
-        if seobject.booleanRecords.reset_pending:
-            seobject.booleanRecords(args).reset_deleted()
+    with terminationRaised():
+        try:
+            importHelper(deleteCommands)
+            kept = set(customizations(args, kinds))
+            removed = [l for l in before if l not in kept]
+            with interruptHeld():
+                trans.finish()
+            trans.start()
+            # The policy has the default values of the booleans only now
+            # that the removal of their customizations is committed. A
+            # boolean record among the commands overrides what is set
+            # here.
+            if seobject.booleanRecords.reset_pending:
+                seobject.booleanRecords(args).reset_deleted()
 
-        importHelper(commands)
-        with interruptHeld():
-            trans.finish()
-            imported = True
-    except (SystemExit, ValueError, OSError, KeyboardInterrupt):
-        if not imported:
-            with interruptHeld(drop=True):
-                restoreDeleted(trans, args, kinds, before, removed)
-        raise
+            importHelper(commands)
+            with interruptHeld():
+                trans.finish()
+                imported = True
+        except (SystemExit, ValueError, OSError, KeyboardInterrupt, Terminated):
+            if not imported:
+                with interruptHeld(drop=True):
+                    restoreDeleted(trans, args, kinds, before, removed)
+            raise
 
 
 # What tells one record of a kind from another, as the command parser names

@@ -881,6 +881,133 @@ class ImportDeletionsTests(unittest.TestCase):
         self.assertEqual(seen, [[], ["/srv/pg-data(/.*)?"]])
         self.assertEqual(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
 
+    def test_termination_puts_back(self):
+        # SIGTERM or SIGHUP for an import that has made its deletions: it
+        # would end semanage with them made. What the import has deleted
+        # is put back as for an interrupt, and semanage then ends by the
+        # signal. Once the second commit is made there is nothing to put
+        # back.
+        exported = self.customize()
+        args = types.SimpleNamespace(noreload=True)
+        finish = seobject.semanageRecords.finish
+        add = seobject.fcontextRecords.add
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+            signal.signal(sig, signal.SIG_DFL)
+
+        def terminated(sig, at, fails=None):
+            # The signal arrives as the commit at is made, or with 0 as a
+            # line is applied between the two. fails is what that commit
+            # ends with, if it fails for the signal.
+            commits = []
+            sent = []
+            ended = []
+
+            def send():
+                # A signal that Python has no handler for here would end
+                # the tests: that one is not sent.
+                sent.append(signal.getsignal(sig))
+                if callable(sent[0]):
+                    os.kill(os.getpid(), sig)
+                    time.sleep(0)
+
+            def finish_and_signal(records):
+                if fails and len(commits) + 1 == at:
+                    commits.append(1)
+                    send()
+                    raise fails
+                finish(records)
+                commits.append(1)
+                if len(commits) == at:
+                    send()
+
+            def add_and_signal(records, *rest):
+                if at == 0 and len(commits) == 1 and not sent:
+                    send()
+                return add(records, *rest)
+
+            stderr = io.StringIO()
+            with mock.patch.object(sys, "stdin", io.StringIO("fcontext -D\nlogin -D\n" + SRV_DATA)), \
+                    mock.patch.object(sys, "stderr", stderr), \
+                    mock.patch.object(sys, "stdout", io.StringIO()), \
+                    mock.patch.object(seobject.fcontextRecords, "add", add_and_signal), \
+                    mock.patch.object(seobject.semanageRecords, "finish", finish_and_signal), \
+                    mock.patch.object(command, "endBySignal", ended.append, create=True), \
+                    self.assertRaises(type(fails) if fails else getattr(command, "Terminated", ())) as cm:
+                command.handleImport(args)
+            self.assertEqual(len(sent), 1)
+            self.assertTrue(callable(sent[0]))
+            if not fails:
+                self.assertEqual(cm.exception.signum, sig)
+            # where semanage ends by the signal
+            self.assertEqual(ended, [sig])
+            self.assertEqual(signal.getsignal(sig), signal.SIG_DFL)
+            self.assertIsNone(command.terminations)
+            self.assertFalse(seobject.semanageRecords.transaction)
+            return len(commits), stderr.getvalue()
+
+        deleteall = "".join("%s -D\n" % kind for kind in command.manageditems)
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig):
+                # as the deletions are committed, and as a line is applied
+                # after that: the deletions, and what puts them back
+                for at in (1, 0):
+                    commits, stderr = terminated(sig, at)
+                    self.assertEqual(commits, 2)
+                    self.assertIn("restoring the local customizations", stderr)
+                    self.assertNotIn("could not be restored", stderr)
+                    self.assertEqual(command.customizations(args), exported)
+                # The second commit fails, as it does when the signal ends
+                # the wait for a program that it runs. The signal was held
+                # and is not raised: semanage still ends by it.
+                commits, stderr = terminated(sig, 2, OSError("commit failed"))
+                self.assertEqual(commits, 3)
+                self.assertIn("restoring the local customizations", stderr)
+                self.assertEqual(command.customizations(args), exported)
+                # as the second commit is made: the import is through
+                commits, stderr = terminated(sig, 2)
+                self.assertEqual(commits, 2)
+                self.assertNotIn("restoring the local customizations", stderr)
+                self.assertEqual(self.specs(), ["/srv/pg-data(/.*)?"])
+                self.assertEqual(self.logins(), {})
+                self.do_import(deleteall + "".join(line + "\n" for line in exported), self.specs)
+                self.assertEqual(command.customizations(args), exported)
+
+    def test_ignored_termination_stays_ignored(self):
+        # A SIGHUP that is ignored, as under nohup, stays ignored: the
+        # import goes on, and semanage does not end by the signal.
+        self.customize()
+        finish = seobject.semanageRecords.finish
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        ended = []
+
+        def finish_and_signal(records):
+            finish(records)
+            os.kill(os.getpid(), signal.SIGHUP)
+            time.sleep(0)
+
+        with mock.patch.object(seobject.semanageRecords, "finish", finish_and_signal), \
+                mock.patch.object(command, "endBySignal", ended.append, create=True):
+            seen = self.do_import("fcontext -D\nlogin -D\n" + SRV_DATA, self.specs)
+        self.assertEqual(seen, [[], ["/srv/pg-data(/.*)?"]])
+        self.assertEqual(ended, [])
+        self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+
+    def test_end_by_signal(self):
+        # semanage ends by the signal, also where it was ignored: whoever
+        # waits for it finds that, and not an exit status.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        pid = os.fork()
+        if pid == 0:
+            try:
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                command.endBySignal(signal.SIGTERM)
+            finally:
+                os._exit(3)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), -signal.SIGTERM)
+
     def test_failed_load_restores(self):
         # The policy with what the import adds is refused when it is
         # loaded, and libsemanage cannot move its store out of the way:
