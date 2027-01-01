@@ -34,12 +34,17 @@ def dispositions(action):
         signal.signal(sig, action)
 
 def ready():
-    print("ready", flush=True)
+    # The test sends its signal as soon as it has read this. A handler
+    # that Python runs then may not print: the signal can arrive while
+    # print() is still in the buffer of sys.stdout, which cannot be
+    # entered a second time. So this line and what a handler writes go
+    # to the descriptor.
+    os.write(1, b"ready\\n")
     while True:
         time.sleep(60)
 
 def interrupted(sig, frame):
-    print("interrupted", flush=True)
+    os.write(1, b"interrupted\\n")
     os._exit(5)
 """
 DEFAULT = "dispositions(signal.SIG_DFL)"
