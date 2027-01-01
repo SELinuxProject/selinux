@@ -53,10 +53,11 @@ int main(int argc, char **argv)
 			return EXIT_SUCCESS;
 		case 'c': {
 			long int n;
+			char *endptr;
 
 			errno = 0;
-			n = strtol(optarg, NULL, 10);
-			if (errno) {
+			n = strtol(optarg, &endptr, 10);
+			if (errno || endptr == optarg || *endptr != '\0') {
 				fprintf(stderr,
 					"%s:  Invalid policyvers specified: %s\n",
 					argv[0], optarg);
