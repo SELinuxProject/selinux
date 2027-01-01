@@ -885,19 +885,29 @@ def interruptHeld(drop=False):
     # terminal goes to that program as well, so that the commit fails
     # either way. A signal that is ignored does neither: the programs
     # inherit that.
+    #
+    # Such a block is not to end for SIGTERM or SIGHUP either, which end
+    # semanage where they arrive: with drop they are ignored as well,
+    # where they would do that. One that is ignored already, as SIGHUP is
+    # under nohup, or that the caller handles, is left alone.
     seen = []
-    old = signal.getsignal(signal.SIGINT)
-    if old is not signal.default_int_handler or threading.current_thread() is not threading.main_thread():
-        # The signal is ignored, as for a command that a shell runs in
-        # the background, or the caller has a handler of its own: no
-        # interrupt is raised for it. Or no handler can be set here.
-        yield
-        return
-    signal.signal(signal.SIGINT, signal.SIG_IGN if drop else lambda signum, frame: seen.append(signum))
+    old = {}
+    if threading.current_thread() is threading.main_thread():
+        # No handler can be set in another thread. An interrupt that is
+        # ignored, as for a command that a shell runs in the background,
+        # or that the caller has a handler of its own for, is not raised.
+        if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+            old[signal.SIGINT] = signal.default_int_handler
+        for signum in (signal.SIGTERM, signal.SIGHUP) if drop else ():
+            if signal.getsignal(signum) == signal.SIG_DFL:
+                old[signum] = signal.SIG_DFL
+    for signum in old:
+        signal.signal(signum, signal.SIG_IGN if drop else lambda signum, frame: seen.append(signum))
     try:
         yield
     finally:
-        signal.signal(signal.SIGINT, old)
+        for signum, handler in old.items():
+            signal.signal(signum, handler)
     if seen:
         raise KeyboardInterrupt
 
@@ -952,7 +962,8 @@ def handleImport(args):
     # when it ends would stay deleted. An interrupt that arrives then is
     # ignored, also by the programs that its commit runs, as the import
     # ends in any case with what made it fail, or with the interrupt that
-    # it has got before.
+    # it has got before. So are SIGTERM and SIGHUP, which would end
+    # semanage there.
     kinds = [i for i in manageditems if any(mkargv(l)[0] == i for l in deleteCommands)]
     before = customizations(args, kinds)
     removed = []
