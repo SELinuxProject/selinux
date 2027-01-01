@@ -495,9 +495,11 @@ int main(int argc, char **argv)
 			break;
 		case 'c': {
 			long int n;
+			char *endptr;
 			errno = 0;
-			n = strtol(optarg, NULL, 10);
-			if (errno || n < 1 || n > INT_MAX) {
+			n = strtol(optarg, &endptr, 10);
+			if (errno || endptr == optarg || *endptr != '\0' ||
+			    n < 1 || n > INT_MAX) {
 				fprintf(stderr,
 					"Invalid policyvers specified: %s\n",
 					optarg);
