@@ -83,6 +83,10 @@ class InterruptTests(unittest.TestCase):
             status = 1
             try:
                 os.setpgid(0, 0)
+                # Python leaves SIGINT ignored if it is started that way,
+                # as the background job of a shell is: the test is about
+                # a sandbox that takes the interrupt.
+                signal.signal(signal.SIGINT, signal.default_int_handler)
                 sandbox = load_sandbox()
                 sandbox.SEUNSHARE = self.stand_in
                 popen = sandbox.subprocess.Popen
@@ -130,7 +134,15 @@ class InterruptTests(unittest.TestCase):
             if then:
                 time.sleep(0.5)
                 os.kill(pid, then)
-            status = os.waitpid(pid, 0)[1]
+            # the stand-in takes a second to end
+            deadline = time.time() + 30
+            while True:
+                ended, status = os.waitpid(pid, os.WNOHANG)
+                if ended:
+                    break
+                self.assertLess(time.time(), deadline,
+                                "sandbox did not end")
+                time.sleep(0.05)
             pid = 0
         finally:
             if pid:
