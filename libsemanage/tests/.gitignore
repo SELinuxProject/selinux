@@ -44,6 +44,7 @@ test-genhomedircon-default-root
 /test-genhomedircon-null-user
 /test-genhomedircon-member-name
 /test-genhomedircon-blank
+/test-genhomedircon-messages
 /test-genhomedircon-replace
 /test-genhomedircon-context
 /test-copy-file-tmp

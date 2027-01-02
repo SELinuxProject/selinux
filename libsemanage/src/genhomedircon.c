@@ -415,6 +415,49 @@ out:
 	return rc;
 }
 
+/* What a message shows of a name or a path: the rest is cut off. */
+#define MSG_STR_MAX 1024
+
+struct msg_str {
+	char text[MSG_STR_MAX + sizeof("...")];
+};
+
+/*
+ * The name service chooses the login names and the home directories, and a
+ * message may go to a terminal or to a log, where a line feed in one of them
+ * starts a line that reads like another message, and an escape sequence does
+ * what it says. Show a printable ASCII character as it is, and a backslash
+ * and any other byte as \xHH.
+ */
+static const char *msg_str(struct msg_str *buf, const char *str)
+{
+	static const char digits[] = "0123456789abcdef";
+	char *p = buf->text;
+
+	for (; *str; str++) {
+		unsigned char c = (unsigned char)*str;
+		bool plain = c >= ' ' && c <= '~' && c != '\\';
+
+		if ((size_t)(p - buf->text) + (plain ? 1 : 4) > MSG_STR_MAX) {
+			p = stpcpy(p, "...");
+			break;
+		}
+		if (plain) {
+			*p++ = (char)c;
+			continue;
+		}
+		*p++ = '\\';
+		*p++ = 'x';
+		*p++ = digits[c >> 4];
+		*p++ = digits[c & 0xf];
+	}
+	*p = '\0';
+	return buf->text;
+}
+
+/* str for a message; the result lasts to the end of the enclosing block. */
+#define MSG_STR(str) msg_str(&(struct msg_str){ .text = "" }, (str))
+
 /* The characters that fc_regex_escape() puts a backslash before. */
 static const char fc_regex_meta[] = "\\^$.[]|()*+?{}";
 
@@ -1089,7 +1132,7 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 		if (pwbuf->pw_dir[0] != '/' || !is_fc_safe(pwbuf->pw_dir)) {
 			WARN(s->h_semanage,
 			     "user %s has an invalid home directory, ignoring",
-			     pwbuf->pw_name);
+			     MSG_STR(pwbuf->pw_name));
 			continue;
 		}
 		if (strcmp(pwbuf->pw_dir, "/") == 0)
@@ -1187,8 +1230,8 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 			if (hand.matched) {
 				WARN(s->h_semanage,
 				     "%s homedir %s or its parent directory conflicts with a file context already specified in the policy.  This usually indicates an incorrectly defined system account.  If it is a system account please make sure its uid is less than %u or greater than %u or its login shell is /sbin/nologin.",
-				     pwbuf->pw_name, pwbuf->pw_dir, minuid,
-				     maxuid);
+				     MSG_STR(pwbuf->pw_name),
+				     MSG_STR(pwbuf->pw_dir), minuid, maxuid);
 			} else {
 				if (semanage_list_push(&passwd_roots, path))
 					goto fail;
@@ -1231,7 +1274,7 @@ static int get_home_dirs(genhomedircon_settings_t *s, semanage_list_t **out)
 		if (outer) {
 			WARN(s->h_semanage,
 			     "%s is not used as a home root: the home directory %s of a user holds it",
-			     r->data, outer);
+			     MSG_STR(r->data), MSG_STR(outer));
 			continue;
 		}
 		if (semanage_list_push(&homedir_list, r->data))
@@ -1954,7 +1997,8 @@ static int add_user(genhomedircon_settings_t *s,
 			     " home directory of this user. Add an"
 			     " explicit mapping for this user to"
 			     " override group mappings.",
-			     name, orig->login + 1, selogin + 1, selogin + 1);
+			     MSG_STR(name), orig->login + 1, selogin + 1,
+			     selogin + 1);
 			return STATUS_SUCCESS;
 		} else if (orig != NULL) {
 			// user mappings take precedence
@@ -1971,7 +2015,8 @@ static int add_user(genhomedircon_settings_t *s,
 		 * there, so that the user keeps the entries of the mapping;
 		 * a name that libselinux does not load even so is skipped.
 		 */
-		WARN(s->h_semanage, "invalid user name \"%s\", ignoring", name);
+		WARN(s->h_semanage, "invalid user name \"%s\", ignoring",
+		     MSG_STR(name));
 		return STATUS_SUCCESS;
 	}
 
@@ -2030,18 +2075,18 @@ retry:
 	if (retval != 0 || pwent == NULL) {
 		if (lookup_failed(retval)) {
 			ERR(s->h_semanage, "could not look up user %s: %s",
-			    name, strerror(retval));
+			    MSG_STR(name), strerror(retval));
 			/* get_group_users() takes only this for an error */
 			retval = STATUS_ERR;
 			goto cleanup;
 		}
 		if (retval == 0 || retval == ENOENT)
 			WARN(s->h_semanage, "user %s not in password file",
-			     name);
+			     MSG_STR(name));
 		else
 			WARN(s->h_semanage,
-			     "could not look up user %s, ignoring: %s", name,
-			     strerror(retval));
+			     "could not look up user %s, ignoring: %s",
+			     MSG_STR(name), strerror(retval));
 
 		retval = STATUS_SUCCESS;
 		goto cleanup;
@@ -2058,7 +2103,7 @@ retry:
 		 * additional file-context lines, are written as \xHH */
 		WARN(s->h_semanage,
 		     "user %s has an invalid home directory \"%s\", ignoring",
-		     name, pwent->pw_dir);
+		     MSG_STR(name), MSG_STR(pwent->pw_dir));
 		retval = STATUS_SUCCESS;
 		goto cleanup;
 	}
@@ -2123,7 +2168,7 @@ retry:
 		 */
 		WARN(s->h_semanage,
 		     "user %s has the home directory \"%s\", which is or holds the home root %s, ignoring",
-		     name, home, root);
+		     MSG_STR(name), MSG_STR(home), MSG_STR(root));
 		free(canonical_home);
 		retval = STATUS_SUCCESS;
 		goto cleanup;
@@ -2149,7 +2194,8 @@ retry:
 			 */
 			WARN(s->h_semanage,
 			     "user %s has the home directory \"%s\", which is equivalent to %s outside of the home roots and is labeled as that directory is, ignoring",
-			     name, pwent->pw_dir, canonical_home);
+			     MSG_STR(name), MSG_STR(pwent->pw_dir),
+			     MSG_STR(canonical_home));
 			free(canonical_home);
 			retval = STATUS_SUCCESS;
 			goto cleanup;
@@ -2188,7 +2234,7 @@ retry:
 			     " it is not labeled as a home directory."
 			     " Add an explicit mapping for this user to"
 			     " label it as one.",
-			     hand.dir, name, selogin + 1);
+			     MSG_STR(hand.dir), MSG_STR(name), selogin + 1);
 			free(canonical_home);
 			retval = STATUS_SUCCESS;
 			goto cleanup;
@@ -2421,7 +2467,7 @@ static int write_gen_home_dir_context(genhomedircon_settings_t *s, FILE *out,
 		     template_has(username_context_tpl, TEMPLATE_USERNAME))) {
 			WARN(s->h_semanage,
 			     "The name of %s, a member of the group %s, is not a single path component, leaving out the file contexts for its name.",
-			     users->name, users->login + 1);
+			     MSG_STR(users->name), users->login + 1);
 		}
 		if (write_home_dir_context(s, out, homedir_context_tpl, users))
 			goto err;
