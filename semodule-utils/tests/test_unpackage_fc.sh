@@ -5,9 +5,11 @@
 #
 set -eu
 
+# the programs are the ones built in this tree, not the installed ones
+top=$(dirname -- "$0")/..
 CHECKMODULE=${CHECKMODULE:-checkmodule}
-SEMODULE_PACKAGE=${SEMODULE_PACKAGE:-semodule_package}
-SEMODULE_UNPACKAGE=${SEMODULE_UNPACKAGE:-semodule_unpackage}
+SEMODULE_PACKAGE=${SEMODULE_PACKAGE:-$top/semodule_package/semodule_package}
+SEMODULE_UNPACKAGE=${SEMODULE_UNPACKAGE:-$top/semodule_package/semodule_unpackage}
 
 fixtures=$(dirname -- "$0")/bad-data/fixtures
 fc=$fixtures/file_contexts/good.mod.fc
