@@ -27,14 +27,18 @@ OUTDIR=$(mktemp -d "${TMPDIR:-/tmp}/semodule-package-bad-data.XXXXXX")
 PASS=0
 FAIL=0
 
+# The programs of semodule-utils are the ones built in this tree, not the
+# installed ones; checkmodule and sefcontext_compile are built elsewhere and
+# come from PATH.
+TOP="${BASEDIR}/../.."
 CHECKMODULE=${CHECKMODULE:-checkmodule}
 # Modular TE for MCS/MLS builds (checkmodule -M -m).
 CHECKMODULE_MOD_FLAGS=${CHECKMODULE_MOD_FLAGS:--M -m}
-SEMODULE_PACKAGE=${SEMODULE_PACKAGE:-semodule_package}
-SEMODULE_UNPACKAGE=${SEMODULE_UNPACKAGE:-semodule_unpackage}
+SEMODULE_PACKAGE=${SEMODULE_PACKAGE:-${TOP}/semodule_package/semodule_package}
+SEMODULE_UNPACKAGE=${SEMODULE_UNPACKAGE:-${TOP}/semodule_package/semodule_unpackage}
 SEFCONTEXT_COMPILE=${SEFCONTEXT_COMPILE:-sefcontext_compile}
-SEMODULE_LINK=${SEMODULE_LINK:-semodule_link}
-SEMODULE_EXPAND=${SEMODULE_EXPAND:-semodule_expand}
+SEMODULE_LINK=${SEMODULE_LINK:-${TOP}/semodule_link/semodule_link}
+SEMODULE_EXPAND=${SEMODULE_EXPAND:-${TOP}/semodule_expand/semodule_expand}
 
 GOOD_TE="${FIXTURES}/modules/good.te"
 GOOD_MOD="${OUTDIR}/test_good.mod"

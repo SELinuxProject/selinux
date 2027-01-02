@@ -5,7 +5,7 @@ all install relabel clean:
 		(cd $$subdir && $(MAKE) $@) || exit 1; \
 	done
 
-test:
+test: all
 	./tests/bad-data/run.sh
 	sh ./tests/test_package_unsized_input.sh
 	sh ./tests/test_unpackage_fc.sh

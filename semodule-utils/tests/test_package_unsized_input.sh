@@ -5,8 +5,10 @@
 #
 set -eu
 
+# semodule_package is the one built in this tree, not the installed one
+top=$(dirname -- "$0")/..
 CHECKMODULE=${CHECKMODULE:-checkmodule}
-SEMODULE_PACKAGE=${SEMODULE_PACKAGE:-semodule_package}
+SEMODULE_PACKAGE=${SEMODULE_PACKAGE:-$top/semodule_package/semodule_package}
 fixtures=$(dirname -- "$0")/bad-data/fixtures
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
