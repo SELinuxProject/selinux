@@ -89,6 +89,7 @@ clean distclean:
 	rm -f test-install-file-ext
 	rm -f test-genhomedircon-null-user
 	rm -f test-genhomedircon-member-name
+	rm -f test-genhomedircon-blank
 	rm -f test-genhomedircon-replace
 	rm -f test-genhomedircon-context
 	rm -f test-copy-file-tmp
@@ -150,6 +151,7 @@ test: all test-ro-store-policydb test-read-lock-release test-install-stale-disab
 	./test-install-file-ext
 	$(NOT_WITH_LTO) ./test-genhomedircon-null-user
 	$(NOT_WITH_LTO) ./test-genhomedircon-member-name
+	$(NOT_WITH_LTO) ./test-genhomedircon-blank
 	$(NOT_WITH_LTO) ./test-genhomedircon-replace
 	$(NOT_WITH_LTO) ./test-genhomedircon-context
 	./test-copy-file-tmp
@@ -365,6 +367,10 @@ test-genhomedircon-null-user: regression/test_genhomedircon_null_user.c ../src/g
 $(TEST_THAT_WRAPS): test-genhomedircon-member-name
 MEMBER_NAME_WRAPS = semanage_seuser_list semanage_user_list semanage_fcontext_iterate sepol_context_check getpwnam_r getgrnam_r getpwent setpwent endpwent
 test-genhomedircon-member-name: regression/test_genhomedircon_member_name.c ../src/genhomedircon.c ../src/libsemanage.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(MEMBER_NAME_WRAPS)) $(LDLIBS)
+
+$(TEST_THAT_WRAPS): test-genhomedircon-blank
+test-genhomedircon-blank: regression/test_genhomedircon_blank.c ../src/genhomedircon.c ../src/libsemanage.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< ../src/libsemanage.a $(addprefix -Wl$(COMMA)--wrap=,$(MEMBER_NAME_WRAPS)) $(LDLIBS)
 
 $(TEST_THAT_WRAPS): test-genhomedircon-replace

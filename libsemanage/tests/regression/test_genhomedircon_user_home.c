@@ -161,6 +161,14 @@ int main(void)
 		{ "/home/\xed\xa0\x80/alice", "", "", "", NULL },
 		{ "/home/\xf4\x90\x80\x80/alice", "", "", "", NULL },
 		{ "/home/\xe2\x82/alice", "", "", "", NULL },
+		/* white space and control characters are written as \xHH */
+		{ "/home/alice smith", "", "", "", "/home/alice\\x20smith" },
+		{ "/home/a\tb\nc\x7f.d", "", "", "",
+		  "/home/a\\x09b\\x0ac\\x7f\\.d" },
+		{ "/home/caf\xc3\xa9 1/alice", "", "", "",
+		  "/home/caf\xc3\xa9\\x201/alice" },
+		{ "/home/caf\xe9 1/alice", "", "", "", NULL },
+		{ "alice smith", "", "", "", NULL },
 	};
 	const struct {
 		const char *home, *dist, *roots, *labeled;
@@ -280,6 +288,19 @@ int main(void)
 		strcpy(escaped, start);
 		for (size_t i = 0; i < dots; i++)
 			strcat(escaped, "\\.");
+		assert(strlen(escaped) == 2046);
+		cases += check(&sh, user, longhome, "", "", "", "", escaped);
+
+		/* ... and the same for blanks, which take four bytes each */
+		dots = 510;
+		memset(longhome + strlen(start), ' ', dots + 1);
+		longhome[strlen(start) + dots + 1] = '\0';
+		cases += check(&sh, user, longhome, "", "", "", "", NULL);
+
+		longhome[strlen(start) + dots] = '\0';
+		strcpy(escaped, start);
+		for (size_t i = 0; i < dots; i++)
+			strcat(escaped, "\\x20");
 		assert(strlen(escaped) == 2046);
 		cases += check(&sh, user, longhome, "", "", "", "", escaped);
 	}

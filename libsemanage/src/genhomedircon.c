@@ -451,19 +451,35 @@ static size_t utf8_char_len(const unsigned char *s)
 }
 
 /*
- * Return whether str can be part of an entry of a file context file: white
- * space or a control character would end the entry or the line, and
- * libselinux refuses to load a file with an entry that is not UTF-8 or
- * that is too long, which makes the commit fail.
+ * White space or a control character would end an entry of a file context
+ * file or its line. fc_regex_escape() writes the byte as \xHH, which
+ * matches it and is neither.
  */
-static bool is_fc_safe(const char *str)
+static bool fc_needs_hex(unsigned char c)
+{
+	return isspace(c) || iscntrl(c);
+}
+
+/*
+ * Return whether str can be part of an entry of a file context file once
+ * fc_regex_escape() has written it: libselinux refuses to load a file with
+ * an entry that is not UTF-8 or that is too long, which makes the commit
+ * fail. With plain, a string that fc_regex_escape() has to write white
+ * space or a control character of as \xHH does not pass either.
+ */
+static bool fc_check(const char *str, bool plain)
 {
 	const unsigned char *p = (const unsigned char *)str;
 	size_t escaped = 0, len;
 
 	while (*p) {
-		if (isspace(*p) || iscntrl(*p))
-			return false;
+		if (fc_needs_hex(*p)) {
+			if (plain)
+				return false;
+			escaped += 4;
+			p++;
+			continue;
+		}
 		len = utf8_char_len(p);
 		if (!len)
 			return false;
@@ -473,16 +489,38 @@ static bool is_fc_safe(const char *str)
 	return escaped < FC_SAFE_MAX;
 }
 
+/* Return whether str can be written to a file context file as it is. */
+static bool is_fc_safe(const char *str)
+{
+	return fc_check(str, true);
+}
+
+/* Return whether str can be written to a file context file once escaped. */
+static bool is_fc_usable(const char *str)
+{
+	return fc_check(str, false);
+}
+
 static char *fc_regex_escape(const char *s)
 {
+	static const char hex[] = "0123456789abcdef";
 	size_t len = strlen(s);
-	char *out = malloc(2 * len + 1);
+	char *out = malloc(4 * len + 1);
 	char *p = out;
 
 	if (!out)
 		return NULL;
 	for (; *s; s++) {
-		if (strchr(fc_regex_meta, (unsigned char)*s))
+		unsigned char c = (unsigned char)*s;
+
+		if (fc_needs_hex(c)) {
+			*p++ = '\\';
+			*p++ = 'x';
+			*p++ = hex[c >> 4];
+			*p++ = hex[c & 0xf];
+			continue;
+		}
+		if (strchr(fc_regex_meta, c))
 			*p++ = '\\';
 		*p++ = *s;
 	}
@@ -1515,7 +1553,10 @@ static int write_home_dir_context(genhomedircon_settings_t *s, FILE *out,
 		    0)
 			return STATUS_ERR;
 	} else {
-		if (fprintf(out, COMMENT_USER_HOME_CONTEXT, user->name) < 0)
+		/* a line feed in the name would end the comment */
+		if (fprintf(out, COMMENT_USER_HOME_CONTEXT,
+			    is_fc_safe(user->name) ? user->name :
+						     user->name_re) < 0)
 			return STATUS_ERR;
 	}
 
@@ -1921,12 +1962,14 @@ static int add_user(genhomedircon_settings_t *s,
 		}
 	}
 
-	if (!is_fc_safe(name)) {
+	if (!is_fc_usable(name)) {
 		/*
 		 * On the %group path this is gr_mem[i] or pw_name from NSS
 		 * and reaches a comment line and the USER / %{USERNAME}
-		 * substitutions unquoted; skip rather than let it inject
-		 * file-context lines.
+		 * substitutions. White space and control characters, which
+		 * would let it add lines to the file, are written as \xHH
+		 * there, so that the user keeps the entries of the mapping;
+		 * a name that libselinux does not load even so is skipped.
 		 */
 		WARN(s->h_semanage, "invalid user name \"%s\", ignoring", name);
 		return STATUS_SUCCESS;
@@ -1960,7 +2003,8 @@ static int add_user(genhomedircon_settings_t *s,
 			level = FALLBACK_LEVEL;
 		}
 	} else {
-		prefix = name;
+		/* the prefix becomes a part of the context */
+		prefix = is_fc_safe(name) ? name : FALLBACK_PREFIX;
 		level = FALLBACK_LEVEL;
 	}
 
@@ -2005,12 +2049,13 @@ retry:
 
 	normalize_homedir(pwent->pw_dir);
 
-	if (pwent->pw_dir[0] != '/' || !is_fc_safe(pwent->pw_dir)) {
+	if (pwent->pw_dir[0] != '/' || !is_fc_usable(pwent->pw_dir)) {
 		/* an empty (or otherwise relative) home directory would
 		 * turn the HOME_DIR template into a regex that matches
-		 * everything, e.g. "/.+", and whitespace or control
-		 * characters would let the passwd entry inject additional
-		 * file-context lines, so refuse to use it */
+		 * everything, e.g. "/.+", so refuse to use it, as one that
+		 * libselinux does not load; whitespace or control
+		 * characters, which would let the passwd entry inject
+		 * additional file-context lines, are written as \xHH */
 		WARN(s->h_semanage,
 		     "user %s has an invalid home directory \"%s\", ignoring",
 		     name, pwent->pw_dir);
